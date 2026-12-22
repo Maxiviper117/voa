@@ -48,6 +48,7 @@ type AtlasStats struct {
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
+	gpu                           motionGPU
 	solidRanges, texturedRanges   map[*Node]vertexSpan
 	motionSolid, motionText       []C.GPUVertex
 	w                             *Window
@@ -78,6 +79,7 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 
 // Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
+	a.gpu.close()
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
 	}
@@ -178,6 +180,7 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
 		return e, sdlError("atlas upload")
 	}
+	a.gpu.dirty = true
 	a.x += e.w + 2
 	a.row = max(a.row, e.h)
 	a.entries[k] = e
@@ -353,6 +356,7 @@ func (a *AtlasRenderer) measure(n *Node) error {
 func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats, error) {
 	a.stats = AtlasStats{}
 	if layout || !a.ready {
+		a.gpu.invalidate()
 		t := time.Now()
 		if err := a.measure(root); err != nil {
 			return a.stats, err

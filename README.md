@@ -159,9 +159,22 @@ make run-motionlab BACKEND=sdl3gpu ARGS="-capture dist/bench-sdl3gpu"
 ```
 
 Compare the two `motion-benchmark.json` reports and their PNGs. The GPU
-build should report renderer `gpu` and its device driver. The prototype
-uses SDL's built-in GPU pipelines. Voa still transforms cached vertices
-on the CPU. For native pixel and input regression tests, set
+build should report renderer `gpu` and its device driver.
+Motion frames cache geometry in a GPU vertex buffer and pass translation,
+scale, rotation and opacity to a vertex shader. Scene or layer order changes
+rebuild the buffer. The GPU pass draws into a texture for SDL presentation
+and capture. SDL2 and explicit software windows retain CPU transforms.
+Compare `motion_prepare_median_us` for CPU preparation and
+`motion_frame_median_ms` and `motion_frame_p95_ms` for the whole draw
+including presentation. These timings exclude PNG capture.
+
+The SDL3 build embeds DXIL and SPIR-V from `internal/platform/shaders`.
+After editing `motion.hlsl`, regenerate both formats with Microsoft DirectX
+Shader Compiler v1.8.2505.1 using
+`./internal/platform/shaders/build.ps1 -Dxc path/to/dxc.exe`. Normal builds
+need no shader compiler.
+
+For native pixel and input regression tests, set
 `VOA_TEST_RENDERER=sdl3gpu` and run `go test -tags=sdl3gpu -count=1 ./internal/platform`
 in the configured build environment. For the baseline set
 `VOA_TEST_RENDERER=sdl2` and omit the tag.

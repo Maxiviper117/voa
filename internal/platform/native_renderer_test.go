@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"image"
 	"image/color"
 	"image/png"
 	"math"
@@ -60,7 +61,8 @@ func TestNativeRenderer(t *testing.T) {
 	defer atlas.Close()
 	tile := scene.Box("size-16")
 	tile.Style.BG = 0xe84017
-	root := scene.Box("bg-white", tile, scene.Text("Atlas", "text-xl text-zinc-950"))
+	label := scene.Text("Atlas", "text-xl text-zinc-950")
+	root := scene.Box("bg-white", tile, label)
 	prep, err := atlas.PrepareMotionScene(root)
 	if err != nil || prep.UploadBytes == 0 {
 		t.Fatalf("prepare %+v: %v", prep, err)
@@ -95,6 +97,58 @@ func TestNativeRenderer(t *testing.T) {
 	}
 	if ink < 10 {
 		t.Fatalf("glyph texture missing: %d dark pixels", ink)
+	}
+	// Move the glyphs too and sample inside a rotated corner, outside the
+	// unrotated half-size square. Repeating with a new pose must reuse geometry.
+	poses := []LayerPose{{Node: tile, X: 100, Y: 15, Angle: math.Pi / 4, Scale: .5, Opacity: .5}, {Node: label, X: 150, Scale: 1, Opacity: 1}}
+	check := func(name string) image.Image {
+		t.Helper()
+		out := filepath.Join(filepath.Dir(path), name+".png")
+		if _, err := atlas.MotionFrame(poses, out); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		im, err := png.Decode(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return im
+	}
+	rotated := check("rotated")
+	r, g, b, _ := rotated.At(151, 47).RGBA()
+	if math.Abs(float64(r>>8)-244) > 2 || math.Abs(float64(g>>8)-159) > 2 || math.Abs(float64(b>>8)-139) > 2 {
+		t.Fatalf("rotated translucent corner = %v", rotated.At(151, 47))
+	}
+	moved := 0
+	for y := 64; y < 120; y++ {
+		for x := 0; x < 120; x++ {
+			r, _, _, _ := rotated.At(x+150, y).RGBA()
+			if r < 0x8000 {
+				moved++
+			}
+		}
+	}
+	if moved != ink {
+		t.Fatalf("translated glyph pixels = %d, want %d", moved, ink)
+	}
+	poses[0].Opacity = 0
+	if got := color.RGBAModel.Convert(check("hidden").At(132, 47)); got != (color.RGBA{255, 255, 255, 255}) {
+		t.Fatalf("opacity update = %v", got)
+	}
+	if backend == "sdl3gpu" && (len(atlas.motionSolid) != 0 || len(atlas.motionText) != 0) {
+		t.Fatal("GPU pass copied CPU vertices")
+	}
+	tile.Style.BG = 0x00ff00
+	if _, err := atlas.PrepareMotionScene(root); err != nil {
+		t.Fatal(err)
+	}
+	poses[0].Opacity = 1
+	if got := color.RGBAModel.Convert(check("rebuilt").At(132, 47)); got != (color.RGBA{0, 255, 0, 255}) {
+		t.Fatalf("stale geometry = %v", got)
 	}
 	// Drain both events together. Velocity depends on when each event was queued.
 	start := time.Now()

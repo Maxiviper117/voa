@@ -1,3 +1,5 @@
+uint64_t SDL_GetPerformanceCounter(void);
+uint64_t SDL_GetPerformanceFrequency(void);
 typedef struct SDL_Window SDL_Window;
 typedef struct SDL_Renderer SDL_Renderer;
 typedef struct SDL_Texture SDL_Texture;

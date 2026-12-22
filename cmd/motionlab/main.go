@@ -70,7 +70,7 @@ func main() {
 		}
 		return pos
 	}
-	var times []float64
+	var times, prepare []float64
 	bytes := 0
 	frames := 0
 	geometry := 0
@@ -119,6 +119,7 @@ func main() {
 		elapsed := float64(time.Since(start)) / float64(time.Millisecond)
 		if i >= 8 {
 			times = append(times, elapsed)
+			prepare = append(prepare, float64(st.Prepare)/float64(time.Microsecond))
 			bytes += st.UploadBytes
 			geometry = max(geometry, st.GeometryCalls)
 		}
@@ -141,6 +142,7 @@ func main() {
 		"simulation_hz":                         120,
 		"video_fps":                             30,
 		"timed_frames":                          len(times),
+		"motion_prepare_median_us":              med(prepare),
 		"motion_frame_median_ms":                med(times),
 		"motion_frame_p95_ms":                   times[int(.95*float64(len(times)-1))],
 		"motion_frame_atlas_upload_bytes":       bytes,
