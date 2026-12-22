@@ -91,3 +91,6 @@ func (n *Window) Close() {
 	C.SDL_Quit()
 	runtime.UnlockOSThread()
 }
+
+// RefreshRate returns the current display frequency in Hz or zero when unavailable.
+func (n *Window) RefreshRate() int { return int(C.window_refresh(n.w)) }

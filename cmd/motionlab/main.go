@@ -8,139 +8,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
-	"github.com/Maxiviper117/voa/behavior"
-	"github.com/Maxiviper117/voa/demo/pages"
-	"github.com/Maxiviper117/voa/motion"
+	"github.com/Maxiviper117/voa/internal/threadid"
 	"github.com/Maxiviper117/voa/ui"
+	"github.com/Maxiviper117/voa/unified"
 )
 
-// Animated associates a rendered node with its transform and opacity tracks.
-type Animated struct {
-	node                        *ui.Node
-	x, y, scale, opacity, angle *motion.Track
-}
-
-// Lab coordinates the motion engine, demo controls and prepared atlas geometry.
-type Lab struct {
-	e                  *motion.Engine
-	root               *ui.Node
-	atlas              *ui.AtlasRenderer
-	spring, drag       *Animated
-	stagger, tiles     []*Animated
-	layers             []*Animated
-	tileRow            *ui.Node
-	springRight        bool
-	dirty              bool
-	old                map[*ui.Node][3]float64
-	gesture            *behavior.Drag
-	velocity           *behavior.VelocityTracker
-	pressTime          uint32
-	originOffset       float64
-	builds, signalRuns int
-	statePrepUploads   int
-}
-
-func (l *Lab) animate(n *ui.Node) *Animated {
-	a := &Animated{n, l.e.Track(0), l.e.Track(0), l.e.Track(1), l.e.Track(1), l.e.Track(0)}
-	l.layers = append(l.layers, a)
-	return a
-}
-func (l *Lab) poses() []ui.LayerPose {
-	out := make([]ui.LayerPose, 0, len(l.layers))
-	for _, a := range l.layers {
-		out = append(out, ui.LayerPose{Node: a.node, X: a.x.Value(), Y: a.y.Value(), Scale: a.scale.Value(), Angle: a.angle.Value(), Opacity: a.opacity.Value()})
-	}
-	return out
-}
-
-// Build creates the motion demo and binds its controls to the given atlas.
-func Build(atlas *ui.AtlasRenderer) *Lab {
-	l := &Lab{e: motion.New(), atlas: atlas, dirty: true, builds: 1,
-		gesture: behavior.NewDrag(0), velocity: behavior.CreateVelocityTracker(100 * time.Millisecond),
-	}
-	page := pages.NewMotionLab(pages.MotionActions{
-		Retarget: func() {
-			l.springRight = !l.springRight
-			goal := 0.
-			if l.springRight {
-				goal = 280
-			}
-			l.spring.x.To(goal, motion.DefaultSpring)
-		},
-		Play: l.Play, Reorder: l.Reorder,
-		Reset: func() { l.drag.x.To(0, motion.DefaultSpring) },
-	})
-	l.root = page.Root
-	l.spring = l.animate(page.Spring)
-	for _, node := range page.Timeline.Children {
-		l.stagger = append(l.stagger, l.animate(node))
-	}
-	l.tileRow = page.Tiles
-	for _, node := range l.tileRow.Children {
-		l.tiles = append(l.tiles, l.animate(node))
-	}
-	l.drag = l.animate(page.Drag)
-	return l
-}
-
-// Play starts the demo's animation sequence.
-func (l *Lab) Play() {
-	for i, a := range l.stagger {
-		a.y.Set(16)
-		a.opacity.Set(.12)
-		a.scale.Set(.82)
-		delay := time.Duration(i) * 90 * time.Millisecond
-		spr := motion.DefaultSpring
-		a.y.Timeline(motion.Cue{After: delay, Target: 0, Spring: &spr})
-		a.scale.Timeline(motion.Cue{After: delay, Target: 1, Spring: &spr})
-		a.opacity.Timeline(motion.Cue{After: delay, Target: 1, Duration: 300 * time.Millisecond, Ease: motion.EaseOut})
-	}
-}
-
-// Reorder rearranges cards and animates them from their previous positions.
-func (l *Lab) Reorder() {
-	l.old = map[*ui.Node][3]float64{}
-	for _, a := range l.tiles {
-		l.old[a.node] = [3]float64{a.node.Bounds.X + a.x.Value(), a.node.Bounds.Y + a.y.Value(), a.x.Velocity()}
-	}
-	c := l.tileRow.Children
-	l.tileRow.Children = []*ui.Node{c[len(c)-1], c[0], c[1]}
-	l.dirty = true
-}
-
-// Prepare prepares the current scene geometry for subsequent motion frames.
-func (l *Lab) Prepare() error {
-	if !l.dirty {
-		return nil
-	}
-	st, err := l.atlas.PrepareMotionScene(l.root)
-	if err != nil {
-		return err
-	}
-	l.statePrepUploads += st.UploadBytes
-	if l.old != nil {
-		for _, a := range l.tiles {
-			old := l.old[a.node]
-			dx, dy := motion.Flip(old[0], old[1], a.node.Bounds.X, a.node.Bounds.Y)
-			a.x.Drag(dx, old[2])
-			a.y.Set(dy)
-			a.x.To(0, motion.DefaultSpring)
-			a.y.To(0, motion.DefaultSpring)
-		}
-		l.old = nil
-	}
-	l.dirty = false
-	return nil
-}
-
-// Pointer routes pointer input to the interactive motion demo.
-func (l *Lab) Pointer(kind int, x, y float64) {
-	// The deterministic capture fixture supplies its own simulation clock.
-	l.pointer(pointerSample{kind, x, y, uint32(l.e.Now.Milliseconds())})
-}
 func med(v []float64) float64 { sort.Float64s(v); return v[len(v)/2] }
 func main() {
 	out := flag.String("capture", "", "capture frames and report")
@@ -160,39 +36,39 @@ func main() {
 			log.Fatal(e)
 		}
 	}
-	l := Build(a)
-	must(l.Prepare())
-	draw := func(path string) ui.AtlasStats { st, e := a.MotionFrame(l.poses(), path); must(e); return st }
+	app := startApp(newApp)
+	defer app.close()
+	l := &lab{Renderer: unified.NewRenderer(w, a), app: app}
+	_, err = l.apply(<-app.replies)
+	must(err)
+	renderTID := threadid.Current()
+	if app.appTID == renderTID {
+		log.Fatal("app and renderer share a thread")
+	}
+	draw := func(path string) ui.AtlasStats { st, e := l.Present(path); must(e); return st }
 	draw("")
 	if *out == "" {
-		start := time.Now()
-		var batch pointerBatch
-		var next time.Time
-		for {
-			// Pace from frame start so time spent presenting counts toward the budget.
-			time.Sleep(time.Until(next))
-			events := batch.read(w.TimedPointerEvent, l.e.Active())
-			frame := time.Now()
-			redraw, quit := l.update(frame.Sub(start), events)
-			if quit {
-				return
-			}
-			if !redraw {
-				continue
-			}
-			must(l.Prepare())
-			draw("")
-			next = frame.Add(time.Second / 120)
-		}
+		must(l.run())
+		return
 	}
 	must(os.MkdirAll(filepath.Join(*out, "frames"), 0755))
 	click := func(name string) {
-		n := l.root.Find(name)
-		if n == nil {
+		x, y, ok := l.Displayed.Point(0, name)
+		if !ok {
 			log.Fatal(name)
 		}
-		b := n.Bounds
-		must(w.InjectPointer(4, b.X+b.W/2, b.Y+b.H/2, l.Pointer))
+		must(l.inject(4, x, y))
+	}
+	spring := l.Layer(springKey).X
+	drag := l.Layer(dragKey).X
+	tilePositions := func() [3]float64 {
+		var pos [3]float64
+		for i := range pos {
+			key := tileKey(i)
+			x := l.Layer(key).X
+			pos[i] = l.Tree.Nodes[key].Bounds.X + x.Value()
+		}
+		return pos
 	}
 	var times []float64
 	bytes := 0
@@ -202,42 +78,42 @@ func main() {
 	var flipChecked bool
 	for i := 0; i < 480; i++ {
 		at := time.Duration(i) * time.Second / 120
-		l.e.AdvanceTo(at)
+		l.Advance(at)
 		switch i {
 		case 8:
 			click("Retarget spring")
 			click("Play sequence")
 		case 29:
-			x, v := l.spring.x.Value(), l.spring.x.Velocity()
+			x, v := spring.Value(), spring.Velocity()
 			click("Retarget spring")
-			interruption = x == l.spring.x.Value() && v == l.spring.x.Velocity() && v > 0
+			interruption = x == spring.Value() && v == spring.Velocity() && v > 0
 			if !interruption {
 				log.Fatal("spring discontinuity")
 			}
 		case 85:
-			previous := map[*ui.Node]float64{}
-			for _, t := range l.tiles {
-				previous[t.node] = t.node.Bounds.X + t.x.Value()
+			previous := tilePositions()
+			order := slices.Clone(l.Tree.Rows)
+			click(reorder)
+			if !slices.Equal(order, l.Tree.Rows) {
+				log.Fatal("card paint order changed during FLIP")
 			}
-			click("Reorder cards")
-			must(l.Prepare())
 			flipChecked = true
-			for _, t := range l.tiles {
-				if math.Abs(t.node.Bounds.X+t.x.Value()-previous[t.node]) > .001 {
+			for i, x := range tilePositions() {
+				if math.Abs(x-previous[i]) > .001 {
 					log.Fatal("FLIP jump")
 				}
 			}
 		case 155:
-			b := l.drag.node.Bounds
-			must(w.InjectPointer(2, b.X+30, b.Y+20, l.Pointer))
+			b := l.Tree.Nodes[dragKey].Bounds
+			must(l.inject(2, b.X+30, b.Y+20))
 		case 162, 169, 176:
-			b := l.drag.node.Bounds
-			must(w.InjectPointer(3, b.X+30+float64(i-155)*9, b.Y+20, l.Pointer))
+			b := l.Tree.Nodes[dragKey].Bounds
+			must(l.inject(3, b.X+30+float64(i-155)*9, b.Y+20))
 		case 181:
-			b := l.drag.node.Bounds
-			must(w.InjectPointer(4, b.X+30+190, b.Y+20, l.Pointer))
+			b := l.Tree.Nodes[dragKey].Bounds
+			must(l.inject(4, b.X+30+190, b.Y+20))
 		}
-		must(l.Prepare())
+
 		start := time.Now()
 		st := draw("")
 		elapsed := float64(time.Since(start)) / float64(time.Millisecond)
@@ -254,11 +130,31 @@ func main() {
 			draw(filepath.Join(*out, "motion-lab.png"))
 		}
 	}
-	if bytes != 0 || l.builds != 1 || !interruption || !flipChecked || l.drag.x.Value() != 280 || l.spring.x.Value() != 0 || l.e.Active() {
-		log.Fatalf("motion end mismatch: bytes=%d builds=%d drag=%v spring=%v active=%v", bytes, l.builds, l.drag.x.Value(), l.spring.x.Value(), l.e.Active())
+	if bytes != 0 || l.Reused != len(l.Tree.Rows) || l.Current.Revision != 2 || !interruption || !flipChecked || drag.Value() != 280 || spring.Value() != 0 || l.Engine.Active() {
+		log.Fatalf("motion end mismatch: bytes=%d revision=%d drag=%v spring=%v active=%v", bytes, l.Current.Revision, drag.Value(), spring.Value(), l.Engine.Active())
 	}
 	backend, device := w.Backend()
-	report := map[string]any{"renderer": backend, "device": device, "simulation_hz": 120, "video_fps": 30, "timed_frames": len(times), "motion_frame_median_ms": med(times), "motion_frame_p95_ms": times[int(.95*float64(len(times)-1))], "motion_frame_atlas_upload_bytes": bytes, "scene_builds": l.builds, "geometry_calls_per_frame": geometry, "initial_and_layout_atlas_upload_bytes": l.statePrepUploads, "retarget_preserved_position_and_velocity": interruption, "flip_no_jump": flipChecked, "pointer_snap": l.drag.x.Value()}
+	report := map[string]any{
+		"renderer":                              backend,
+		"device":                                device,
+		"display_hz":                            w.RefreshRate(),
+		"simulation_hz":                         120,
+		"video_fps":                             30,
+		"timed_frames":                          len(times),
+		"motion_frame_median_ms":                med(times),
+		"motion_frame_p95_ms":                   times[int(.95*float64(len(times)-1))],
+		"motion_frame_atlas_upload_bytes":       bytes,
+		"scene_builds":                          app.builds,
+		"scene_revisions":                       l.Current.Revision,
+		"retained_layers":                       l.Reused,
+		"app_tid":                               app.appTID,
+		"render_tid":                            renderTID,
+		"geometry_calls_per_frame":              geometry,
+		"initial_and_layout_atlas_upload_bytes": l.PreparationBytes(),
+		"retarget_preserved_position_and_velocity": interruption,
+		"flip_no_jump": flipChecked,
+		"pointer_snap": drag.Value(),
+	}
 	b, e := json.MarshalIndent(report, "", "  ")
 	must(e)
 	must(os.WriteFile(filepath.Join(*out, "motion-benchmark.json"), b, 0644))

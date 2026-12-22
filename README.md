@@ -113,6 +113,25 @@ board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
 
+## Motion Lab
+
+Run `make run-motionlab` to drag the thumb, retarget a spring, play the
+staggered timeline or reorder the cards. The app thread owns the page,
+callbacks and gesture controllers. It publishes the initial tree and subsequent
+layout changes through the same serialized scene mailbox as `unified`.
+
+The render thread owns SDL, the atlas and each keyed layer's translation,
+scale and opacity tracks. It targets input against the last presented frame
+and sends timestamped batches to the app in order. While the app is busy,
+existing animations keep advancing. New gestures need an app response.
+The live loop uses the display refresh rate when available, falls back to a
+120 Hz budget and waits for input when idle.
+
+Run `make run-motionlab ARGS="-capture dist/motion-check"` to exercise the
+same threads with a deterministic 120 Hz clock. The capture writes frames and
+`motion-benchmark.json` with thread IDs, scene revisions, retained layer count,
+atlas uploads and draw timings. Draw timings exclude input and queue latency.
+
 ## Composing demos
 
 Start with [the kitchen page](demo/pages/kitchen.go) or [the behavior lab](demo/pages/behavior.go).

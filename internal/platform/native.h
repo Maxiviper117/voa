@@ -28,6 +28,14 @@ int SDL_PollEvent(SDL_Event*);
 int SDL_PushEvent(SDL_Event*);
 int SDL_WaitEventTimeout(SDL_Event*,int);
 uint32_t SDL_GetWindowID(SDL_Window*);
+typedef struct { uint32_t format; int w,h,refresh_rate; void*driverdata; } SDL_DisplayMode;
+int SDL_GetWindowDisplayIndex(SDL_Window*);
+int SDL_GetCurrentDisplayMode(int,SDL_DisplayMode*);
+static int window_refresh(SDL_Window*w){
+ int index=SDL_GetWindowDisplayIndex(w);
+ SDL_DisplayMode mode;
+ return index>=0 && SDL_GetCurrentDisplayMode(index,&mode)==0 ? mode.refresh_rate : 0;
+}
 
 typedef struct _cairo cairo_t;
 typedef struct _cairo_surface cairo_surface_t;
