@@ -123,6 +123,16 @@ func TestNativeRenderer(t *testing.T) {
 	if !released {
 		t.Fatal("missing pointer release")
 	}
+	if err := w.queuePointer(3, 12, 34); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.InjectPointer(3, 80.5, 41.5, func(_ int, x, y float64) {
+		if x != 80 || y != 41 {
+			t.Errorf("stray motion replaced scripted sample at %v,%v", x, y)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, e := range []ControlInput{{Kind: 7, X: 37, Y: 21}, {Kind: 2, X: 37, Y: 21}, {Kind: 5, Key: 9, Shift: true, Repeat: true}, {Kind: 4, Text: "Voa"}} {
 		got, err := w.InjectControl(e)
 		if err != nil || got != e {

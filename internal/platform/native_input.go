@@ -40,9 +40,10 @@ func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64,
 		return err
 	}
 	for until := time.Now().Add(time.Second); time.Now().Before(until); {
-		event, x, y := n.PointerEvent(50)
-		if event == kind {
-			handle(event, x, y)
+		event, px, py := n.PointerEvent(50)
+		// A real mouse move may already be ahead of the scripted sample.
+		if event == kind && px == float64(int(x)) && py == float64(int(y)) {
+			handle(event, px, py)
 			return nil
 		}
 	}
