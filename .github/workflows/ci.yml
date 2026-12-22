@@ -89,6 +89,22 @@ jobs:
             test -s "$(find "$RUNNER_TEMP/$demo" -name '*.png' -print -quit)"
           done
 
+      - name: Check Windows distribution notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash dist/windows/LICENSE).Hash) {
+            throw 'Packaged MIT license does not match LICENSE'
+          }
+          $notices = Get-Content dist/windows/THIRD_PARTY_NOTICES.txt -Raw -Encoding utf8
+          foreach ($dll in Get-ChildItem dist/windows/bin -Filter *.dll) {
+            if (!$notices.Contains($dll.Name)) { throw "Missing notice for $($dll.Name)" }
+          }
+          foreach ($file in Get-ChildItem ui/icons/LICENSE-*.txt) {
+            $text = Get-Content $file -Raw -Encoding utf8
+            if (!$notices.Contains($text.TrimEnd())) { throw "Missing attribution for $file" }
+          }
+
       - name: Exercise packaged Windows rendering and input
         if: runner.os == 'Windows'
         shell: pwsh

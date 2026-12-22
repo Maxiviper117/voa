@@ -34,6 +34,8 @@ foreach ($line in Get-Content "$PSScriptRoot\packages.sha256") {
         & "$MSYS2\usr\bin\bsdtar.exe" -xf $archive -C $sdk
     } else {
         & "$MSYS2\usr\bin\bsdtar.exe" -xf $archive -C $sdk '--include=ucrt64' '--exclude=ucrt64/share' '--exclude=*.exe' '--exclude=*.dll.debug'
+        if ($LASTEXITCODE) { throw "Extraction failed for $name" }
+        & "$MSYS2\usr\bin\bsdtar.exe" -xf $archive -C $sdk ucrt64/share/licenses
     }
     if ($LASTEXITCODE) { throw "Extraction failed for $name" }
 }
@@ -81,6 +83,7 @@ try {
     $runtime | Export-Csv dist/windows/runtime.csv -NoTypeInformation -Encoding utf8
     New-Item -Force -ItemType Directory dist/windows/etc/fonts | Out-Null
     Copy-Item "$PSScriptRoot\fonts.conf" dist/windows/etc/fonts
+    & "$PSScriptRoot\notices.ps1" -Sdk $prefix -TiffSource $tiffSource -Distribution "$root\dist\windows"
 } finally {
     Pop-Location
 }

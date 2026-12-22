@@ -35,6 +35,7 @@ For local testing, copy **the entire dist/windows directory**. Before sharing bi
 
 - `bin/` contains the executables and all 43 required non-system DLLs. [runtime.csv](windows/runtime.csv) pins the prebuilt DLLs and identifies the source archive for libtiff. Its DLL hash is blank until compilation.
 - `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+- `LICENSE` and `THIRD_PARTY_NOTICES.txt` contain Voa’s MIT license and the notices generated for this build.
 - `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
 
 ### Verification
@@ -67,4 +68,4 @@ See the [component gallery](README-kitchen.md) and [behavior lab](README-behavio
 
 Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
 
-Icons, fonts and third-party libraries retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for attributions, license texts and the source and replacement requirements that apply when distributing binaries.
+Icons, fonts and third-party libraries retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for icon attribution and binary redistribution requirements.
