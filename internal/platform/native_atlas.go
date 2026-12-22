@@ -42,13 +42,14 @@ type glyphRun struct {
 
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
-	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
-	Layout, Prepare, Submit                                                        time.Duration
+	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, FrameUploadBytes, Quads, GeometryCalls int
+	Layout, Prepare, Raster, Submit                                                                  time.Duration
 }
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
 	gpu                           motionGPU
+	pix                           pixmanBackend
 	solidRanges, texturedRanges   map[*Node]vertexSpan
 	motionSolid, motionText       []C.GPUVertex
 	w                             *Window
@@ -66,12 +67,17 @@ type AtlasRenderer struct {
 // NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	a := &AtlasRenderer{w: w, entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
+	if err := a.pix.open(w.Width, w.Height); err != nil {
+		return nil, err
+	}
 	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
 	if a.tex == nil {
+		a.pix.close()
 		return nil, sdlError("create atlas")
 	}
 	if C.voa_SetTextureBlendMode(a.tex, 1) != 0 {
 		C.SDL_DestroyTexture(a.tex)
+		a.pix.close()
 		return nil, sdlError("atlas blending")
 	}
 	return a, nil
@@ -80,12 +86,21 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 // Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
 	a.gpu.close()
+	a.pix.close()
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
 	}
 	if a.tex != nil {
 		C.SDL_DestroyTexture(a.tex)
 	}
+}
+
+// Rasterizer identifies the retained motion rasterizer.
+func (a *AtlasRenderer) Rasterizer() string {
+	if a.pix.enabled() {
+		return "pixman"
+	}
+	return "sdl"
 }
 
 // Counts returns the number of atlas entries and cached shaped runs, respectively.
@@ -180,6 +195,7 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
 		return e, sdlError("atlas upload")
 	}
+	a.pix.upload(e.x, e.y, e.w, e.h, unsafe.Pointer(m.pixels))
 	a.gpu.dirty = true
 	a.x += e.w + 2
 	a.row = max(a.row, e.h)

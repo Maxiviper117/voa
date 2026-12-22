@@ -91,7 +91,11 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		textSpans = append(textSpans, tr)
 	}
-	if a.gpu.enabled(a.w) {
+	if a.pix.enabled() {
+		if err := a.drawPixman(poses, spans, textSpans, &st, start); err != nil {
+			return st, err
+		}
+	} else if a.gpu.enabled(a.w) {
 		if err := a.drawGPU(poses, spans, textSpans, &st, start); err != nil {
 			return st, err
 		}

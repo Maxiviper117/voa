@@ -20,8 +20,9 @@ import (
 func med(v []float64) float64 { sort.Float64s(v); return v[len(v)/2] }
 func main() {
 	out := flag.String("capture", "", "capture frames and report")
+	software := flag.Bool("software", false, "request SDL software presentation")
 	flag.Parse()
-	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, true)
+	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, !*software)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -70,8 +71,9 @@ func main() {
 		}
 		return pos
 	}
-	var times, prepare []float64
+	var times, prepare, raster []float64
 	bytes := 0
+	frameBytes := 0
 	frames := 0
 	geometry := 0
 	var interruption bool
@@ -120,7 +122,9 @@ func main() {
 		if i >= 8 {
 			times = append(times, elapsed)
 			prepare = append(prepare, float64(st.Prepare)/float64(time.Microsecond))
+			raster = append(raster, float64(st.Raster)/float64(time.Millisecond))
 			bytes += st.UploadBytes
+			frameBytes += st.FrameUploadBytes
 			geometry = max(geometry, st.GeometryCalls)
 		}
 		if i%4 == 0 {
@@ -137,12 +141,14 @@ func main() {
 	backend, device := w.Backend()
 	report := map[string]any{
 		"renderer":                              backend,
+		"motion_rasterizer":                     a.Rasterizer(),
 		"device":                                device,
 		"display_hz":                            w.RefreshRate(),
 		"simulation_hz":                         120,
 		"video_fps":                             30,
 		"timed_frames":                          len(times),
 		"motion_prepare_median_us":              med(prepare),
+		"motion_prepare_p95_us":                 prepare[int(.95*float64(len(prepare)-1))],
 		"motion_frame_median_ms":                med(times),
 		"motion_frame_p95_ms":                   times[int(.95*float64(len(times)-1))],
 		"motion_frame_atlas_upload_bytes":       bytes,
@@ -156,6 +162,11 @@ func main() {
 		"retarget_preserved_position_and_velocity": interruption,
 		"flip_no_jump": flipChecked,
 		"pointer_snap": drag.Value(),
+	}
+	if slices.Max(raster) > 0 {
+		report["pixman_frame_upload_bytes"] = frameBytes
+		report["motion_raster_median_ms"] = med(raster)
+		report["motion_raster_p95_ms"] = raster[int(.95*float64(len(raster)-1))]
 	}
 	b, e := json.MarshalIndent(report, "", "  ")
 	must(e)
