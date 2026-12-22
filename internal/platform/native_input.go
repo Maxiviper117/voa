@@ -1,0 +1,146 @@
+//go:build linux || (windows && amd64)
+
+package platform
+
+/*
+#include "native.h"
+*/
+import "C"
+import (
+	"fmt"
+	"time"
+	"unsafe"
+)
+
+func (n *Window) PointerEvent(timeout int) (kind int, x, y float64) {
+	var cx, cy C.int
+	kind = int(C.wait_pointer(&cx, &cy, C.int(timeout)))
+	return kind, float64(cx), float64(cy)
+}
+func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64, float64)) error {
+	if C.push_pointer(n.w, C.int(kind), C.int(x), C.int(y)) != 1 {
+		return sdlError("pointer queue")
+	}
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		event, x, y := n.PointerEvent(50)
+		if event == kind {
+			handle(event, x, y)
+			return nil
+		}
+	}
+	return fmt.Errorf("pointer event timed out")
+}
+
+// Resize changes the actual native SDL window and verifies the drawable dimensions.
+// The glyph atlas is a separate texture and remains owned by AtlasRenderer.
+// RecreateDrawable fixes a headless OpenGL resize path where SDL reports the new
+// size but pixel readback still contains the old EGL surface. Rebuild renderer
+// and atlas together; preserve the owning Window and AtlasRenderer pointers.
+func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
+	if width < 320 || height < 240 {
+		return fmt.Errorf("invalid size")
+	}
+	w := a.w
+	// Ask SDL for the new native size before retiring this drawable.
+	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
+	C.SDL_PumpEvents()
+	a.Close()
+	w.Close()
+	fresh, err := OpenBackend("Voa - Unified scene", width, height, true)
+	if err != nil {
+		return err
+	}
+	*w = *fresh
+	var rw, rh C.int
+	if C.SDL_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
+		return fmt.Errorf("new drawable size mismatch %dx%d", rw, rh)
+	}
+	next, err := NewAtlasRenderer(w)
+	if err != nil {
+		return err
+	}
+	*a = *next
+	return nil
+}
+
+type NativeInput struct {
+	Kind int
+	X, Y float64
+	Key  int
+	Text string
+}
+
+func (n *Window) PollInput(timeout int) NativeInput {
+	var x, y, key C.int
+	var text [32]C.char
+	kind := C.wait_board(&x, &y, &key, &text[0], C.int(timeout))
+	return NativeInput{int(kind), float64(x), float64(y), int(key), C.GoString(&text[0])}
+}
+func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
+	var rc C.int
+	switch input.Kind {
+	case 2:
+		rc = C.push_click(n.w, C.int(input.X), C.int(input.Y))
+	case 4:
+		s := C.CString(input.Text)
+		defer C.free(unsafe.Pointer(s))
+		rc = C.push_text(n.w, s)
+	case 5:
+		rc = C.push_key(n.w, C.int(input.Key))
+	default:
+		return NativeInput{}, fmt.Errorf("unknown input")
+	}
+	if rc != 1 {
+		return NativeInput{}, sdlError("inject")
+	}
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		e := n.PollInput(50)
+		if e.Kind == input.Kind {
+			return e, nil
+		}
+	}
+	return NativeInput{}, fmt.Errorf("input timed out")
+}
+
+func (n *Window) PollControl(timeout int) ControlInput {
+	var x, y, key, mod, repeat C.int
+	var txt [32]C.char
+	k := int(C.wait_control(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout)))
+	return ControlInput{Kind: k, X: float64(x), Y: float64(y), Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
+}
+func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
+	var rc C.int
+	switch e.Kind {
+	case 2:
+		rc = C.push_click(n.w, C.int(e.X), C.int(e.Y))
+	case 4:
+		t := C.CString(e.Text)
+		defer C.free(unsafe.Pointer(t))
+		rc = C.push_text(n.w, t)
+	case 5:
+		mod, rep := 0, 0
+		if e.Shift {
+			mod = 1
+		}
+		if e.Repeat {
+			rep = 1
+		}
+		rc = C.push_control_key(n.w, C.int(e.Key), C.int(mod), C.int(rep))
+	case 6:
+		rc = C.push_pointer(n.w, 3, C.int(e.X), C.int(e.Y))
+	case 7:
+		rc = C.push_pointer(n.w, 2, C.int(e.X), C.int(e.Y))
+	default:
+		return ControlInput{}, fmt.Errorf("unsupported synthetic event")
+	}
+	if rc != 1 {
+		return ControlInput{}, sdlError("inject control")
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		v := n.PollControl(50)
+		if v.Kind == e.Kind {
+			return v, nil
+		}
+	}
+	return ControlInput{}, fmt.Errorf("control event timeout")
+}

@@ -56,7 +56,7 @@ func (b *Board) Add(id int, title string, done bool) {
 	r := &TaskRow{ID: id, Title: s.State(title), Done: s.State(done), Scope: s}
 	r.Check = Button("", "w-16 h-10 text-sm bg-slate-800 rounded-lg", func() { b.Toggle(id) })
 	r.Input = makeNode("input", "", "flex-1 h-10 text-sm rounded-lg px-3 border border-slate-700 bg-slate-950")
-	r.Input.action = func() { b.SetFocus(id) }
+	r.Input.Action = func() { b.SetFocus(id) }
 	r.Status = Text("", "w-24 font-semibold text-sm text-slate-400")
 	r.Node = Box("h-12 flex-row items-center px-3 py-1 gap-3 rounded-lg bg-slate-900", r.Check, r.Input, r.Status)
 	s.Effect(func(read Read) {
@@ -72,11 +72,11 @@ func (b *Board) Add(id int, title string, done bool) {
 		if v {
 			r.Check.Label = "[x]"
 			r.Status.Label = "Done"
-			r.Status.Style.FG = colors["emerald-300"]
+			r.Status.Style.FG = namedColor("emerald-300")
 		} else {
 			r.Check.Label = "[ ]"
 			r.Status.Label = "Open"
-			r.Status.Style.FG = colors["slate-400"]
+			r.Status.Style.FG = namedColor("slate-400")
 		}
 		b.Updates++
 		b.dirty[id] = true
@@ -134,13 +134,13 @@ func (b *Board) SetFocus(id int) {
 		return
 	}
 	if r := b.Rows[b.Focus]; r != nil {
-		r.Input.Style.Stroke = colors["slate-700"]
+		r.Input.Style.Stroke = namedColor("slate-700")
 		r.Input.Caret = -1
 		b.dirty[r.ID] = true
 	}
 	b.Focus = id
 	if r := b.Rows[id]; r != nil {
-		r.Input.Style.Stroke = colors["indigo-400"]
+		r.Input.Style.Stroke = namedColor("indigo-400")
 		r.Input.Caret = len([]rune(r.Title.Peek()))
 		b.dirty[id] = true
 	}
@@ -251,3 +251,6 @@ func (b *Board) Move(id, index int) {
 	b.Order[index] = id
 	b.Rebuild()
 }
+
+// BoardRoot returns the retained root used by native input dispatch.
+func (b *Board) BoardRoot() *Node { return b.Root }

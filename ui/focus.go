@@ -1,0 +1,402 @@
+package ui
+
+import (
+	"fmt"
+	"github.com/Maxiviper117/voa/behavior"
+	"time"
+)
+
+type FocusScope struct {
+	Root                    *Node
+	Controls                []*Control
+	modal                   *Node
+	modalControls           []*Control
+	Focused, hover, restore *Control
+	focusVisible            bool
+	onClose                 func()
+	typeahead               *behavior.Typeahead
+	searchGroup             any
+	popover                 bool
+	anchor                  *Node
+	dragging                *Control
+	revision                uint64
+}
+
+func NewFocusScope(root *Node, controls ...*Control) *FocusScope {
+	return &FocusScope{Root: root, Controls: controls}
+}
+func contains(n, target *Node) bool {
+	if n == nil {
+		return false
+	}
+	if n == target {
+		return true
+	}
+	for _, ch := range n.Children {
+		if contains(ch, target) {
+			return true
+		}
+	}
+	return false
+}
+func (f *FocusScope) active() (*Node, []*Control) {
+	if f.modal != nil {
+		return f.modal, f.modalControls
+	}
+	return f.Root, f.Controls
+}
+func (f *FocusScope) visibleControls() []*Control {
+	root, controls := f.active()
+	by := map[*Node]*Control{}
+	for _, c := range controls {
+		if !c.state.Disabled {
+			by[c.Root] = c
+		}
+	}
+	var out []*Control
+	var walk func(*Node)
+	walk = func(n *Node) {
+		if c := by[n]; c != nil {
+			out = append(out, c)
+		}
+		for _, v := range n.Children {
+			walk(v)
+		}
+	}
+	walk(root)
+	return out
+}
+func (f *FocusScope) Focus(c *Control, visible bool) {
+	if f.Focused == c && f.focusVisible == visible {
+		return
+	}
+	if old := f.Focused; old != nil {
+		old.state.FocusVisible = false
+		old.semantics.Focused = false
+		if old.focus != nil && old != c {
+			old.focus(false)
+		}
+		old.refresh()
+	}
+	if c != nil {
+		c.state.FocusVisible = visible
+		c.semantics.Focused = true
+		if c.focus != nil && f.Focused != c {
+			c.focus(true)
+		}
+		c.refresh()
+	}
+	f.Focused = c
+	f.focusVisible = visible
+}
+func (f *FocusScope) tabStops() []*Control {
+	cs := f.visibleControls()
+	chosen := map[any]*Control{}
+	for _, c := range cs {
+		if c.group == nil {
+			continue
+		}
+		prior := chosen[c.group]
+		if prior == nil || (c.state.Checked && !prior.state.Checked) || c == f.Focused {
+			chosen[c.group] = c
+		}
+	}
+	if f.Focused != nil && f.Focused.group != nil {
+		for _, c := range cs {
+			if c == f.Focused {
+				chosen[c.group] = c
+				break
+			}
+		}
+	}
+	var stops []*Control
+	emitted := map[any]bool{}
+	for _, c := range cs {
+		if c.group == nil {
+			stops = append(stops, c)
+		} else if !emitted[c.group] {
+			emitted[c.group] = true
+			stops = append(stops, chosen[c.group])
+		}
+	}
+	return stops
+}
+func (f *FocusScope) Tab(reverse bool) {
+	cs := f.tabStops()
+	if len(cs) == 0 {
+		f.Focus(nil, false)
+		return
+	}
+	items := make([]behavior.FocusItem, 0, len(cs))
+	by := map[string]*Control{}
+	current := ""
+	for _, c := range cs {
+		key := fmt.Sprintf("%p", c)
+		items = append(items, behavior.FocusItem{Key: key, Label: c.semantics.Name})
+		by[key] = c
+		if c == f.Focused {
+			current = key
+		}
+	}
+	r := behavior.NewRovingFocus(items, current, true)
+	if current == "" {
+		if reverse {
+			r.Last()
+		} else {
+			r.First()
+		}
+	} else if reverse {
+		r.Move(-1)
+	} else {
+		r.Move(1)
+	}
+	f.Focus(by[r.Current()], true)
+}
+func (f *FocusScope) groupNavigate(e ControlInput) bool {
+	c := f.Focused
+	if c == nil || c.group == nil {
+		return false
+	}
+	items := []behavior.FocusItem{}
+	by := map[string]*Control{}
+	for _, member := range f.visibleControls() {
+		if member.group == c.group {
+			k := fmt.Sprintf("%p", member)
+			items = append(items, behavior.FocusItem{Key: k, Label: member.semantics.Name})
+			by[k] = member
+		}
+	}
+	current := fmt.Sprintf("%p", c)
+	r := behavior.NewRovingFocus(items, current, true)
+	var key string
+	if e.Kind == 4 {
+		if f.searchGroup != c.group || f.typeahead == nil {
+			f.searchGroup = c.group
+			f.typeahead = behavior.NewTypeahead(700 * time.Millisecond)
+		}
+		at := e.At
+		if at.IsZero() {
+			at = time.Now()
+		}
+		key = f.typeahead.Push(e.Text, at, items, current)
+	} else {
+		switch e.Key {
+		case 1073741904, 1073741906:
+			key = r.Move(-1)
+		case 1073741903, 1073741905:
+			key = r.Move(1)
+		case 1073741898:
+			key = r.First()
+		case 1073741901:
+			key = r.Last()
+		default:
+			return false
+		}
+	}
+	if target := by[key]; target != nil {
+		f.Focus(target, true)
+		if target.groupSelect {
+			target.activateFrom(behavior.WithSource(behavior.SourceKeyboard, "roving-selection"))
+		}
+	}
+	return true
+}
+func (f *FocusScope) ShowOverlay(root *Node, controls ...*Control) {
+	if f.modal != nil {
+		return
+	}
+	f.cancelDrag()
+	f.revision++
+	f.restore = f.Focused
+	if f.hover != nil {
+		f.hover.state.Hover = false
+		f.hover.refresh()
+		f.hover = nil
+	}
+	f.Focus(nil, false)
+	f.modal = root
+	f.modalControls = controls
+	f.Tab(false)
+}
+func (f *FocusScope) CloseOverlay() {
+	if f.modal == nil {
+		return
+	}
+	if f.hover != nil {
+		f.hover.state.Hover = false
+		f.hover.refresh()
+		f.hover = nil
+	}
+	f.Focus(nil, false)
+	f.revision++
+	f.modal.Absolute = nil
+	f.modal = nil
+	f.popover = false
+	f.anchor = nil
+	f.modalControls = nil
+	restore := f.restore
+	f.restore = nil
+	if f.onClose != nil {
+		cb := f.onClose
+		f.onClose = nil
+		cb()
+	}
+	if restore != nil && contains(f.Root, restore.Root) && !restore.state.Disabled {
+		f.Focus(restore, true)
+	}
+}
+func (f *FocusScope) OverlayOpen() bool { return f.modal != nil }
+
+// ShowAnchored positions a popup against a rendered trigger. The focus scope
+// owns dismissal and restores the trigger; the placement engine owns geometry.
+func (f *FocusScope) ShowAnchored(anchor *Node, root *Node, controls []*Control, onClose func()) {
+	if f.OverlayOpen() || anchor == nil {
+		return
+	}
+	f.onClose = onClose
+	f.ShowOverlay(root, controls...)
+	f.popover = true
+	f.anchor = anchor
+}
+func (f *FocusScope) LayerTree() (*Node, []LayerPose) {
+	if f.modal == nil {
+		return f.Root, nil
+	}
+	if f.popover && f.anchor != nil {
+		b := f.anchor.Bounds
+		_, h := f.modal.Preferred()
+		v := f.Root.Bounds
+		p := behavior.PositionPopup(behavior.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H}, behavior.Point{X: b.W, Y: h}, behavior.Rect{X: v.X, Y: v.Y, W: v.W, H: v.H}, behavior.PositionOptions{Side: behavior.SideBottom, Align: behavior.AlignStart, Gap: 4, Padding: 8})
+		f.modal.Absolute = &Rect{X: p.Rect.X, Y: p.Rect.Y, W: p.Rect.W, H: p.Rect.H}
+		root := Box("stack", f.Root, f.modal)
+		return root, []LayerPose{{Node: f.modal, Scale: 1, Opacity: 1}}
+	}
+	scrim := Box("bg-zinc-950")
+	root := Box("stack", f.Root, scrim, f.modal)
+	return root, []LayerPose{{Node: scrim, Scale: 1, Opacity: .55}, {Node: f.modal, Scale: 1, Opacity: 1}}
+}
+func (f *FocusScope) hit(x, y float64) *Control {
+	root, cs := f.active()
+	for i := len(cs) - 1; i >= 0; i-- {
+		c := cs[i]
+		b := c.Root.Bounds
+		if contains(root, c.Root) && x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+			return c
+		}
+	}
+	return nil
+}
+func (f *FocusScope) cancelDrag() {
+	if c := f.dragging; c != nil {
+		c.drag.Cancel()
+		if c.dragCancel != nil {
+			c.dragCancel()
+		}
+		f.dragging = nil
+	}
+}
+func (f *FocusScope) Handle(e ControlInput) bool {
+	root, _ := f.active()
+	if c := f.dragging; c != nil && (!contains(root, c.Root) || c.state.Disabled) {
+		f.cancelDrag()
+	}
+	if f.Focused != nil && (!contains(root, f.Focused.Root) || f.Focused.state.Disabled) {
+		f.Focus(nil, false)
+	}
+	switch e.Kind {
+	case 8:
+		f.cancelDrag()
+		f.Focus(nil, false)
+		return true
+	case 7: // native primary button down; slider opts in to drag capture
+		c := f.hit(e.X, e.Y)
+		if c == nil || c.state.Disabled || c.drag == nil {
+			return false
+		}
+		f.cancelDrag()
+		f.Focus(c, false)
+		if c.dragStart != nil {
+			c.dragStart()
+		}
+		if _, ok := c.drag.Press(1, behavior.Point{X: e.X, Y: e.Y}); ok {
+			f.dragging = c
+			return true
+		}
+		return false
+	case 6:
+		if c := f.dragging; c != nil {
+			if ev, ok := c.drag.Move(1, behavior.Point{X: e.X, Y: e.Y}); ok && ev.Moved {
+				c.activateAt(e.X, e.Y, behavior.WithSource(behavior.SourcePointer, "pointer"))
+				return true
+			}
+			return false
+		}
+		c := f.hit(e.X, e.Y)
+		if c == f.hover {
+			return false
+		}
+		if f.hover != nil {
+			f.hover.state.Hover = false
+			f.hover.refresh()
+		}
+		f.hover = c
+		if c != nil {
+			c.state.Hover = true
+			c.refresh()
+		}
+		return true
+	case 2:
+		if c := f.dragging; c != nil {
+			_, ok := c.drag.End(1, behavior.Point{X: e.X, Y: e.Y})
+			f.dragging = nil
+			if ok {
+				c.activateAt(e.X, e.Y, behavior.WithSource(behavior.SourcePointer, "pointer"))
+			}
+			return true
+		}
+		c := f.hit(e.X, e.Y)
+		if c == nil {
+			if f.popover {
+				f.CloseOverlay()
+			} else if f.modal == nil {
+				f.Focus(nil, false)
+			}
+			return true
+		}
+		if c.state.Disabled {
+			return false
+		}
+		f.Focus(c, false)
+		if c.activate != nil {
+			c.activateAt(e.X, e.Y, behavior.WithSource(behavior.SourcePointer, "pointer"))
+		}
+		return true
+	case 4:
+		if c := f.Focused; c != nil && c.text != nil {
+			return c.text(e.Text)
+		}
+		return f.groupNavigate(e)
+	case 5:
+		if e.Key == 27 && f.dragging != nil {
+			f.cancelDrag()
+			return true
+		}
+		if e.Key == 9 {
+			f.Tab(e.Shift)
+			return true
+		}
+		if e.Key == 27 && f.modal != nil {
+			f.CloseOverlay()
+			return true
+		}
+		if f.groupNavigate(e) {
+			return true
+		}
+		if c := f.Focused; c != nil && c.key != nil {
+			return c.key(e)
+		}
+	}
+	return false
+}
+
+// Disclosure keeps content identity while removing it from focus traversal when closed.

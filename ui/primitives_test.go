@@ -25,7 +25,7 @@ func TestCheckboxControlled(t *testing.T) {
 	disabled := s.State(false)
 	c := Checkbox(s, "Notifications", value, ControlOptions{Disabled: disabled})
 	r := Box("bg-white", c.Root)
-	r.Layout(Rect{0, 0, 500, 100})
+	r.Layout(Rect{X: 0, Y: 0, W: 500, H: 100})
 	f := NewFocusScope(r, c)
 	label := c.Root.Children[1].Bounds
 	if !f.Handle(ControlInput{Kind: 2, X: label.X + 2, Y: label.Y + 2}) || !value.Peek() {
@@ -56,14 +56,14 @@ func TestFocusOverlayAndReorder(t *testing.T) {
 	a, b := s.State(false), s.State(false)
 	c1, c2 := Checkbox(s, "A", a, ControlOptions{}), Checkbox(s, "B", b, ControlOptions{})
 	root := Box("", c1.Root, c2.Root)
-	root.Layout(Rect{0, 0, 500, 200})
+	root.Layout(Rect{X: 0, Y: 0, W: 500, H: 200})
 	f := NewFocusScope(root, c1, c2)
 	f.Tab(false)
 	if f.Focused != c1 {
 		t.Fatal("first focus")
 	}
 	root.Children = []*Node{c2.Root, c1.Root}
-	root.Layout(Rect{0, 0, 500, 200})
+	root.Layout(Rect{X: 0, Y: 0, W: 500, H: 200})
 	f.Handle(ControlInput{Kind: 5, Key: 32})
 	if !a.Peek() || b.Peek() {
 		t.Fatal("reordered focus changed identity")
@@ -123,25 +123,25 @@ func TestSliderThumbAndSelectLayout(t *testing.T) {
 	value := s.State(0)
 	slider := Slider(s, "Volume", value, ControlOptions{})
 	root := Box("bg-white", slider.Root)
-	root.Layout(Rect{0, 0, 480, 120})
+	root.Layout(Rect{X: 0, Y: 0, W: 480, H: 120})
 	track := slider.Root.Children[0]
 	knob := track.Children[1].Children[0]
 	if knob.Bounds.X != track.Bounds.X {
 		t.Fatalf("zero thumb %v track %v", knob.Bounds, track.Bounds)
 	}
 	value.Set(100)
-	root.Layout(Rect{0, 0, 480, 120})
+	root.Layout(Rect{X: 0, Y: 0, W: 480, H: 120})
 	if math.Abs(knob.Bounds.X+knob.Bounds.W-track.Bounds.X-track.Bounds.W) > .001 {
 		t.Fatalf("end thumb %v track %v", knob.Bounds, track.Bounds)
 	}
 	value.Set(50)
-	root.Layout(Rect{0, 0, 480, 120})
+	root.Layout(Rect{X: 0, Y: 0, W: 480, H: 120})
 	if math.Abs(knob.Bounds.X+knob.Bounds.W/2-track.Bounds.X-track.Bounds.W/2) > .001 {
 		t.Fatal("half thumb not centered")
 	}
 	selected := s.State("System")
 	selectBox := Select(s, "Theme", selected, []string{"System", "Light"}, func() *FocusScope { return nil }, ControlOptions{})
-	selectBox.Root.Layout(Rect{0, 0, 300, 36})
+	selectBox.Root.Layout(Rect{X: 0, Y: 0, W: 300, H: 36})
 	label, icon := selectBox.Root.Children[0], selectBox.Root.Children[1]
 	if label.Bounds.X != 12 || math.Abs(icon.Bounds.X+icon.Bounds.W-288) > .001 {
 		t.Fatalf("wrong inline alignment %v %v", label.Bounds, icon.Bounds)
@@ -159,7 +159,7 @@ func TestRovingGroupOneTabStop(t *testing.T) {
 	a, b, c := Radio(s, "A", v, "a", ControlOptions{}), Radio(s, "B", v, "b", ControlOptions{}), Radio(s, "C", v, "c", ControlOptions{})
 	button := ActionButton(s, "Next", nil, ControlOptions{})
 	root := Box("", a.Root, b.Root, c.Root, button.Root)
-	root.Layout(Rect{0, 0, 500, 300})
+	root.Layout(Rect{X: 0, Y: 0, W: 500, H: 300})
 	f := NewFocusScope(root, a, b, c, button)
 	f.Tab(false)
 	if f.Focused != b {
