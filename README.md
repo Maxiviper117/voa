@@ -1,15 +1,17 @@
 # Voa
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Voa is an experimental native Go UI framework. Windows amd64 and Linux share the SDL2 event loop and renderer, Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code.
 
 ## Windows amd64
 
-Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an MSYS2 UCRT64 terminal, install the native compiler.
+Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an MSYS2 UCRT64 terminal, install the native compiler, CMake and Ninja.
 
 ```sh
 pacman -Syu
 # If prompted, reopen UCRT64 and repeat pacman -Syu.
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}
 ```
 
 From the repository root in PowerShell, run the following. Close each window to continue to the next command.
@@ -25,11 +27,15 @@ For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The scrip
 
 ### Dependencies and deployment
 
-The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. The compiler and Go installation are separate prerequisites.
+The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. Go, GCC, CMake (3.20+) and Ninja are separate build prerequisites.
 
-Copy **the entire dist/windows directory**. Keep these paths together.
+The build compiles [libtiff 4.7.1](https://download.osgeo.org/libtiff/tiff-4.7.1.tar.gz) from pinned source with JBIG disabled. JBIG-compressed TIFFs are unsupported in this Windows bundle. The other TIFF codecs remain enabled. The script checks the required codecs and rejects JBIG imports across the packaged executables and DLLs.
 
-- `bin/` contains the executables and all 44 required non-system DLLs. [runtime.csv](windows/runtime.csv) lists every filename, owning package version and SHA-256. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries). Keep these paths together.
+
+- `bin/` contains the executables and all 43 required non-system DLLs. [runtime.csv](windows/runtime.csv) pins the prebuilt DLLs and identifies the source archive for libtiff. Its DLL hash is blank until compilation.
+- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+- `LICENSE` and `THIRD_PARTY_NOTICES.txt` contain Voa’s MIT license and the notices generated for this build.
 - `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
 
 ### Verification
@@ -84,3 +90,9 @@ The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
 board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
+
+## License
+
+Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
+
+Icons, fonts and third-party libraries retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for icon attribution and binary redistribution requirements.

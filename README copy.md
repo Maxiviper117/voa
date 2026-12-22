@@ -58,5 +58,4 @@ IME/grapheme selection, physical GPU benchmarks, Windows/macOS backends,
 general clipping and compositing, and production packaging remain work in
 progress. The native C ABI declarations also need a production portability pass.
 
-Third-party icon notices are included under `ui/icons/`. The project-level
-license has not yet been selected.
+Voa uses the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and icons.
