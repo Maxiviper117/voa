@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/Maxiviper117/voa/demo/pages"
 	"github.com/Maxiviper117/voa/motion"
 	"github.com/Maxiviper117/voa/ui"
 	"log"
@@ -48,44 +49,30 @@ func (l *Lab) poses() []ui.LayerPose {
 	}
 	return out
 }
-func centerText(x string) *ui.Node {
-	return ui.Box("w-24 h-12 bg-zinc-950 rounded-md items-center justify-center", ui.Text(x, "text-sm font-semibold text-white"))
-}
 func Build(atlas *ui.AtlasRenderer) *Lab {
 	l := &Lab{e: motion.New(), atlas: atlas, dirty: true, builds: 1}
-	label := func(t string) *ui.Node { return ui.Text(t, "text-sm text-zinc-500") }
-	heading := func(t string) *ui.Node { return ui.Text(t, "text-xl font-semibold text-zinc-950") }
-	card := func(children ...*ui.Node) *ui.Node {
-		return ui.Box("flex-1 h-72 bg-white border border-zinc-200 rounded-xl p-5 gap-3", children...)
+	page := pages.NewMotionLab(pages.MotionActions{
+		Retarget: func() {
+			l.springRight = !l.springRight
+			goal := 0.
+			if l.springRight {
+				goal = 280
+			}
+			l.spring.x.To(goal, motion.DefaultSpring)
+		},
+		Play: l.Play, Reorder: l.Reorder,
+		Reset: func() { l.drag.x.To(0, motion.DefaultSpring) },
+	})
+	l.root = page.Root
+	l.spring = l.animate(page.Spring)
+	for _, node := range page.Timeline.Children {
+		l.stagger = append(l.stagger, l.animate(node))
 	}
-	l.spring = l.animate(centerText("Spring"))
-	springTrack := ui.Box("h-20 flex-row items-center bg-zinc-100 rounded-lg px-3", l.spring.node)
-	spring := card(heading("Interruptible spring"), label("Retarget anytime. Momentum is preserved."), springTrack, ui.Box("flex-row", ui.Button("Retarget spring", "w-40 h-10 bg-zinc-950 text-white rounded-md text-sm font-semibold", func() {
-		l.springRight = !l.springRight
-		goal := 0.
-		if l.springRight {
-			goal = 280
-		}
-		l.spring.x.To(goal, motion.DefaultSpring)
-	})), label("Analytic damped oscillator / independent clock"))
-	var st []*ui.Node
-	for _, t := range []string{"01", "02", "03"} {
-		n := ui.Box("w-28 h-20 bg-zinc-950 rounded-lg items-center justify-center", ui.Text(t, "text-2xl font-semibold text-white"))
-		l.stagger = append(l.stagger, l.animate(n))
-		st = append(st, n)
+	l.tileRow = page.Tiles
+	for _, node := range l.tileRow.Children {
+		l.tiles = append(l.tiles, l.animate(node))
 	}
-	timeline := card(heading("Staggered timeline"), label("Three layers, offset in time, multiple tracks."), ui.Box("flex-row h-20 gap-3", st...), ui.Box("flex-row", ui.Button("Play sequence", "w-36 h-10 bg-zinc-950 rounded-md text-white text-sm font-semibold", l.Play)), label("Translation + opacity + scale"))
-	l.tileRow = ui.Box("flex-row gap-3 h-16")
-	for _, title := range []string{"Alpha", "Beta", "Gamma"} {
-		n := ui.Box("w-32 h-16 bg-zinc-100 border border-zinc-300 rounded-lg items-center justify-center", ui.Text(title, "text-sm font-semibold text-zinc-950"))
-		l.tiles = append(l.tiles, l.animate(n))
-		l.tileRow.Children = append(l.tileRow.Children, n)
-	}
-	layout := card(heading("Layout transitions"), label("Reorder keyed layers with FLIP offsets."), l.tileRow, ui.Box("flex-row", ui.Button("Reorder cards", "w-36 h-10 bg-zinc-950 rounded-md text-white text-sm font-semibold", l.Reorder)), label("Same node instances, animated new positions"))
-	l.drag = l.animate(centerText("Drag"))
-	dragTrack := ui.Box("h-20 flex-row items-center bg-zinc-100 rounded-lg px-3", l.drag.node)
-	gesture := card(heading("Gesture snap"), label("Drag the thumb; release with velocity."), dragTrack, ui.Box("flex-row", ui.Button("Reset gesture", "w-36 h-10 bg-zinc-950 rounded-md text-white text-sm font-semibold", func() { l.drag.x.To(0, motion.DefaultSpring) })), label("Pointer input + velocity-driven spring"))
-	l.root = ui.Box("bg-white p-8 gap-4", ui.Box("flex-row justify-between items-center h-16", ui.Box("gap-1", ui.Text("Motion lab", "text-3xl font-semibold text-zinc-950"), label("Native animation engine • render-clock driven")), ui.Box("flex-row items-center gap-2", ui.Icon("lucide/zap", "w-5 h-5 text-zinc-700"), ui.Text("SIGNAL UI / MOTION", "text-xs font-mono text-zinc-500"))), ui.Box("flex-row gap-4 h-72", spring, timeline), ui.Box("flex-row gap-4 h-72", layout, gesture), ui.Text("Cached shapes and glyphs  /  No component rerender on animation ticks", "text-xs font-mono text-zinc-500"))
+	l.drag = l.animate(page.Drag)
 	return l
 }
 func (l *Lab) Play() {

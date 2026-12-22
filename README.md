@@ -91,6 +91,21 @@ board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
 
+## Composing demos
+
+Start with [the kitchen page](demo/pages/kitchen.go) or [the behavior lab](demo/pages/behavior.go).
+Each component is a Go function. The commands in `cmd/` own window setup, flags and capture scripts.
+
+- [Atoms](demo/atoms) apply shared text styles to Voa primitives.
+- [Molecules](demo/molecules) combine primitives into headings, rows and cards.
+- [Organisms](demo/organisms) build interactive panels and expose typed handles for fixtures.
+- [Templates](demo/templates) arrange panels and register their controls in visual order.
+- [Pages](demo/pages) connect state and callbacks to a complete view.
+
+To add a gallery panel, build it in `demo/organisms`, use `p.add(control)` where each
+control appears in the row, then place its `Panel` in the page's gallery. Keep popup
+and dialog controls in their own overlay scopes.
+
 ## License
 
 Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
