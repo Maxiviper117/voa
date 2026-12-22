@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Voa is an experimental native Go UI framework. Windows amd64 and Linux share the SDL2 event loop and renderer, Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code.
+Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
 
 ## Build and run demos with Make
 
@@ -112,6 +112,59 @@ The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
 board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
+
+## Experimental SDL3 GPU backend
+
+Use `BACKEND=sdl3gpu` with any Make build or run target. The `sdl3gpu` Go
+build tag selects a separate native adapter. Accelerated windows use
+[SDL_CreateGPURenderer](https://wiki.libsdl.org/SDL3/SDL_CreateGPURenderer)
+and require a working GPU device. Explicit software windows still use
+software rendering. Each executable links one SDL version.
+
+On Windows the existing build prerequisites suffice. Make downloads the
+checksum-pinned SDL 3.4.22 MinGW archive and packages `SDL3.dll` in
+`dist/windows-sdl3gpu/bin/`. For PowerShell use
+`./windows/build.ps1 -SDL3GPU -Demos motionlab`. Keep this distribution
+separate from `dist/windows/`.
+
+On Linux install SDL 3.4+ development files with `pkg-config` metadata
+and a Vulkan driver alongside the other graphics prerequisites. To build
+the tested SDL version locally on Ubuntu with X11, run the following
+from the repository root.
+
+```sh
+sudo apt install curl cmake ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libvulkan1
+prefix="$HOME/.local/voa-sdl-3.4.22"
+work=$(mktemp -d)
+(
+  set -e
+  cd "$work"
+  curl -fLO https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+  echo '60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  SDL3-3.4.22.tar.gz' | sha256sum -c -
+  tar -xzf SDL3-3.4.22.tar.gz
+  cmake -G Ninja -S SDL3-3.4.22 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DSDL_WAYLAND=OFF
+  cmake --build build
+  cmake --install build
+)
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Compare the same scripted workload on a graphical desktop. Linux puts the
+second executable in `dist/linux-sdl3gpu/bin/`.
+
+```sh
+make run-motionlab BACKEND=sdl2 ARGS="-capture dist/bench-sdl2"
+make run-motionlab BACKEND=sdl3gpu ARGS="-capture dist/bench-sdl3gpu"
+```
+
+Compare the two `motion-benchmark.json` reports and their PNGs. The GPU
+build should report renderer `gpu` and its device driver. The prototype
+uses SDL's built-in GPU pipelines. Voa still transforms cached vertices
+on the CPU. For native pixel and input regression tests, set
+`VOA_TEST_RENDERER=sdl3gpu` and run `go test -tags=sdl3gpu -count=1 ./internal/platform`
+in the configured build environment. For the baseline set
+`VOA_TEST_RENDERER=sdl2` and omit the tag.
 
 ## Motion Lab
 

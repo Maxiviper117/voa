@@ -11,6 +11,8 @@ Keep both icon notices with copies of the icons, including compiled applications
 
 ## Redistributing binaries
 
+The optional Windows SDL3 GPU build uses [SDL 3.4.22](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22) under the zlib license. Its separate `dist/windows-sdl3gpu/` distribution includes `bin/SDL3.dll`, the matching runtime manifest and the upstream SDL3 license in the generated notices. The same redistribution requirements below apply to the shared libraries in this build.
+
 The [Windows build](windows/build.ps1) generates `dist/windows/THIRD_PARTY_NOTICES.txt` for the DLLs in `runtime.csv`, the Go runtime and the icons. Include it and `LICENSE` with the binaries. The [notice rules](windows/notices.csv) select terms for the shipped components. [Supplemental notices](windows/notices/) cover code omitted from the package notices. Check Linux packages separately if you redistribute them.
 
 **The notices alone do not satisfy source obligations.** Before distributing Windows binaries, supply the corresponding source for the libraries that require it.

@@ -45,7 +45,8 @@ func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
 		x, y := (float64(v.position.x)-centerX)*p.Scale, (float64(v.position.y)-centerY)*p.Scale
 		v.position.x = C.float(centerX + x*cs - y*sn + p.X)
 		v.position.y = C.float(centerY + x*sn + y*cs + p.Y)
-		v.color.a = C.uint8_t(math.Round(float64(v.color.a) * max(0, min(1, p.Opacity))))
+		alpha := float64(v.color.a) / C.channelMax * max(0, min(1, p.Opacity))
+		v.color.a = channel(uint8(math.Round(255 * alpha)))
 	}
 }
 
@@ -86,14 +87,14 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 	}
 	st.Prepare = time.Since(start)
 	start = time.Now()
-	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
+	if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
 		return st, sdlError("motion clear")
 	}
 	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
 		if len(v) == 0 || len(i) == 0 {
 			return nil
 		}
-		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+		if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
 			return sdlError("motion draw")
 		}
 		st.GeometryCalls++
@@ -119,7 +120,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
 		defer C.cairo_surface_destroy(surf)
 		C.cairo_surface_flush(surf)
-		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
 			return st, sdlError("motion capture")
 		}
 		C.cairo_surface_mark_dirty(surf)
@@ -129,7 +130,9 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			return st, fmt.Errorf("motion capture failed")
 		}
 	}
-	C.SDL_RenderPresent(a.w.r)
+	if C.voa_present(a.w.r) != 0 {
+		return st, sdlError("present")
+	}
 	st.Submit = time.Since(start)
 	return st, nil
 }

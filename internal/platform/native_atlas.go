@@ -69,7 +69,7 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	if a.tex == nil {
 		return nil, sdlError("create atlas")
 	}
-	if C.SDL_SetTextureBlendMode(a.tex, 1) != 0 {
+	if C.voa_SetTextureBlendMode(a.tex, 1) != 0 {
 		C.SDL_DestroyTexture(a.tex)
 		return nil, sdlError("atlas blending")
 	}
@@ -175,7 +175,7 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	}
 	e.x, e.y = a.x, a.y
 	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
-	if C.SDL_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
+	if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
 		return e, sdlError("atlas upload")
 	}
 	a.x += e.w + 2
@@ -189,8 +189,15 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	a.stats.UploadBytes += e.w * e.h * 4
 	return e, nil
 }
+
+// SDL2 stores color channels as bytes. SDL3 uses normalized floats.
+func channel(v uint8) C.ColorChannel { return C.ColorChannel(float64(v) * C.channelMax / 255) }
 func vertex(x, y, u, v float64, col Color) C.GPUVertex {
-	return C.GPUVertex{position: C.FPoint{x: C.float(x), y: C.float(y)}, color: C.VertexColor{r: C.uint8_t(col >> 16), g: C.uint8_t(col >> 8), b: C.uint8_t(col), a: 255}, tex_coord: C.FPoint{x: C.float(u), y: C.float(v)}}
+	return C.GPUVertex{
+		position:  C.FPoint{x: C.float(x), y: C.float(y)},
+		color:     C.VertexColor{r: channel(uint8(col >> 16)), g: channel(uint8(col >> 8)), b: channel(uint8(col)), a: C.channelMax},
+		tex_coord: C.FPoint{x: C.float(u), y: C.float(v)},
+	}
 }
 func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
 	if b.W <= 0 || b.H <= 0 {
@@ -367,14 +374,14 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	}
 	a.stats.Prepare = time.Since(t)
 	t = time.Now()
-	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
+	if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
 		return a.stats, sdlError("clear")
 	}
 	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
 		if len(v) == 0 {
 			return nil
 		}
-		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+		if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
 			return sdlError("geometry")
 		}
 		a.stats.GeometryCalls++
@@ -390,7 +397,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
 		defer C.cairo_surface_destroy(surf)
 		C.cairo_surface_flush(surf)
-		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
 			return a.stats, sdlError("read geometry")
 		}
 		C.cairo_surface_mark_dirty(surf)
@@ -400,7 +407,9 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 			return a.stats, fmt.Errorf("capture failed")
 		}
 	}
-	C.SDL_RenderPresent(a.w.r)
+	if C.voa_present(a.w.r) != 0 {
+		return a.stats, sdlError("present")
+	}
 	a.stats.Submit = time.Since(t)
 	return a.stats, nil
 }

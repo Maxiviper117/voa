@@ -27,10 +27,17 @@ func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks u
 	return kind, float64(cx), float64(cy), uint32(stamp)
 }
 
-// InjectPointer passes a synthetic pointer event through SDL to the supplied handler.
-func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64, float64)) error {
+func (n *Window) queuePointer(kind int, x, y float64) error {
 	if C.push_pointer(n.w, C.int(kind), C.int(x), C.int(y)) != 1 {
 		return sdlError("pointer queue")
+	}
+	return nil
+}
+
+// InjectPointer passes a synthetic pointer event through SDL to the supplied handler.
+func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64, float64)) error {
+	if err := n.queuePointer(kind, x, y); err != nil {
+		return err
 	}
 	for until := time.Now().Add(time.Second); time.Now().Before(until); {
 		event, x, y := n.PointerEvent(50)
@@ -63,7 +70,7 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	}
 	*w = *fresh
 	var rw, rh C.int
-	if C.SDL_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
+	if C.voa_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
 		return fmt.Errorf("new drawable size mismatch %dx%d", rw, rh)
 	}
 	next, err := NewAtlasRenderer(w)
