@@ -1,5 +1,7 @@
 # Voa
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Voa is an experimental native Go UI framework. Windows amd64 and Linux share the SDL2 event loop and renderer, Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code.
 
 ## Windows amd64
@@ -27,7 +29,7 @@ For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The scrip
 
 The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. The compiler and Go installation are separate prerequisites.
 
-Copy **the entire dist/windows directory**. Keep these paths together.
+For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries), including the GPL dependency on JBIG-KIT. Keep these paths together.
 
 - `bin/` contains the executables and all 44 required non-system DLLs. [runtime.csv](windows/runtime.csv) lists every filename, owning package version and SHA-256. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
 - `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
@@ -57,3 +59,9 @@ SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
+
+## License
+
+Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
+
+Icons, fonts and third-party libraries retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for attributions, license texts and the source and replacement requirements that apply when distributing binaries.
