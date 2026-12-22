@@ -6,12 +6,12 @@ Voa is an experimental native Go UI framework. Windows amd64 and Linux share the
 
 ## Windows amd64
 
-Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an MSYS2 UCRT64 terminal, install the native compiler.
+Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an MSYS2 UCRT64 terminal, install the native compiler, CMake and Ninja.
 
 ```sh
 pacman -Syu
 # If prompted, reopen UCRT64 and repeat pacman -Syu.
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}
 ```
 
 From the repository root in PowerShell, run the following. Close each window to continue to the next command.
@@ -27,11 +27,14 @@ For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The scrip
 
 ### Dependencies and deployment
 
-The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. The compiler and Go installation are separate prerequisites.
+The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. Go, GCC, CMake (3.20+) and Ninja are separate build prerequisites.
 
-For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries), including the GPL dependency on JBIG-KIT. Keep these paths together.
+The build compiles [libtiff 4.7.1](https://download.osgeo.org/libtiff/tiff-4.7.1.tar.gz) from pinned source with JBIG disabled. JBIG-compressed TIFFs are unsupported in this Windows bundle. The other TIFF codecs remain enabled. The script checks the required codecs and rejects JBIG imports across the packaged executables and DLLs.
 
-- `bin/` contains the executables and all 44 required non-system DLLs. [runtime.csv](windows/runtime.csv) lists every filename, owning package version and SHA-256. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries). Keep these paths together.
+
+- `bin/` contains the executables and all 43 required non-system DLLs. [runtime.csv](windows/runtime.csv) pins the prebuilt DLLs and identifies the source archive for libtiff. Its DLL hash is blank until compilation.
+- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
 - `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
 
 ### Verification
