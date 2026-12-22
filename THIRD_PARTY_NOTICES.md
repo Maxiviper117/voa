@@ -1,0 +1,20 @@
+# Third-party notices
+
+Voa’s original code is [MIT-licensed](LICENSE). The [embedded SVGs](ui/icons.go) retain their own terms.
+
+| Icons | Attribution and license |
+| --- | --- |
+| Check and folder | Tailwind Labs, Inc. · [Heroicons MIT license](ui/icons/LICENSE-heroicons.txt) |
+| Search, zap and the matching chevron-down path | Lucide Icons and Contributors · [Lucide ISC and Feather MIT notices](ui/icons/LICENSE-lucide.txt), including Cole Bemis |
+
+Keep both icon notices with copies of the icons, including compiled applications. Voa uses system fonts and ships no font files.
+
+## Redistributing binaries
+
+The [Windows build](windows/build.ps1) generates `dist/windows/THIRD_PARTY_NOTICES.txt` for the DLLs in `runtime.csv`, the Go runtime and the icons. Include it and `LICENSE` with the binaries. The [notice rules](windows/notices.csv) select terms for the shipped components. [Supplemental notices](windows/notices/) cover code omitted from the package notices. Check Linux packages separately if you redistribute them.
+
+**The notices alone do not satisfy source obligations.** Before distributing Windows binaries, supply the corresponding source for the libraries that require it.
+
+- Under [LGPL 2.1 sections 4 and 6](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), provide matching library source, patches and build scripts. For downloads, offer equivalent access from the same place. Keep DLLs replaceable with compatible modified builds. Permit modification for the user’s own use and reverse engineering to debug those changes. If you display copyright notices in the app, include the library notices and direct users to the license.
+- Follow [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6) for the GCC runtime DLLs. The [GCC runtime exception](https://www.gnu.org/licenses/gcc-exception-3.1.html) covers eligible combinations with independent modules.
+- Keep [MPL 2.0](https://www.mozilla.org/MPL/2.0/) covered source available and tell recipients how to obtain it. The generated notices identify the covered Rust components in librsvg and link to their sources.

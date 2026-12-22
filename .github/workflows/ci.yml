@@ -4,13 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Returning a PR to draft cancels any builds still running for it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -41,7 +48,10 @@ jobs:
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
           cache: false
 
       - name: Build and verify Windows graphics dependencies
@@ -78,6 +88,22 @@ jobs:
             "$RUNNER_TEMP/commands/$demo" -capture "$RUNNER_TEMP/$demo"
             test -s "$(find "$RUNNER_TEMP/$demo" -name '*.png' -print -quit)"
           done
+
+      - name: Check Windows distribution notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((Get-FileHash LICENSE).Hash -ne (Get-FileHash dist/windows/LICENSE).Hash) {
+            throw 'Packaged MIT license does not match LICENSE'
+          }
+          $notices = Get-Content dist/windows/THIRD_PARTY_NOTICES.txt -Raw -Encoding utf8
+          foreach ($dll in Get-ChildItem dist/windows/bin -Filter *.dll) {
+            if (!$notices.Contains($dll.Name)) { throw "Missing notice for $($dll.Name)" }
+          }
+          foreach ($file in Get-ChildItem ui/icons/LICENSE-*.txt) {
+            $text = Get-Content $file -Raw -Encoding utf8
+            if (!$notices.Contains($text.TrimEnd())) { throw "Missing attribution for $file" }
+          }
 
       - name: Exercise packaged Windows rendering and input
         if: runner.os == 'Windows'

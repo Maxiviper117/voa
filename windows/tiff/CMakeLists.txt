@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.20)
+project(voa_tiff LANGUAGES C CXX)
+
+# Only link codecs from the verified UCRT64 SDK, even on a developer PC
+# with other TIFF or JBIG packages installed.
+set(CMAKE_FIND_ROOT_PATH "${SDK}")
+set(CMAKE_PREFIX_PATH "${SDK}")
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(CMAKE_DISABLE_FIND_PACKAGE_JBIG TRUE)
+set(jbig OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS ON)
+foreach(codec zlib libdeflate jpeg old-jpeg lerc lzma pixarlog webp zstd)
+    set(${codec} ON CACHE BOOL "" FORCE)
+endforeach()
+foreach(component tools tests contrib docs)
+    set(tiff-${component} OFF CACHE BOOL "" FORCE)
+endforeach()
+
+add_subdirectory("${TIFF_SOURCE}" upstream EXCLUDE_FROM_ALL)
+get_directory_property(has_jbig DIRECTORY "${TIFF_SOURCE}" DEFINITION JBIG_SUPPORT)
+if(has_jbig)
+    message(FATAL_ERROR "JBIG must be disabled")
+endif()
+foreach(codec ZLIB LIBDEFLATE JPEG OJPEG LERC LZMA PIXARLOG WEBP ZSTD)
+    get_directory_property(enabled DIRECTORY "${TIFF_SOURCE}" DEFINITION ${codec}_SUPPORT)
+    if(NOT enabled)
+        message(FATAL_ERROR "Missing required TIFF codec: ${codec}")
+    endif()
+endforeach()
+# GDK Pixbuf imports the versioned MinGW name, not CMake's libtiff.dll.
+set_target_properties(tiff PROPERTIES OUTPUT_NAME tiff-6
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_link_options(tiff PRIVATE -Wl,--no-insert-timestamp)
