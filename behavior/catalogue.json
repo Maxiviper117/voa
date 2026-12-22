@@ -1,0 +1,818 @@
+[
+  {
+    "sdk": "createRovingFocus",
+    "guide": "FOCUS.md",
+    "equivalent": "NewRovingFocus / SetItems / Set / Move / First / Last / TabStop",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createGridFocus",
+    "guide": "FOCUS.md",
+    "equivalent": "NewGridFocus / Move / Set / SetBlocked / SetSize (logical cells, not just mounted cells)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "byCell",
+    "guide": "FOCUS.md",
+    "equivalent": "ByCell (only sends old/new changed cell)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "spatialMove",
+    "guide": "FOCUS.md",
+    "equivalent": "SpatialMove / RovingFocus.SpatialMove",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "nearestInDirection",
+    "guide": "FOCUS.md",
+    "equivalent": "NearestInDirection",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createTypeahead",
+    "guide": "FOCUS.md",
+    "equivalent": "NewTypeahead / Push (caller-supplied time; Unicode case-insensitive prefix and repeated character cycling)",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createFocusRecovery",
+    "guide": "FOCUS.md",
+    "equivalent": "FocusRecovery",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "keepFocus",
+    "guide": "FOCUS.md",
+    "equivalent": "KeepFocus (same-key preservation across collection changes, fallback on removal)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "inputHints",
+    "guide": "FOCUS.md",
+    "equivalent": "InputHints (native field metadata)",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "registerShortcut",
+    "guide": "FOCUS.md",
+    "equivalent": "ShortcutRegistry.Register / Dispatch / unregister closure",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createInputHistory",
+    "guide": "LISTS.md",
+    "equivalent": "NewInputHistory + Push, Previous, Next, Reset, Entries",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "isTypeaheadKey",
+    "guide": "LISTS.md",
+    "equivalent": "IsTypeaheadKey, IsComposing on TextKey, with modifiers and composition supplied by native input",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "labelOf",
+    "guide": "LISTS.md",
+    "equivalent": "LabelOf explicit accessible/visible/fallback name",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "isComposing",
+    "guide": "LISTS.md",
+    "equivalent": "IsTypeaheadKey, IsComposing on TextKey, with modifiers and composition supplied by native input",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "pageLocale",
+    "guide": "LISTS.md",
+    "equivalent": "PageLocale, UserLocale, ToLocale injected configuration; normalizes common POSIX/BCP-47 tags, does not consult OS or full registry",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "userLocale",
+    "guide": "LISTS.md",
+    "equivalent": "PageLocale, UserLocale, ToLocale injected configuration; normalizes common POSIX/BCP-47 tags, does not consult OS or full registry",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "toLocale",
+    "guide": "LISTS.md",
+    "equivalent": "PageLocale, UserLocale, ToLocale injected configuration; normalizes common POSIX/BCP-47 tags, does not consult OS or full registry",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "fuzzyScore",
+    "guide": "LISTS.md",
+    "equivalent": "FuzzyScore deterministic subsequence + adjacency/prefix/word-boundary score, case-folded",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "matchRanges",
+    "guide": "LISTS.md",
+    "equivalent": "MatchRanges and MatchSegments; half-open Unicode rune offsets, not grapheme clusters or UTF-8 bytes",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "matchSegments",
+    "guide": "LISTS.md",
+    "equivalent": "MatchRanges and MatchSegments; half-open Unicode rune offsets, not grapheme clusters or UTF-8 bytes",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createSelection",
+    "guide": "FOCUS.md",
+    "equivalent": "NewSelection / Select / Set / Clear / SelectAll / SetItems (one/many + Shift/Toggle)",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createLasso",
+    "guide": "FOCUS.md",
+    "equivalent": "NewLasso / Begin / Move / Keys / End / Cancel",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createCellRange",
+    "guide": "FOCUS.md",
+    "equivalent": "NewCellRange / Extend / Contains / Count / Each",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "byCellRange",
+    "guide": "FOCUS.md",
+    "equivalent": "ByCellRange (rectangle subtraction, only affected cells notified)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "cellRangeMessage",
+    "guide": "FOCUS.md",
+    "equivalent": "CellRangeMessage (English announcement text)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "cellsToText",
+    "guide": "FOCUS.md",
+    "equivalent": "CellsToText (TSV with quoting)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "textToCells",
+    "guide": "FOCUS.md",
+    "equivalent": "TextToCells (strict quoted TSV parser)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindDrag",
+    "guide": "DRAG.md",
+    "equivalent": "NewDrag, DragThreshold (3 pixels), Press/Move/End/Cancel with DragEvent flags (Capture, Release, ConsumeClick). Call Move once per frame if coalescing is desired.",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "dragThreshold",
+    "guide": "DRAG.md",
+    "equivalent": "NewDrag, DragThreshold (3 pixels), Press/Move/End/Cancel with DragEvent flags (Capture, Release, ConsumeClick). Call Move once per frame if coalescing is desired.",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createReorder",
+    "guide": "DRAG.md",
+    "equivalent": "NewReorder, Grab/Place/Step/Drop/Cancel/Move, ReorderMessage",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createTreeReorder",
+    "guide": "DRAG.md",
+    "equivalent": "NewTreeReorder, Grab/Place/Step/Drop/Cancel, MoveTreeSubtree, SubtreeEnd, TreeReorderMessage. Flat preorder keys/depth; clamped nesting, reject cycles and prevent unrelated parent changes.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createTransfer",
+    "guide": "DRAG.md",
+    "equivalent": "NewTransfer, Grab/MoveTo/Step/Drop/Cancel/Move, rule callback, TransferMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindDragPreview",
+    "guide": "DRAG.md",
+    "equivalent": "NewDragPreview, Update/Close with offset rectangle to render above the native UI",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createAutoScroll",
+    "guide": "DRAG.md",
+    "equivalent": "NewAutoScroll, Update/Step/StepNested/Stop, per-axis innermost-first clamped scrolling and deterministic elapsed-time speed",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "settleDraft",
+    "guide": "DRAG.md",
+    "equivalent": "SettleDraft/Value/Cancel with external equality and explicit deadline; no asynchronous timer",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "reorderMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewReorder, Grab/Place/Step/Drop/Cancel/Move, ReorderMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "subtreeEnd",
+    "guide": "DRAG.md",
+    "equivalent": "NewTreeReorder, Grab/Place/Step/Drop/Cancel, MoveTreeSubtree, SubtreeEnd, TreeReorderMessage. Flat preorder keys/depth; clamped nesting, reject cycles and prevent unrelated parent changes.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "treeReorderMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewTreeReorder, Grab/Place/Step/Drop/Cancel, MoveTreeSubtree, SubtreeEnd, TreeReorderMessage. Flat preorder keys/depth; clamped nesting, reject cycles and prevent unrelated parent changes.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "transferMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewTransfer, Grab/MoveTo/Step/Drop/Cancel/Move, rule callback, TransferMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createMove",
+    "guide": "DRAG.md",
+    "equivalent": "NewMove, Begin/MoveBy/Nudge, Preview.Commit or Cancel, MoveMessage. Snapping and bounds",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createResize",
+    "guide": "DRAG.md",
+    "equivalent": "NewResize, Begin(edge)/By/Nudge, Preview.Commit or Cancel, ResizeMessage. Anchor opposite edges, minimum/maximum sizes, bounds and snaps",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createSwipeActions",
+    "guide": "DRAG.md",
+    "equivalent": "NewSwipeActions, Begin/By/Release/Cancel/Close, open offset or full-swipe action result",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindHold",
+    "guide": "DRAG.md",
+    "equivalent": "NewHold and NewRepeat with caller timestamps, Tick emits due action count (capped after stall), Release/Cancel",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindRepeat",
+    "guide": "DRAG.md",
+    "equivalent": "NewHold and NewRepeat with caller timestamps, Tick emits due action count (capped after stall), Release/Cancel",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createArea",
+    "guide": "DRAG.md",
+    "equivalent": "Area.At and Position, stepped and clamped axes, optional inverted y",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createSpans",
+    "guide": "DRAG.md",
+    "equivalent": "NewSpans, Begin/Draw/Move/Resize/Delete/Drop/Cancel; StackSpans interval lanes, IsSpanFree half-open overlap and SpansMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "stackSpans",
+    "guide": "DRAG.md",
+    "equivalent": "NewSpans, Begin/Draw/Move/Resize/Delete/Drop/Cancel; StackSpans interval lanes, IsSpanFree half-open overlap and SpansMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createPreview",
+    "guide": "DRAG.md",
+    "equivalent": "NewPreview generic comparable-value transaction, Begin/Try/Value/Commit/Cancel",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "moveMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewMove, Begin/MoveBy/Nudge, Preview.Commit or Cancel, MoveMessage. Snapping and bounds",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "resizeMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewResize, Begin(edge)/By/Nudge, Preview.Commit or Cancel, ResizeMessage. Anchor opposite edges, minimum/maximum sizes, bounds and snaps",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "isSpanFree",
+    "guide": "DRAG.md",
+    "equivalent": "NewSpans, Begin/Draw/Move/Resize/Delete/Drop/Cancel; StackSpans interval lanes, IsSpanFree half-open overlap and SpansMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "spansMessage",
+    "guide": "DRAG.md",
+    "equivalent": "NewSpans, Begin/Draw/Move/Resize/Delete/Drop/Cancel; StackSpans interval lanes, IsSpanFree half-open overlap and SpansMessage",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createListbox",
+    "guide": "LISTS.md",
+    "equivalent": "NewListbox + SetOptions, SetQuery, Move/Home/End, Highlight, Choose; stable keyed options, disabled/hidden behavior",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createVirtualizer",
+    "guide": "LISTS.md",
+    "equivalent": "NewVirtualizer + SetRows, Window, ScrollTo; variable measured heights; prefix sums and binary-searched visible range; count-based overscan",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createStickToBottom",
+    "guide": "LISTS.md",
+    "equivalent": "NewStickToBottom + OnScroll, ContentChanged, Follow; follows only when close to previous bottom",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindScrollPicker",
+    "guide": "LISTS.md",
+    "equivalent": "ScrollPicker.Pick/Snap; caller provides scroll position and measured viewport; no native scroll interception",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createInlineEdit",
+    "guide": "LISTS.md",
+    "equivalent": "NewInlineEdit + Begin, SetDraft, Commit(validate), Cancel, SetValue; rejects lost-update conflicts",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createTreeCollection",
+    "guide": "LISTS.md",
+    "equivalent": "NewTreeCollection, TreeDataNodes, TreeFromPaths, VisibleTreeRows/VisibleRows, Node/Parent/Children/Level; rejects duplicate IDs, missing parents and cycles",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "treeDataNodes",
+    "guide": "LISTS.md",
+    "equivalent": "NewTreeCollection, TreeDataNodes, TreeFromPaths, VisibleTreeRows/VisibleRows, Node/Parent/Children/Level; rejects duplicate IDs, missing parents and cycles",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "treeFromPaths",
+    "guide": "LISTS.md",
+    "equivalent": "NewTreeCollection, TreeDataNodes, TreeFromPaths, VisibleTreeRows/VisibleRows, Node/Parent/Children/Level; rejects duplicate IDs, missing parents and cycles",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "visibleTreeRows",
+    "guide": "LISTS.md",
+    "equivalent": "NewTreeCollection, TreeDataNodes, TreeFromPaths, VisibleTreeRows/VisibleRows, Node/Parent/Children/Level; rejects duplicate IDs, missing parents and cycles",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "treeCheckedStates",
+    "guide": "LISTS.md",
+    "equivalent": "TreeCheckedStates, ToggleTreeChecked; selected leaf IDs form the normalized value, branch aggregate derived, disabled subtree preserved",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "toggleTreeChecked",
+    "guide": "LISTS.md",
+    "equivalent": "TreeCheckedStates, ToggleTreeChecked; selected leaf IDs form the normalized value, branch aggregate derived, disabled subtree preserved",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindPanel",
+    "guide": "MOTION.md",
+    "equivalent": "BindPanel / Panel.SetOpen, Measure, Advance, with focus recovery callback",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "hiddenAttrs",
+    "guide": "MOTION.md",
+    "equivalent": "HiddenAttrs, semantic HiddenState (visible, mounted, interactive, searchable)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindFindable",
+    "guide": "MOTION.md",
+    "equivalent": "BindFindable / Findable.Find, with explicit matching/reveal callbacks",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "supportsHiddenUntilFound",
+    "guide": "MOTION.md",
+    "equivalent": "SupportsHiddenUntilFound (false; no native browser search capability); app Findable is available",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "animateIn",
+    "guide": "MOTION.md",
+    "equivalent": "AnimateIn / AnimateOut, Presence.Advance (advance using caller clock), cancellation, reversal, reduced-motion",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "animateOut",
+    "guide": "MOTION.md",
+    "equivalent": "AnimateIn / AnimateOut, Presence.Advance (advance using caller clock), cancellation, reversal, reduced-motion",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createVelocityTracker",
+    "guide": "MOTION.md",
+    "equivalent": "CreateVelocityTracker, Add, Velocity, Reset; duration window and monotonic samples",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "projectDistance",
+    "guide": "MOTION.md",
+    "equivalent": "ProjectDistance, analytic exponential damping",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "solveSpring",
+    "guide": "MOTION.md",
+    "equivalent": "SolveSpring delegates to existing analytic Voa motion engine",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "rubberBand",
+    "guide": "MOTION.md",
+    "equivalent": "RubberBand, bounded continuous outside-range resistance",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "sectorOf",
+    "guide": "MOTION.md",
+    "equivalent": "SectorOf, angular sectors with a dead zone",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createPopup",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPopup[T], Open, Toggle, Close, FinishOpen, FinishClose, IsOpen, Mounted. Animation completion must present the current generation; stale completions are rejected.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupState",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPopup[T], Open, Toggle, Close, FinishOpen, FinishClose, IsOpen, Mounted. Animation completion must present the current generation; stale completions are rejected.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupTrigger",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPopup[T], Open, Toggle, Close, FinishOpen, FinishClose, IsOpen, Mounted. Animation completion must present the current generation; stale completions are rejected.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupContent",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPopup[T], Open, Toggle, Close, FinishOpen, FinishClose, IsOpen, Mounted. Animation completion must present the current generation; stale completions are rejected.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupClose",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPopup[T], Open, Toggle, Close, FinishOpen, FinishClose, IsOpen, Mounted. Animation completion must present the current generation; stale completions are rejected.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupTitle",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupDescription",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupArrow",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupBackdrop",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupViewport",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "popupSlots",
+    "guide": "POPUPS.md",
+    "equivalent": "Popup.Parts generates role, stable slot IDs, accessible relationship descriptors, mounted/open and inert flags. Actual semantics must be exposed by the native view adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "position",
+    "guide": "POPUPS.md",
+    "equivalent": "PositionPopup places native logical rectangles, supports the four sides, alignment, RTL, gap and viewport padding, opposite-side flip, viewport clamping, local arrow coordinates and explicit clipping flag.",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "bindLayer",
+    "guide": "POPUPS.md",
+    "equivalent": "LayerStack, Push, Remove, Persist (reference-counted release), AllowsTarget, Escape, OutsidePress, IsDismissal. The input adapter must route consistently through the layer stack.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "bindPersistentLayer",
+    "guide": "POPUPS.md",
+    "equivalent": "LayerStack, Push, Remove, Persist (reference-counted release), AllowsTarget, Escape, OutsidePress, IsDismissal. The input adapter must route consistently through the layer stack.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "isDismissal",
+    "guide": "POPUPS.md",
+    "equivalent": "LayerStack, Push, Remove, Persist (reference-counted release), AllowsTarget, Escape, OutsidePress, IsDismissal. The input adapter must route consistently through the layer stack.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "supportsTopLayer",
+    "guide": "POPUPS.md",
+    "equivalent": "PlatformCapabilities.SupportsTopLayer, explicitly reported by the backend. Native overlay compositing is separate.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "createPreference",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPreference[T], Set, Value, Subscribe, Snapshot: validated options, persist before publication, unsubscribe and serial notifications.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createColorScheme",
+    "guide": "POPUPS.md",
+    "equivalent": "NewColorScheme, Preference, Resolved, SetSystem, Subscribe: explicit light/dark/system, with system preference injected by native adapter.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "colorSchemeOf",
+    "guide": "POPUPS.md",
+    "equivalent": "NewColorScheme, Preference, Resolved, SetSystem, Subscribe: explicit light/dark/system, with system preference injected by native adapter.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "preferencesScript",
+    "guide": "POPUPS.md",
+    "equivalent": "Preference.Snapshot before first paint.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "createPointerKind",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPointerPreference, Current, Update: native input adapter supplies pointer/hover info.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "pointerKindOf",
+    "guide": "POPUPS.md",
+    "equivalent": "NewPointerPreference, Current, Update: native input adapter supplies pointer/hover info.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "createLocalStorage",
+    "guide": "POPUPS.md",
+    "equivalent": "FileStore in an application-owned explicit directory; hashed keys, temp file write/sync and atomic rename. No browser storage read.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createSessionStorage",
+    "guide": "POPUPS.md",
+    "equivalent": "MemoryStore: copy-on-read/write, process/session lifetime under caller control.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createCookieStorage",
+    "guide": "POPUPS.md",
+    "equivalent": "Not applicable to native applications without an HTTP context. The PreferenceStore interface permits an application-owned adapter if needed; Voa does not access web cookies.",
+    "status": "not-applicable-native"
+  },
+  {
+    "sdk": "createViewport",
+    "guide": "MOTION.md",
+    "equivalent": "CreateViewport, PanBy, ZoomAt/ZoomBy, Fit, WorldToScreen/ScreenToWorld, VisibleWorld",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createConnect",
+    "guide": "MOTION.md",
+    "equivalent": "CreateConnect, Begin, Move, Highlight, Step, Commit, Cancel, SetPorts, Remove, Connections",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "connectMessage",
+    "guide": "MOTION.md",
+    "equivalent": "ConnectMessage, plain semantic announcement text for app/OS adapter",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "announce",
+    "guide": "POPUPS.md",
+    "equivalent": "PrepareAnnouncements, Announcer.Announce: emits typed polite/assertive messages via explicit platform callback. Actual screen-reader delivery requires OS bridge.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "prepareAnnouncements",
+    "guide": "POPUPS.md",
+    "equivalent": "PrepareAnnouncements, Announcer.Announce: emits typed polite/assertive messages via explicit platform callback. Actual screen-reader delivery requires OS bridge.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "isRTL",
+    "guide": "POPUPS.md",
+    "equivalent": "IsRTL: common RTL languages/script resolution; not Unicode bidi layout.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "matchesShortcut",
+    "guide": "POPUPS.md",
+    "equivalent": "MatchChord, DisplayShortcut, AccessibleShortcut: explicit platform mod key, exact modifier matching, display/accessibility string.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "formatShortcut",
+    "guide": "POPUPS.md",
+    "equivalent": "MatchChord, DisplayShortcut, AccessibleShortcut: explicit platform mod key, exact modifier matching, display/accessibility string.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "ariaKeyshortcuts",
+    "guide": "POPUPS.md",
+    "equivalent": "MatchChord, DisplayShortcut, AccessibleShortcut: explicit platform mod key, exact modifier matching, display/accessibility string.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "bindViewport",
+    "guide": "POPUPS.md",
+    "equivalent": "NewViewportTracker, Update/Subscribe, AvoidKeyboard, MatchesSheet: native logical viewport data, keyboard collision translation, responsive size threshold.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "bindAvoidKeyboard",
+    "guide": "POPUPS.md",
+    "equivalent": "NewViewportTracker, Update/Subscribe, AvoidKeyboard, MatchesSheet: native logical viewport data, keyboard collision translation, responsive size threshold.",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "matchesSheet",
+    "guide": "POPUPS.md",
+    "equivalent": "NewViewportTracker, Update/Subscribe, AvoidKeyboard, MatchesSheet: native logical viewport data, keyboard collision translation, responsive size threshold.",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createChange",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChange, Request/Sync, ChangeDetails, SourceOf, KeyboardFocus, WithSource",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createCommit",
+    "guide": "CHANGES.md",
+    "equivalent": "NewCommit, Begin/Update/Finish/Cancel",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "dispatch",
+    "guide": "CHANGES.md",
+    "equivalent": "Dispatch (decision callback before effect)",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "createUndoStack",
+    "guide": "CHANGES.md",
+    "equivalent": "NewUndoStack, Record/Undo/Redo with branch truncation and capacity",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createController",
+    "guide": "CHANGES.md",
+    "equivalent": "Controller.Attach/Get with incarnation-safe detach",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "sourceOf",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChange, Request/Sync, ChangeDetails, SourceOf, KeyboardFocus, WithSource",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "isFocusFromKeyboard",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChange, Request/Sync, ChangeDetails, SourceOf, KeyboardFocus, WithSource",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "observe",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChangeObserver, Attach/Observe, Change.Observe, Primitive.ElementOf",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "elementOf",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChangeObserver, Attach/Observe, Change.Observe, Primitive.ElementOf",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "withSource",
+    "guide": "CHANGES.md",
+    "equivalent": "NewChange, Request/Sync, ChangeDetails, SourceOf, KeyboardFocus, WithSource",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "definePrimitive",
+    "guide": "CHANGES.md",
+    "equivalent": "DefinePrimitive[S], typed state/reducers and named slots",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "idPart",
+    "guide": "CHANGES.md",
+    "equivalent": "IDPart (base64url), BindPart/ElementOf/Elements; binding order supplied by adapter",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "elements",
+    "guide": "CHANGES.md",
+    "equivalent": "IDPart (base64url), BindPart/ElementOf/Elements; binding order supplied by adapter",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "openAttrs",
+    "guide": "CHANGES.md",
+    "equivalent": "OpenAttributes/CheckedAttributes return native semantic state",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "checkedAttrs",
+    "guide": "CHANGES.md",
+    "equivalent": "OpenAttributes/CheckedAttributes return native semantic state",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "css",
+    "guide": "CHANGES.md",
+    "equivalent": "Existing Voa style slot resolver, no CSS serialization in native APIs",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "live",
+    "guide": "CHANGES.md",
+    "equivalent": "SlotSpec.Live/Select/Direct plus SlotUpdate flags; update independently",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "selects",
+    "guide": "CHANGES.md",
+    "equivalent": "SlotSpec.Live/Select/Direct plus SlotUpdate flags; update independently",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "direct",
+    "guide": "CHANGES.md",
+    "equivalent": "SlotSpec.Live/Select/Direct plus SlotUpdate flags; update independently",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "createAgent",
+    "guide": "CHANGES.md",
+    "equivalent": "NewAgent, Register/Snapshot/Query/Act, AgentTools/RegisterTools (in-process typed closures)",
+    "status": "native-demonstration"
+  },
+  {
+    "sdk": "agentTools",
+    "guide": "CHANGES.md",
+    "equivalent": "NewAgent, Register/Snapshot/Query/Act, AgentTools/RegisterTools (in-process typed closures)",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "registerTools",
+    "guide": "CHANGES.md",
+    "equivalent": "NewAgent, Register/Snapshot/Query/Act, AgentTools/RegisterTools (in-process typed closures)",
+    "status": "native-analogue-or-adapter-contract"
+  },
+  {
+    "sdk": "createHistory",
+    "guide": "CHANGES.md",
+    "equivalent": "NewHistory, Record/UndoSource, Agent.History, DescribeEntry, StageChanges/Restore/Commit",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "describeEntry",
+    "guide": "CHANGES.md",
+    "equivalent": "NewHistory, Record/UndoSource, Agent.History, DescribeEntry, StageChanges/Restore/Commit",
+    "status": "headless-foundation"
+  },
+  {
+    "sdk": "stageChanges",
+    "guide": "CHANGES.md",
+    "equivalent": "NewHistory, Record/UndoSource, Agent.History, DescribeEntry, StageChanges/Restore/Commit",
+    "status": "headless-foundation"
+  }
+]

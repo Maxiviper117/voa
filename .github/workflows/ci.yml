@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install Linux graphics dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsdl2-dev libcairo2-dev libharfbuzz-dev librsvg2-dev libglib2.0-dev libgl1-mesa-dri fonts-dejavu-core
+
+      - name: Install Windows UCRT64 compiler
+        if: runner.os == 'Windows'
+        id: msys
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          cache: false
+
+      - name: Build and verify Windows graphics dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          ./windows/build.ps1 -MSYS2 $env:MSYS_ROOT
+          foreach ($key in 'CC','CGO_CFLAGS','CGO_LDFLAGS') {
+            "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
+          }
+          "$env:MSYS_ROOT\ucrt64\bin" >> $env:GITHUB_PATH
+          "$pwd\dist\windows\bin" >> $env:GITHUB_PATH
+
+      - name: Build all commands, test and vet
+        shell: pwsh
+        run: |
+          go build -o "$env:RUNNER_TEMP/commands/" ./cmd/...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -race ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go vet ./...
+
+      - name: Exercise Linux rendering and input
+        if: runner.os == 'Linux'
+        env:
+          SDL_VIDEODRIVER: offscreen
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          for demo in kitchen behaviorlab; do
+            "$RUNNER_TEMP/commands/$demo" -capture "$RUNNER_TEMP/$demo"
+            test -s "$(find "$RUNNER_TEMP/$demo" -name '*.png' -print -quit)"
+          done
+
+      - name: Exercise packaged Windows rendering and input
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+        run: |
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($demo in 'kitchen','behaviorlab') {
+            $out = Join-Path $env:RUNNER_TEMP $demo
+            & ".\dist\windows\bin\$demo.exe" -capture $out
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (!(Get-ChildItem $out -Filter *.png | Where-Object Length)) { throw "Missing $demo capture" }
+          }
