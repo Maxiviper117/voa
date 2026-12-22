@@ -60,12 +60,14 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		return fmt.Errorf("invalid size")
 	}
 	w := a.w
+	accelerated := w.accelerated
+	workers := a.blend.workers()
 	// Ask SDL for the new native size before retiring this drawable.
 	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
 	C.SDL_PumpEvents()
 	a.Close()
 	w.Close()
-	fresh, err := OpenBackend("Voa - Unified scene", width, height, true)
+	fresh, err := OpenBackend("Voa - Unified scene", width, height, accelerated)
 	if err != nil {
 		return err
 	}
@@ -77,6 +79,12 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	next, err := NewAtlasRenderer(w)
 	if err != nil {
 		return err
+	}
+	if workers != 0 {
+		if err := next.UseBlend2D(workers); err != nil {
+			next.Close()
+			return err
+		}
 	}
 	*a = *next
 	return nil

@@ -26,6 +26,7 @@ type Window struct {
 	surface       *C.cairo_surface_t
 	c             *C.cairo_t
 	Width, Height int
+	accelerated   bool
 }
 
 const pixelFormat = 372645892
@@ -42,7 +43,7 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 		runtime.UnlockOSThread()
 		return nil, sdlError("init")
 	}
-	n := &Window{Width: width, Height: height}
+	n := &Window{Width: width, Height: height, accelerated: accelerated}
 	name := C.CString(title)
 	defer C.free(unsafe.Pointer(name))
 	n.w = C.voa_window(name, C.int(width), C.int(height))

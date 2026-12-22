@@ -85,12 +85,15 @@ func main() {
 	out := flag.String("out", "", "report directory; test automatically")
 	video := flag.Bool("video", false, "capture actual render frames (separate run)")
 	probes := flag.Bool("probes", false, "capture five pixel probes during stall (separate run)")
+	software := flag.Bool("software", false, "use the SDL software renderer")
+	blend := flag.Bool("blend2d", false, "use the experimental Blend2D renderer")
+	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
 	flag.Parse()
 	// Keep window, events, GL context and renderer on one OS thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	renderTID := threadid.Current()
-	w, e := ui.OpenBackend("Voa - Render isolation", 1160, 760, true)
+	w, e := ui.OpenBackend("Voa - Render isolation", 1160, 760, !*software && !*blend)
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -100,6 +103,11 @@ func main() {
 		log.Fatal(e)
 	}
 	defer atlas.Close()
+	if *blend {
+		if e := atlas.UseBlend2D(*workers); e != nil {
+			log.Fatal(e)
+		}
+	}
 	must := func(e error) {
 		if e != nil {
 			log.Fatal(e)
@@ -281,6 +289,9 @@ func main() {
 		}
 	}
 	backend, device := w.Backend()
+	if *blend {
+		backend, device = "blend2d", "cpu / SDL software presentation"
+	}
 	report := map[string]any{"render_tid": renderTID, "app_tid": app.TID, "app_stall_ms": float64(app.End.Sub(app.Start)) / float64(time.Millisecond), "app_work_checksum": app.Work, "frames_during_stall": busyCount, "distinct_positions_during_stall": len(distinct), "render_call_p50_ms": pctl(durations, .5), "inter_frame_p50_ms": pctl(gaps, .5), "inter_frame_p95_ms": pctl(gaps, .95), "max_gap_ms": pctl(gaps, 1), "motion_atlas_upload_bytes": bytes, "probe_files": probeFrames, "probe_count": len(probeFrames), "clip_frames": frameCount, "clip_capture_times_s": clipTimes, "renderer": backend, "device": device}
 	data, e := json.MarshalIndent(report, "", "  ")
 	must(e)

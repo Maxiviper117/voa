@@ -156,10 +156,14 @@ second executable in `dist/linux-sdl3gpu/bin/`.
 ```sh
 make run-motionlab BACKEND=sdl2 ARGS="-capture dist/bench-sdl2"
 make run-motionlab BACKEND=sdl3gpu ARGS="-capture dist/bench-sdl3gpu"
+make run-motionlab BACKEND=sdl3gpu ARGS="-software -capture dist/bench-sdl3software"
 ```
 
 Compare the two `motion-benchmark.json` reports and their PNGs. The GPU
 build should report renderer `gpu` and its device driver.
+The `-software` Motion Lab switch explicitly requests SDL's software renderer;
+its report should say `software` for both renderer and device. This uses the
+same SDL3 build and CPU-transformed geometry, without creating a GPU renderer.
 Motion frames cache geometry in a GPU vertex buffer and pass translation,
 scale, rotation and opacity to a vertex shader. Scene or layer order changes
 rebuild the buffer. The GPU pass draws into a texture for SDL presentation
@@ -177,7 +181,8 @@ need no shader compiler.
 For native pixel and input regression tests, set
 `VOA_TEST_RENDERER=sdl3gpu` and run `go test -tags=sdl3gpu -count=1 ./internal/platform`
 in the configured build environment. For the baseline set
-`VOA_TEST_RENDERER=sdl2` and omit the tag.
+`VOA_TEST_RENDERER=sdl2` and omit the tag. To exercise SDL3's software
+renderer instead, use `VOA_TEST_RENDERER=sdl3software` with the SDL3 tag.
 
 ## Motion Lab
 
@@ -218,3 +223,7 @@ and dialog controls in their own overlay scopes.
 Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
 
 Icons, fonts and third-party libraries retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for icon attribution and binary redistribution requirements.
+
+The optional [Blend2D CPU prototype](docs/cpu-renderer.md) uses the SDL3
+software window and is selected explicitly at runtime. It has separate native
+dependencies, build instructions, and documented correctness limitations.

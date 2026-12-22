@@ -9,13 +9,22 @@ ifeq ($(BACKEND),sdl3gpu)
 BIN := dist/$(HOST)-sdl3gpu/bin
 WINDOWS_GPU := -SDL3GPU
 GO_GPU := -tags=sdl3gpu
+else ifeq ($(BACKEND),blend2d)
+BIN := dist/$(HOST)-blend2d/bin
+WINDOWS_GPU := -SDL3GPU -Blend2DPrefix "$(BLEND2D_PREFIX)"
+GO_GPU := -tags=sdl3gpu,blend2d
 else ifneq ($(BACKEND),sdl2)
-$(error BACKEND must be sdl2 or sdl3gpu)
+$(error BACKEND must be sdl2, sdl3gpu or blend2d)
 endif
 
 ifeq ($(HOST),windows)
 EXE := .exe
 MSYS2 ?= C:/msys64
+ifeq ($(BACKEND),blend2d)
+ifeq ($(strip $(BLEND2D_PREFIX)),)
+$(error Set BLEND2D_PREFIX to the Blend2D installation directory)
+endif
+endif
 # Let Windows PowerShell locate its own modules when Make runs under pwsh.
 unexport PSModulePath
 else ifneq ($(HOST),linux)
