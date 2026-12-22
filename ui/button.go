@@ -1,5 +1,6 @@
 package ui
 
+// ActionButton binds a labeled button to an activation callback and reactive control options.
 func ActionButton(s *Scope, label string, onClick func(), opts ControlOptions) *Control {
 	n := Button(label, "", nil)
 	c := &Control{Root: n, semantics: Semantics{Role: "button", Name: label}}

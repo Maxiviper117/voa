@@ -5,11 +5,16 @@ import (
 	"github.com/Maxiviper117/voa/internal/platform"
 )
 
+// ControlInput carries native input into the control dispatch path.
 type ControlInput = platform.ControlInput
+
+// Semantics describes a control's role, accessible name, value and interaction state.
 type Semantics struct {
 	Role, Name, Value                                                string
 	Checked, Indeterminate, Disabled, Focused, Expanded, Highlighted bool
 }
+
+// Control combines a view subtree with focus, activation and accessibility behavior.
 type Control struct {
 	Root         *Node
 	state        ControlState
@@ -29,6 +34,7 @@ type Control struct {
 	revision     uint64
 }
 
+// Semantics returns the current accessibility state of the control.
 func (c *Control) Semantics() Semantics {
 	v := c.semantics
 	v.Checked = c.state.Checked
@@ -44,6 +50,8 @@ func (c *Control) refresh() {
 		c.update()
 	}
 }
+
+// Activate invokes the control's activation handler when enabled.
 func (c *Control) Activate() { c.activateFrom(behavior.WithSource(behavior.SourceCode, "activate")) }
 func (c *Control) activateFrom(d behavior.ChangeDetails) bool {
 	b := c.Root.Bounds
@@ -56,6 +64,7 @@ func (c *Control) activateAt(x, y float64, d behavior.ChangeDetails) bool {
 	return behavior.Dispatch(d, c.beforeAction, func() { c.activate(x, y) })
 }
 
+// ControlOptions configures shared control styles and reactive interaction flags.
 type ControlOptions struct {
 	Styles        Styles
 	Disabled      *Signal[bool]

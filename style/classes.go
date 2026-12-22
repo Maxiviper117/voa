@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
+// Color represents a packed color used by the drawing backend.
 type Color uint32
+
+// Style holds resolved layout, typography and paint properties.
 type Style struct {
 	Row, Center, Grow, Border, Bold, Mono, Stack            bool
 	W, H, Gap, PX, PY, Radius, Size, BorderWidth, RingWidth float64
@@ -23,6 +26,7 @@ var colors = map[string]Color{
 	"emerald-400": 0x34d399, "emerald-300": 0x6ee7b7, "cyan-400": 0x22d3ee,
 }
 
+// ParseClasses translates a utility class list into concrete style properties.
 func ParseClasses(class string) (Style, error) {
 	s := Style{Size: 16, FG: colors["slate-100"], Stroke: colors["slate-700"]}
 	for _, c := range strings.Fields(class) {

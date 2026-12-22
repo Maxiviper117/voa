@@ -1,5 +1,6 @@
 package ui
 
+// Checkbox binds a labeled checkbox to a boolean signal.
 func Checkbox(s *Scope, label string, value *Signal[bool], opts ControlOptions) *Control {
 	mark := Icon("heroicons/check", "")
 	dash := Box("")

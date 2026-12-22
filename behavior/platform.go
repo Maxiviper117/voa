@@ -8,9 +8,10 @@ import (
 	"unicode"
 )
 
-// Platform capabilities are supplied by adapters: no inference from HTTP headers.
+// PlatformOS identifies the operating system reported by the platform adapter.
 type PlatformOS string
 
+// Platform identifiers select operating system conventions for input and display.
 const (
 	OSMac     PlatformOS = "macos"
 	OSWindows PlatformOS = "windows"
@@ -18,8 +19,10 @@ const (
 	OSOther   PlatformOS = "other"
 )
 
+// PointerKind classifies the device producing pointer input.
 type PointerKind string
 
+// Pointer kinds let controls distinguish mouse, touch and pen input.
 const (
 	PointerUnknown PointerKind = "unknown"
 	PointerMouse   PointerKind = "mouse"
@@ -27,14 +30,22 @@ const (
 	PointerPen     PointerKind = "pen"
 )
 
+// PointerInfo describes a pointing device and its hover capability.
 type PointerInfo struct {
 	Kind     PointerKind
 	CanHover bool
 }
+
+// PointerPreference tracks the most recently selected pointing device.
 type PointerPreference struct{ current PointerInfo }
 
+// NewPointerPreference initializes the preferred device from platform input.
 func NewPointerPreference(initial PointerInfo) *PointerPreference { return &PointerPreference{initial} }
-func (p *PointerPreference) Current() PointerInfo                 { return p.current }
+
+// Current returns the current device capabilities.
+func (p *PointerPreference) Current() PointerInfo { return p.current }
+
+// Update records the device and reports whether the preference changed.
 func (p *PointerPreference) Update(v PointerInfo) bool {
 	if v == p.current {
 		return false
@@ -43,23 +54,29 @@ func (p *PointerPreference) Update(v PointerInfo) bool {
 	return true
 }
 
-// Announcer is a testable semantic sink; a backend must connect it to the OS
-// accessibility APIs to actually speak. PrepareAnnouncements supplies a no-op
-// by default, not artificial accessibility claims.
+// AnnouncementPriority specifies how urgently assistive technology should deliver a message.
 type AnnouncementPriority string
 
+// Announcement priorities request queued or immediate delivery.
 const (
 	Polite    AnnouncementPriority = "polite"
 	Assertive AnnouncementPriority = "assertive"
 )
 
+// Announcement pairs a message with its delivery priority.
 type Announcement struct {
 	Message  string
 	Priority AnnouncementPriority
 }
+
+// Announcer forwards semantic messages to a platform accessibility sink.
+// The platform adapter is responsible for delivering speech to the OS.
 type Announcer struct{ Sink func(Announcement) }
 
+// PrepareAnnouncements wraps an announcement sink and accommodates an absent backend.
 func PrepareAnnouncements(sink func(Announcement)) Announcer { return Announcer{Sink: sink} }
+
+// Announce submits a message with the requested priority.
 func (a Announcer) Announce(msg string, p AnnouncementPriority) bool {
 	if strings.TrimSpace(msg) == "" || a.Sink == nil {
 		return false
@@ -150,6 +167,8 @@ func shortcutTokens(chord string, os PlatformOS) ([]string, error) {
 	}
 	return append(result, key), nil
 }
+
+// MatchChord compares shortcut chords using the platform's modifier conventions.
 func MatchChord(want, actual string, os PlatformOS) bool {
 	a, e := shortcutTokens(want, os)
 	b, err := shortcutTokens(actual, os)
@@ -183,6 +202,8 @@ func shortcutKey(k string) string {
 	}
 	return string(r)
 }
+
+// AccessibleShortcut formats a shortcut for accessibility metadata.
 func AccessibleShortcut(chord string, os PlatformOS) (string, error) {
 	s, e := shortcutTokens(chord, os)
 	if e != nil {
@@ -191,6 +212,8 @@ func AccessibleShortcut(chord string, os PlatformOS) (string, error) {
 	s[len(s)-1] = shortcutKey(s[len(s)-1])
 	return strings.Join(s, "+"), nil
 }
+
+// DisplayShortcut formats a shortcut using the platform's visible key labels.
 func DisplayShortcut(chord string, os PlatformOS) (string, error) {
 	s, e := shortcutTokens(chord, os)
 	if e != nil {
@@ -228,24 +251,30 @@ func DisplayShortcut(chord string, os PlatformOS) (string, error) {
 	return strings.Join(s, "+"), nil
 }
 
-// Viewport tracks available logical pixels and onscreen keyboard geometry.
-// The caller supplies platform input; this is not an OS viewport binding.
+// ViewportState describes the available logical viewport and onscreen keyboard geometry.
 type ViewportState struct {
 	Visible     Rect
 	Keyboard    Rect
 	Scale       float64
 	HasKeyboard bool
 }
+
+// ViewportTracker maintains the latest viewport and notifies subscribers of changes.
 type ViewportTracker struct {
 	state     ViewportState
 	listeners map[uint64]func(ViewportState)
 	nextID    uint64
 }
 
+// NewViewportTracker initializes the viewport from a platform measurement.
 func NewViewportTracker(initial ViewportState) *ViewportTracker {
 	return &ViewportTracker{state: initial, listeners: map[uint64]func(ViewportState){}}
 }
+
+// State returns the most recently recorded viewport.
 func (v *ViewportTracker) State() ViewportState { return v.state }
+
+// Update publishes a changed measurement and reports whether it was new.
 func (v *ViewportTracker) Update(state ViewportState) bool {
 	if state == v.state {
 		return false
@@ -263,6 +292,8 @@ func (v *ViewportTracker) Update(state ViewportState) bool {
 	}
 	return true
 }
+
+// Subscribe registers a viewport listener and returns an unsubscribe function.
 func (v *ViewportTracker) Subscribe(fn func(ViewportState)) func() {
 	if fn == nil {
 		return func() {}
@@ -289,6 +320,8 @@ func AvoidKeyboard(target Rect, state ViewportState, gap float64) float64 {
 	needed := math.Max(0, target.Y+target.H+math.Max(0, gap)-k.Y)
 	return -math.Min(needed, math.Max(0, target.Y-state.Visible.Y))
 }
+
+// MatchesSheet reports whether the viewport meets the size criteria for a sheet.
 func MatchesSheet(viewport Rect, maxWidth, maxHeight float64) bool {
 	return (maxWidth > 0 && viewport.W <= maxWidth) || (maxHeight > 0 && viewport.H <= maxHeight)
 }
@@ -297,4 +330,5 @@ func MatchesSheet(viewport Rect, maxWidth, maxHeight float64) bool {
 // A false TopLayer indicates that the toolkit itself must emulate stacking.
 type PlatformCapabilities struct{ NativeTopLayer, KeyboardInsets, AccessibilityAnnouncements bool }
 
+// SupportsTopLayer reports whether the adapter can present content in a top layer.
 func (c PlatformCapabilities) SupportsTopLayer() bool { return c.NativeTopLayer }

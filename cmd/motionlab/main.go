@@ -15,10 +15,13 @@ import (
 	"time"
 )
 
+// Animated associates a rendered node with its transform and opacity tracks.
 type Animated struct {
 	node                        *ui.Node
 	x, y, scale, opacity, angle *motion.Track
 }
+
+// Lab coordinates the motion engine, demo controls and prepared atlas geometry.
 type Lab struct {
 	e                            *motion.Engine
 	root                         *ui.Node
@@ -49,6 +52,8 @@ func (l *Lab) poses() []ui.LayerPose {
 	}
 	return out
 }
+
+// Build creates the motion demo and binds its controls to the given atlas.
 func Build(atlas *ui.AtlasRenderer) *Lab {
 	l := &Lab{e: motion.New(), atlas: atlas, dirty: true, builds: 1}
 	page := pages.NewMotionLab(pages.MotionActions{
@@ -75,6 +80,8 @@ func Build(atlas *ui.AtlasRenderer) *Lab {
 	l.drag = l.animate(page.Drag)
 	return l
 }
+
+// Play starts the demo's animation sequence.
 func (l *Lab) Play() {
 	for i, a := range l.stagger {
 		a.y.Set(16)
@@ -87,6 +94,8 @@ func (l *Lab) Play() {
 		a.opacity.Timeline(motion.Cue{After: delay, Target: 1, Duration: 300 * time.Millisecond, Ease: motion.EaseOut})
 	}
 }
+
+// Reorder rearranges cards and animates them from their previous positions.
 func (l *Lab) Reorder() {
 	l.old = map[*ui.Node][3]float64{}
 	for _, a := range l.tiles {
@@ -96,6 +105,8 @@ func (l *Lab) Reorder() {
 	l.tileRow.Children = []*ui.Node{c[len(c)-1], c[0], c[1]}
 	l.dirty = true
 }
+
+// Prepare prepares the current scene geometry for subsequent motion frames.
 func (l *Lab) Prepare() error {
 	if !l.dirty {
 		return nil
@@ -119,6 +130,8 @@ func (l *Lab) Prepare() error {
 	l.dirty = false
 	return nil
 }
+
+// Pointer routes pointer input to the interactive motion demo.
 func (l *Lab) Pointer(kind int, x, y float64) {
 	d := l.drag.node.Bounds
 	switch kind {

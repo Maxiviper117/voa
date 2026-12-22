@@ -9,13 +9,14 @@ import (
 	"strings"
 )
 
-// Agent is an app-thread-owned, explicitly opt-in semantic registry. It does
-// not publish a transport or run a model. All handlers are registered by the app.
+// AgentRef identifies one registration and revision so stale requests can be rejected.
 type AgentRef struct {
 	ID          string `json:"id"`
 	Incarnation uint64 `json:"incarnation"`
 	Revision    uint64 `json:"revision"`
 }
+
+// AgentState describes the component state read by the agent on the app thread.
 type AgentState struct {
 	Label, Role       string
 	Visible, Disabled bool
@@ -25,6 +26,8 @@ type AgentState struct {
 	// Sensitive redacts all values and label; role and action names remain public.
 	Sensitive bool
 }
+
+// AgentAction pairs an operation with its argument validation and handler.
 type AgentAction struct {
 	Name, Description string
 	// A pure validation function validates and limits argument shape and size.
@@ -33,12 +36,18 @@ type AgentAction struct {
 	// an arbitrary command or evaluates untrusted code.
 	Handle func(json.RawMessage, ChangeDetails) error
 }
+
+// AgentComponent opts a named component into inspection and action dispatch.
 type AgentComponent struct {
 	ID      string
 	Read    func() AgentState
 	Actions []AgentAction
 }
+
+// AgentActionInfo describes an available operation without exposing its handler.
 type AgentActionInfo struct{ Name, Description string }
+
+// AgentSnapshot captures a visible component's reference, state and available actions.
 type AgentSnapshot struct {
 	Ref         AgentRef
 	Label, Role string
@@ -46,11 +55,15 @@ type AgentSnapshot struct {
 	Values      map[string]any
 	Actions     []AgentActionInfo
 }
+
+// AgentRequest targets an action at a specific component revision.
 type AgentRequest struct {
 	Ref    AgentRef
 	Action string
 	Args   json.RawMessage
 }
+
+// AgentPolicy decides whether a request may act on the supplied snapshot.
 type AgentPolicy func(AgentRequest, AgentSnapshot) bool
 type agentEntry struct {
 	component             AgentComponent
@@ -58,6 +71,9 @@ type agentEntry struct {
 	fingerprint           [32]byte
 	initialized, busy     bool
 }
+
+// Agent maintains the app's registry of inspectable components.
+// Keep the registry on the app thread. Registration does not expose a transport.
 type Agent struct {
 	entries map[string]*agentEntry
 	epochs  map[string]uint64
@@ -65,6 +81,7 @@ type Agent struct {
 	history []HistoryEntry
 }
 
+// Agent errors distinguish policy denial, stale targets, disabled controls, invalid input and handler failure.
 var (
 	ErrAgentDenied   = errors.New("agent action denied")
 	ErrAgentStale    = errors.New("stale agent reference")
@@ -73,9 +90,12 @@ var (
 	ErrAgentFailed   = errors.New("agent action failed; effects must be checked")
 )
 
+// NewAgent creates an empty registry with the supplied authorization policy.
 func NewAgent(policy AgentPolicy) *Agent {
 	return &Agent{entries: map[string]*agentEntry{}, epochs: map[string]uint64{}, policy: policy}
 }
+
+// Register adds a component and returns a function that removes its registration.
 func (a *Agent) Register(c AgentComponent) (func(), error) {
 	if c.ID == "" || c.Read == nil {
 		return nil, errors.New("invalid component")
@@ -144,6 +164,8 @@ func (a *Agent) read(e *agentEntry) (AgentSnapshot, bool, error) {
 	}
 	return snap, s.Visible, nil
 }
+
+// Snapshot reads the visible components and their current revisions.
 func (a *Agent) Snapshot() ([]AgentSnapshot, error) {
 	ids := make([]string, 0, len(a.entries))
 	for id := range a.entries {
@@ -162,6 +184,8 @@ func (a *Agent) Snapshot() ([]AgentSnapshot, error) {
 	}
 	return out, nil
 }
+
+// Query filters visible snapshots by label or role.
 func (a *Agent) Query(labelOrRole string) ([]AgentSnapshot, error) {
 	all, err := a.Snapshot()
 	if err != nil {
@@ -176,6 +200,8 @@ func (a *Agent) Query(labelOrRole string) ([]AgentSnapshot, error) {
 	}
 	return out, nil
 }
+
+// Touch invalidates outstanding references after a component changes.
 func (a *Agent) Touch(id string) bool {
 	e := a.entries[id]
 	if e == nil {
@@ -184,6 +210,8 @@ func (a *Agent) Touch(id string) bool {
 	e.revision++
 	return true
 }
+
+// Act checks the target revision, permissions and arguments before invoking the handler.
 func (a *Agent) Act(req AgentRequest) (AgentSnapshot, error) {
 	e := a.entries[req.Ref.ID]
 	if e == nil || e.incarnation != req.Ref.Incarnation || e.busy {
@@ -270,6 +298,7 @@ func (a *Agent) Act(req AgentRequest) (AgentSnapshot, error) {
 	return result, nil
 }
 
+// HistoryEntry records the target and outcome of an agent action.
 type HistoryEntry struct {
 	Ref     AgentRef
 	Action  string
@@ -277,23 +306,28 @@ type HistoryEntry struct {
 	Outcome string
 }
 
+// History returns a copy of the action log in execution order.
 func (a *Agent) History() []HistoryEntry { return append([]HistoryEntry(nil), a.history...) }
+
+// DescribeEntry formats an action outcome for a human-readable log.
 func DescribeEntry(e HistoryEntry) string {
 	return fmt.Sprintf("%s %s (%s)", e.Source, e.Action, e.Outcome)
 }
 
-// The descriptors only describe an in-process API; a host must separately
-// choose if and how to offer them, with the same policy at the action boundary.
+// AgentTool describes one operation a host can expose to an agent.
 type AgentTool struct{ Name, Description string }
 
+// AgentTools lists the supported inspection and action operations.
 func AgentTools() []AgentTool {
 	return []AgentTool{{"snapshot", "Read currently visible opted-in components"}, {"query", "Find visible components by label or role"}, {"act", "Request an explicitly registered component action"}}
 }
 
+// AgentToolset groups the registry's snapshot, query and action functions.
 type AgentToolset struct {
 	Snapshot func() ([]AgentSnapshot, error)
 	Query    func(string) ([]AgentSnapshot, error)
 	Act      func(AgentRequest) (AgentSnapshot, error)
 }
 
+// RegisterTools binds the tool functions to this registry and its policy.
 func (a *Agent) RegisterTools() AgentToolset { return AgentToolset{a.Snapshot, a.Query, a.Act} }

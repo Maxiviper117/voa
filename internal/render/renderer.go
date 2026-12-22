@@ -12,12 +12,15 @@ import (
 	"time"
 )
 
+// Event carries a targeted action back to the application thread.
 type Event = runtime.Event
 
 type hit struct {
 	rect    scene.Rect
 	binding scene.Binding
 }
+
+// Presented records the hit regions and focus of the frame visible to the user.
 type Presented struct {
 	Revision   uint64
 	Focus      scene.KeyRef
@@ -25,11 +28,13 @@ type Presented struct {
 	hits       []hit
 }
 type rowMotion struct{ x, y *motion.Track }
+
+// Renderer owns the mounted tree, animation tracks and native resources on the render thread.
 type Renderer struct {
 	Window                    *platform.Window
 	Atlas                     *platform.AtlasRenderer
 	Engine                    *motion.Engine
-	Tree                      *scene.SceneTree
+	Tree                      *scene.Tree
 	Current                   scene.Scene
 	Displayed                 Presented
 	motions                   map[string]rowMotion
@@ -37,9 +42,12 @@ type Renderer struct {
 	DrawableRebuilds          int
 }
 
+// NewRenderer binds a window and atlas to a render-thread scene consumer.
 func NewRenderer(w *platform.Window, a *platform.AtlasRenderer) *Renderer {
 	return &Renderer{Window: w, Atlas: a, Engine: motion.New(), motions: map[string]rowMotion{}}
 }
+
+// Apply mounts a scene revision and reconciles retained nodes and motion tracks.
 func (r *Renderer) Apply(s scene.Scene) error {
 	if s.Revision <= r.Current.Revision {
 		return fmt.Errorf("stale scene application")
@@ -107,7 +115,11 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	r.Current = s
 	return nil
 }
+
+// Advance samples the renderer's animation tracks at the supplied time.
 func (r *Renderer) Advance(at time.Duration) { r.Engine.AdvanceTo(at) }
+
+// Present draws the current scene and optionally writes a screenshot.
 func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	if r.Tree == nil {
 		return platform.AtlasStats{}, fmt.Errorf("no scene")
@@ -151,6 +163,8 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	r.Displayed = p
 	return st, nil
 }
+
+// Event targets native input against the frame that was presented.
 func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 	base := Event{Revision: p.Revision, FocusToken: p.FocusToken}
 	switch e.Kind {
@@ -189,6 +203,8 @@ func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 	}
 	return base, false
 }
+
+// Point returns the center of a presented hit region for an ID and action.
 func (p Presented) Point(id int, action string) (float64, float64, bool) {
 	for _, h := range p.hits {
 		if h.binding.Target.ID == id && h.binding.Action == action {
@@ -197,6 +213,8 @@ func (p Presented) Point(id int, action string) (float64, float64, bool) {
 	}
 	return 0, 0, false
 }
+
+// Position returns the animated vertical position of a mounted row.
 func (r *Renderer) Position(id int) float64 {
 	for _, key := range r.Tree.Rows {
 		if r.Tree.Bindings[key].Target.ID == id {

@@ -1,6 +1,15 @@
-param([string]$MSYS2 = 'C:\msys64')
+param(
+    [string]$MSYS2 = 'C:\msys64',
+    [string]$Demos = 'kitchen behaviorlab unified'
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+[string[]]$packages = foreach ($demo in ($Demos.Trim() -split '\s+')) {
+    if ($demo -notmatch '^[a-z0-9_-]+$' -or !(Test-Path -LiteralPath "$root\cmd\$demo\main.go")) {
+        throw "Unknown demo: $demo"
+    }
+    "./cmd/$demo"
+}
 $cache = Join-Path $root 'dist\windows-deps'
 # Keep previous SDK contents out of discovery when dependencies change.
 $sdk = Join-Path $cache (Get-FileHash "$PSScriptRoot\packages.sha256").Hash.Substring(0, 12)
@@ -63,7 +72,7 @@ try {
             $item.SHA256 = (Get-FileHash $source).Hash.ToLowerInvariant()
         } elseif ((Get-FileHash $source).Hash -ne $item.SHA256) { throw "Unexpected DLL $source" }
     }
-    go build -trimpath -o dist/windows/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified
+    go build -trimpath -o dist/windows/bin/ @packages
     if ($LASTEXITCODE) { throw 'Go build failed' }
     foreach ($item in $runtime) {
         Copy-Item -LiteralPath (Join-Path "$prefix\bin" $item.File) -Destination dist/windows/bin

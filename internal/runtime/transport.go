@@ -13,8 +13,11 @@ type message struct {
 	revision uint64
 	wire     string
 }
+
+// Mailbox stores the latest scene for transfer from the app to the render thread.
 type Mailbox struct{ latest atomic.Pointer[message] }
 
+// Publish encodes a scene for independent consumption by the renderer.
 func (m *Mailbox) Publish(scene scene.Scene) error {
 	raw, e := json.Marshal(scene)
 	if e != nil {
@@ -34,6 +37,8 @@ func (m *Mailbox) Publish(scene scene.Scene) error {
 		}
 	}
 }
+
+// After decodes the latest scene if its revision exceeds rev.
 func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 	p := m.latest.Load()
 	if p == nil || p.revision <= rev {
@@ -44,6 +49,7 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 	return s, e == nil, e
 }
 
+// Event identifies an input action and the presented revision that produced it.
 type Event struct {
 	Seq, Revision uint64
 	Kind          string
@@ -51,12 +57,17 @@ type Event struct {
 	FocusToken    uint64
 	Text          string
 }
+
+// Queue buffers input events for delivery to the application thread.
 type Queue struct {
 	ch  chan Event
 	seq uint64
 }
 
+// NewQueue allocates an event queue with the requested capacity.
 func NewQueue(cap int) *Queue { return &Queue{ch: make(chan Event, cap)} }
+
+// Offer attempts to enqueue an event without blocking the producer.
 func (q *Queue) Offer(e Event) bool {
 	e.Seq = q.seq + 1
 	select {
@@ -67,4 +78,6 @@ func (q *Queue) Offer(e Event) bool {
 		return false
 	}
 }
+
+// Events returns the receive side of the input queue.
 func (q *Queue) Events() <-chan Event { return q.ch }

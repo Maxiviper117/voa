@@ -4,6 +4,28 @@
 
 Voa is an experimental native Go UI framework. Windows amd64 and Linux share the SDL2 event loop and renderer, Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code.
 
+## Build and run demos with Make
+
+Install GNU Make and the native prerequisites for [Windows](#windows-amd64)
+or [Linux](#linux). Run these commands from the repository root.
+
+```sh
+make help                          # Show the detected OS and available demos
+make build                         # Build all demos
+make build-studio                  # Build just Studio
+make run                           # Build and launch the kitchen sink
+make run-behaviorlab               # Build and launch the behavior lab
+make run-typebench ARGS="-projects"
+make run DEMO=kitchen ARGS="-capture dist/kitchen-check"
+```
+
+Use `build-<name>` or `run-<name>` with any name from `make help`.
+Make reads `go env GOHOSTOS`. Linux builds go to `dist/linux/bin/`.
+On Windows, Make calls [the PowerShell build](windows/build.ps1) to put
+the selected executables and their DLLs in `dist/windows/bin/`. For a custom
+MSYS2 location, use `make build MSYS2=D:/msys64`. The PowerShell environment
+changes stay inside Make's child process.
+
 ## Windows amd64
 
 Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an MSYS2 UCRT64 terminal, install the native compiler, CMake and Ninja.

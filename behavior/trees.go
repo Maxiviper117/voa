@@ -5,26 +5,34 @@ import (
 	"strings"
 )
 
+// TreeNode describes a keyed item and its parent in a flat tree.
 type TreeNode struct {
 	ID, Parent, Label string
 	Disabled          bool
 }
+
+// TreeDataNode represents nested input before parent links are assigned.
 type TreeDataNode struct {
 	ID, Label string
 	Disabled  bool
 	Children  []TreeDataNode
 }
+
+// VisibleTreeRow describes a displayed node's depth and position in the expanded tree.
 type VisibleTreeRow struct {
 	Node                  TreeNode
 	Level, Index          int
 	HasChildren, Expanded bool
 }
+
+// TreeCollection indexes nodes and their parent and child relationships.
 type TreeCollection struct {
 	nodes    []TreeNode
 	byID     map[string]TreeNode
 	children map[string][]string
 }
 
+// NewTreeCollection validates identifiers and parent links and builds a tree index.
 func NewTreeCollection(nodes []TreeNode) (*TreeCollection, error) {
 	t := &TreeCollection{nodes: append([]TreeNode(nil), nodes...), byID: map[string]TreeNode{}, children: map[string][]string{}}
 	for _, n := range nodes {
@@ -67,6 +75,8 @@ func NewTreeCollection(nodes []TreeNode) (*TreeCollection, error) {
 	}
 	return t, nil
 }
+
+// TreeDataNodes flattens nested input into nodes with explicit parent IDs.
 func TreeDataNodes(data []TreeDataNode) ([]TreeNode, error) {
 	var out []TreeNode
 	var walk func([]TreeDataNode, string)
@@ -110,7 +120,11 @@ func TreeFromPaths(paths []string) ([]TreeNode, error) {
 	}
 	return out, nil
 }
+
+// Node looks up a node by its stable ID.
 func (t *TreeCollection) Node(id string) (TreeNode, bool) { n, ok := t.byID[id]; return n, ok }
+
+// Parent looks up the parent of a node if one exists.
 func (t *TreeCollection) Parent(id string) (TreeNode, bool) {
 	n, ok := t.byID[id]
 	if !ok || n.Parent == "" {
@@ -118,6 +132,8 @@ func (t *TreeCollection) Parent(id string) (TreeNode, bool) {
 	}
 	return t.Node(n.Parent)
 }
+
+// Children returns the children of a parent in tree order.
 func (t *TreeCollection) Children(id string) []TreeNode {
 	var out []TreeNode
 	for _, child := range t.children[id] {
@@ -125,6 +141,8 @@ func (t *TreeCollection) Children(id string) []TreeNode {
 	}
 	return out
 }
+
+// Level returns the nesting level of a known node.
 func (t *TreeCollection) Level(id string) (int, bool) {
 	n, ok := t.byID[id]
 	if !ok {
@@ -137,6 +155,8 @@ func (t *TreeCollection) Level(id string) (int, bool) {
 	}
 	return level, true
 }
+
+// VisibleRows flattens the tree according to the set of expanded IDs.
 func (t *TreeCollection) VisibleRows(open map[string]bool) []VisibleTreeRow {
 	var out []VisibleTreeRow
 	var walk func(string, int)
@@ -155,6 +175,8 @@ func (t *TreeCollection) VisibleRows(open map[string]bool) []VisibleTreeRow {
 	}
 	return out
 }
+
+// VisibleTreeRows returns visible rows for the supplied tree and expansion state.
 func VisibleTreeRows(tree *TreeCollection, open map[string]bool) []VisibleTreeRow {
 	if tree == nil {
 		return nil
@@ -162,8 +184,10 @@ func VisibleTreeRows(tree *TreeCollection, open map[string]bool) []VisibleTreeRo
 	return tree.VisibleRows(open)
 }
 
+// TreeCheckState distinguishes unchecked, checked and partially checked subtrees.
 type TreeCheckState uint8
 
+// Tree check states distinguish full, partial and empty selections.
 const (
 	TreeUnchecked TreeCheckState = iota
 	TreeChecked
@@ -202,6 +226,8 @@ func TreeCheckedStates(t *TreeCollection, checked map[string]bool) map[string]Tr
 	}
 	return states
 }
+
+// ToggleTreeChecked returns the checked set after a toggle is propagated through the tree.
 func ToggleTreeChecked(t *TreeCollection, checked map[string]bool, id string) (map[string]bool, error) {
 	if t == nil {
 		return nil, fmt.Errorf("missing tree")

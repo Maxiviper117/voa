@@ -14,6 +14,7 @@ import (
 	"unsafe"
 )
 
+// LayerPose specifies a layer's transform and opacity relative to its prepared geometry.
 type LayerPose struct {
 	Node                        *Node
 	X, Y, Scale, Angle, Opacity float64
@@ -48,7 +49,7 @@ func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
 	}
 }
 
-// Animate independent, non-overlapping layer roots from cached base vertices.
+// MotionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
 func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
 	st := AtlasStats{}
@@ -133,6 +134,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 	return st, nil
 }
 
+// PrepareMotionScene caches the base geometry used by subsequent motion frames.
 func (a *AtlasRenderer) PrepareMotionScene(root *Node) (AtlasStats, error) {
 	a.stats = AtlasStats{}
 	t := time.Now()

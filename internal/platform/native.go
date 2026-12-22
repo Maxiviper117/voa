@@ -14,6 +14,7 @@ import (
 	"unsafe"
 )
 
+// Window owns the SDL window and rendering resources on the calling OS thread.
 type Window struct {
 	w             *C.SDL_Window
 	r             *C.SDL_Renderer
@@ -25,9 +26,12 @@ type Window struct {
 
 const pixelFormat = 372645892
 
+// Open opens a native window using the software rendering path.
 func Open(title string, width, height int) (*Window, error) {
 	return OpenBackend(title, width, height, false)
 }
+
+// OpenBackend locks the calling goroutine to its OS thread and requests the selected renderer.
 func OpenBackend(title string, width, height int, accelerated bool) (*Window, error) {
 	runtime.LockOSThread()
 	if C.SDL_Init(0x20) != 0 {
@@ -65,6 +69,8 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 	return n, nil
 }
 func sdlError(s string) error { return fmt.Errorf("SDL %s: %s", s, C.GoString(C.SDL_GetError())) }
+
+// Close releases the window and its native drawing resources.
 func (n *Window) Close() {
 	C.SDL_StopTextInput()
 	if n.c != nil {

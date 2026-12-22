@@ -95,6 +95,8 @@ func draw(c *C.cairo_t, node *Node) {
 		draw(c, child)
 	}
 }
+
+// Present lays out and paints the tree and optionally saves a screenshot.
 func (n *Window) Present(root *Node, screenshot string) error {
 	root.Layout(Rect{X: 0, Y: 0, W: float64(n.Width), H: float64(n.Height)})
 	C.color(n.c, 0x020617)
@@ -125,6 +127,8 @@ func (n *Window) Present(root *Node, screenshot string) error {
 	C.SDL_RenderPresent(n.r)
 	return nil
 }
+
+// ClickEvent injects a click at the named button for native integration checks.
 func (n *Window) ClickEvent(root *Node, button string) error {
 	b := root.Find(button)
 	if b == nil || !b.IsButton() {
@@ -144,6 +148,8 @@ func (n *Window) ClickEvent(root *Node, button string) error {
 	}
 	return fmt.Errorf("click event not received")
 }
+
+// Event waits for input and reports the event kind and whether the tree changed.
 func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	var x, y C.int
 	event := int(C.wait_event(&x, &y, C.int(timeout)))
@@ -153,12 +159,14 @@ func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	return event, false
 }
 
+// FrameStats records drawing costs and transferred bytes for a frame.
 type FrameStats struct {
 	Layout, Paint, Upload, Present time.Duration
 	Bytes                          int
 	Nodes                          int
 }
 
+// Backend returns the renderer and graphics device names.
 func (n *Window) Backend() (string, string) {
 	name := C.GoString(C.renderer_name(n.r))
 	gl := "not applicable"
@@ -174,6 +182,8 @@ func countNodes(x *Node) int {
 	}
 	return v
 }
+
+// Frame paints a full frame or the supplied dirty nodes and optionally captures it.
 func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (FrameStats, error) {
 	var st FrameStats
 	if !full && len(dirty) == 0 {
@@ -251,6 +261,7 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 	return st, nil
 }
 
+// Board defines the task editing operations used by the SDL event adapter.
 type Board interface {
 	BoardRoot() *Node
 	Input(string)
@@ -259,6 +270,7 @@ type Board interface {
 	MoveCaret(int)
 }
 
+// BoardEvent dispatches a native event to the task board and reports any change.
 func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
 	var x, y, key C.int
 	var text [32]C.char
@@ -286,6 +298,8 @@ func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
 	}
 	return event, false
 }
+
+// InjectBoard sends synthetic task input through the native event path.
 func (n *Window) InjectBoard(b Board, node *Node, txt string, key int) error {
 	status := C.int(0)
 	want := 0

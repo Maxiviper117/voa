@@ -39,10 +39,14 @@ type glyphRun struct {
 	glyphs                []glyphItem
 	width, baselineOffset float64
 }
+
+// AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
 	Layout, Prepare, Submit                                                        time.Duration
 }
+
+// AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
 	solidRanges, texturedRanges   map[*Node]vertexSpan
 	motionSolid, motionText       []C.GPUVertex
@@ -58,6 +62,7 @@ type AtlasRenderer struct {
 	stats                         AtlasStats
 }
 
+// NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	a := &AtlasRenderer{w: w, entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
 	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
@@ -70,6 +75,8 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	}
 	return a, nil
 }
+
+// Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
@@ -78,6 +85,8 @@ func (a *AtlasRenderer) Close() {
 		C.SDL_DestroyTexture(a.tex)
 	}
 }
+
+// Counts returns the number of atlas entries and cached shaped runs, respectively.
 func (a *AtlasRenderer) Counts() (int, int) { return len(a.entries), len(a.runs) }
 func (a *AtlasRenderer) font(k fontKey) *C.cairo_scaled_font_t {
 	if f := a.fonts[k]; f != nil {
@@ -117,6 +126,8 @@ func (a *AtlasRenderer) shape(k fontKey, text string) (glyphRun, error) {
 	a.runs[key] = out
 	return out, nil
 }
+
+// GlyphCount shapes text at the requested size and counts output glyphs.
 func (a *AtlasRenderer) GlyphCount(text string, size int) (int, error) {
 	r, e := a.shape(fontKey{size, false, false}, text)
 	return len(r.glyphs), e
@@ -330,6 +341,8 @@ func (a *AtlasRenderer) measure(n *Node) error {
 	}
 	return nil
 }
+
+// Frame renders the tree with optional layout and screenshot capture.
 func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats, error) {
 	a.stats = AtlasStats{}
 	if layout || !a.ready {
@@ -392,6 +405,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	return a.stats, nil
 }
 
+// ValidateAtlas checks the consistency of cached atlas entries.
 func (a *AtlasRenderer) ValidateAtlas() error {
 	type pair struct {
 		k atlasKey

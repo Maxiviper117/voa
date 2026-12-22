@@ -7,16 +7,20 @@ import (
 	"time"
 )
 
+// DragThreshold is the default distance a press must travel to become a drag.
 const DragThreshold = 3.0
 
+// DragPhase distinguishes an idle pointer, a pending press and an active drag.
 type DragPhase uint8
 
+// Drag phases separate a press from movement beyond the threshold.
 const (
 	DragIdle DragPhase = iota
 	DragPressed
 	DragMoving
 )
 
+// DragEvent describes the pointer and movement at a drag transition.
 type DragEvent struct {
 	ID                                                              int64
 	Start, Position, Delta, Total                                   Point
@@ -33,13 +37,18 @@ type Drag struct {
 	start, last Point
 }
 
+// NewDrag creates a pointer tracker with a movement threshold.
 func NewDrag(threshold float64) *Drag {
 	if math.IsNaN(threshold) || threshold < 0 || math.IsInf(threshold, 0) {
 		threshold = DragThreshold
 	}
 	return &Drag{threshold: threshold}
 }
+
+// Phase returns the current stage of the gesture.
 func (d *Drag) Phase() DragPhase { return d.phase }
+
+// Press claims a pointer and records its starting position.
 func (d *Drag) Press(id int64, p Point) (DragEvent, bool) {
 	if d.phase != DragIdle || !dragPointFinite(p) {
 		return DragEvent{}, false
@@ -58,6 +67,8 @@ func (d *Drag) Press(id int64, p Point) (DragEvent, bool) {
 func dragPointFinite(p Point) bool {
 	return !math.IsNaN(p.X) && !math.IsNaN(p.Y) && !math.IsInf(p.X, 0) && !math.IsInf(p.Y, 0)
 }
+
+// Move updates the tracked pointer and checks for threshold crossing.
 func (d *Drag) Move(id int64, p Point) (DragEvent, bool) {
 	if d.phase == DragIdle || id != d.id || !dragPointFinite(p) {
 		return DragEvent{}, false
@@ -74,6 +85,8 @@ func (d *Drag) Move(id int64, p Point) (DragEvent, bool) {
 	d.last = p
 	return result, true
 }
+
+// End finishes the tracked gesture at the release position.
 func (d *Drag) End(id int64, p Point) (DragEvent, bool) {
 	if d.phase == DragIdle || id != d.id {
 		return DragEvent{}, false
@@ -91,6 +104,8 @@ func (d *Drag) End(id int64, p Point) (DragEvent, bool) {
 	d.phase = DragIdle
 	return ev, true
 }
+
+// Cancel abandons the current gesture and reports its final state.
 func (d *Drag) Cancel() (DragEvent, bool) {
 	if d.phase == DragIdle {
 		return DragEvent{}, false
@@ -118,19 +133,26 @@ type Reorder struct {
 	moving          string
 }
 
+// NewReorder validates the row keys and records their initial order.
 func NewReorder(keys []string) (*Reorder, error) {
 	if !dragUnique(keys) {
 		return nil, fmt.Errorf("duplicate/empty reorder key")
 	}
 	return &Reorder{original: slices.Clone(keys)}, nil
 }
+
+// Rows returns a copy of the order including any pending move.
 func (r *Reorder) Rows() []string {
 	if r.moving != "" {
 		return slices.Clone(r.draft)
 	}
 	return slices.Clone(r.original)
 }
+
+// Moving returns the grabbed key or an empty string when idle.
 func (r *Reorder) Moving() string { return r.moving }
+
+// Grab starts a draft move for the named row.
 func (r *Reorder) Grab(key string) bool {
 	if r.moving != "" || !slices.Contains(r.original, key) {
 		return false
@@ -139,6 +161,8 @@ func (r *Reorder) Grab(key string) bool {
 	r.draft = slices.Clone(r.original)
 	return true
 }
+
+// Place moves the grabbed row to an index in the draft.
 func (r *Reorder) Place(index int) bool {
 	if r.moving == "" || index < 0 || index >= len(r.draft) {
 		return false
@@ -151,12 +175,16 @@ func (r *Reorder) Place(index int) bool {
 	r.draft = slices.Insert(r.draft, index, r.moving)
 	return true
 }
+
+// Step shifts the grabbed row by a relative number of positions.
 func (r *Reorder) Step(delta int) bool {
 	if r.moving == "" {
 		return false
 	}
 	return r.Place(slices.Index(r.draft, r.moving) + delta)
 }
+
+// Drop commits the draft and reports whether the order changed.
 func (r *Reorder) Drop() ([]string, bool) {
 	if r.moving == "" {
 		return r.Rows(), false
@@ -166,7 +194,11 @@ func (r *Reorder) Drop() ([]string, bool) {
 	r.Cancel()
 	return r.Rows(), changed
 }
+
+// Cancel discards the draft and restores the committed order.
 func (r *Reorder) Cancel() { r.moving = ""; r.draft = nil }
+
+// ReorderMessage formats a row position announcement for a reorder action.
 func ReorderMessage(action, key string, index, count int) string {
 	return fmt.Sprintf("%s %s (%d of %d)", action, key, index+1, count)
 }
@@ -187,6 +219,8 @@ func validateReorderTree(rows []TreeReorderRow) bool {
 	}
 	return dragUnique(keys)
 }
+
+// SubtreeEnd returns the exclusive end of a subtree or -1 for an invalid index.
 func SubtreeEnd(rows []TreeReorderRow, index int) int {
 	if index < 0 || index >= len(rows) {
 		return -1
@@ -266,23 +300,29 @@ func MoveTreeSubtree(rows []TreeReorderRow, key, before string, depth int) ([]Tr
 	return next, !slices.Equal(rows, next)
 }
 
+// TreeReorder moves a row and its descendants together in a flattened tree.
 type TreeReorder struct {
 	original, draft []TreeReorderRow
 	moving          string
 }
 
+// NewTreeReorder validates the initial tree order and row depths.
 func NewTreeReorder(rows []TreeReorderRow) (*TreeReorder, error) {
 	if !validateReorderTree(rows) {
 		return nil, fmt.Errorf("invalid preorder tree")
 	}
 	return &TreeReorder{original: slices.Clone(rows)}, nil
 }
+
+// Rows returns the tree order including any pending subtree move.
 func (t *TreeReorder) Rows() []TreeReorderRow {
 	if t.moving != "" {
 		return slices.Clone(t.draft)
 	}
 	return slices.Clone(t.original)
 }
+
+// Grab selects the root of the subtree to move.
 func (t *TreeReorder) Grab(key string) bool {
 	if t.moving != "" || treeIndex(t.original, key) < 0 {
 		return false
@@ -291,6 +331,8 @@ func (t *TreeReorder) Grab(key string) bool {
 	t.draft = slices.Clone(t.original)
 	return true
 }
+
+// Place previews insertion before a row at the requested nesting depth.
 func (t *TreeReorder) Place(before string, depth int) bool {
 	if t.moving == "" {
 		return false
@@ -301,6 +343,8 @@ func (t *TreeReorder) Place(before string, depth int) bool {
 	}
 	return ok
 }
+
+// Drop commits the subtree move and reports whether the tree changed.
 func (t *TreeReorder) Drop() ([]TreeReorderRow, bool) {
 	if t.moving == "" {
 		return t.Rows(), false
@@ -310,7 +354,11 @@ func (t *TreeReorder) Drop() ([]TreeReorderRow, bool) {
 	t.Cancel()
 	return t.Rows(), changed
 }
+
+// Cancel discards the pending subtree move.
 func (t *TreeReorder) Cancel() { t.moving = ""; t.draft = nil }
+
+// TreeReorderMessage describes a subtree's position and parent for an announcement.
 func TreeReorderMessage(action, key, parent string, depth, index, count int) string {
 	if parent == "" {
 		parent = "root"
@@ -318,10 +366,13 @@ func TreeReorderMessage(action, key, parent string, depth, index, count int) str
 	return fmt.Sprintf("%s %s, level %d under %s (%d of %d)", action, key, depth+1, parent, index+1, count)
 }
 
+// TransferList groups ordered item keys under a destination key.
 type TransferList struct {
 	Key   string
 	Items []string
 }
+
+// Transfer tracks a draft move within or between ordered lists.
 type Transfer struct {
 	original, draft []TransferList
 	moving          string
@@ -335,6 +386,8 @@ func transferClone(lists []TransferList) []TransferList {
 	}
 	return out
 }
+
+// NewTransfer validates the list and item keys before accepting transfers.
 func NewTransfer(lists []TransferList) (*Transfer, error) {
 	listKeys, items := []string{}, []string{}
 	for _, l := range lists {
@@ -346,6 +399,8 @@ func NewTransfer(lists []TransferList) (*Transfer, error) {
 	}
 	return &Transfer{original: transferClone(lists)}, nil
 }
+
+// Lists returns the lists with the pending transfer applied.
 func (t *Transfer) Lists() []TransferList {
 	if t.moving != "" {
 		return transferClone(t.draft)
@@ -360,6 +415,8 @@ func transferFind(l []TransferList, item string) (int, int) {
 	}
 	return -1, -1
 }
+
+// Grab starts moving the item identified by key.
 func (t *Transfer) Grab(key string) bool {
 	from, _ := transferFind(t.original, key)
 	if t.moving != "" || from < 0 {
@@ -369,6 +426,8 @@ func (t *Transfer) Grab(key string) bool {
 	t.draft = transferClone(t.original)
 	return true
 }
+
+// MoveTo previews the grabbed item at a destination list and index.
 func (t *Transfer) MoveTo(list string, index int) bool {
 	if t.moving == "" {
 		return false
@@ -393,6 +452,8 @@ func (t *Transfer) MoveTo(list string, index int) bool {
 	t.draft[to].Items = slices.Insert(t.draft[to].Items, index, t.moving)
 	return true
 }
+
+// Step moves the draft destination by relative list and item offsets.
 func (t *Transfer) Step(listDelta, indexDelta int) bool {
 	if t.moving == "" {
 		return false
@@ -408,6 +469,8 @@ func (t *Transfer) Step(listDelta, indexDelta int) bool {
 	}
 	return t.MoveTo(t.draft[to].Key, max(0, min(last, i+indexDelta)))
 }
+
+// Drop commits the transfer and reports whether the lists changed.
 func (t *Transfer) Drop() ([]TransferList, bool) {
 	if t.moving == "" {
 		return t.Lists(), false
@@ -417,7 +480,11 @@ func (t *Transfer) Drop() ([]TransferList, bool) {
 	t.Cancel()
 	return t.Lists(), changed
 }
+
+// Cancel discards the transfer and restores the committed lists.
 func (t *Transfer) Cancel() { t.moving = ""; t.draft = nil }
+
+// TransferMessage describes an item's destination and position for an announcement.
 func TransferMessage(action, key, list string, index, count int) string {
 	return fmt.Sprintf("%s %s in %s (%d of %d)", action, key, list, index+1, count)
 }
@@ -429,9 +496,12 @@ type DragPreview struct {
 	Active bool
 }
 
+// NewDragPreview records the pointer offset within the original bounds.
 func NewDragPreview(bounds Rect, pointer Point) DragPreview {
 	return DragPreview{bounds, Point{pointer.X - bounds.X, pointer.Y - bounds.Y}, true}
 }
+
+// Update positions the preview while preserving the grab offset.
 func (p *DragPreview) Update(pointer Point) Rect {
 	if p.Active {
 		p.Bounds.X = pointer.X - p.Offset.X
@@ -439,6 +509,8 @@ func (p *DragPreview) Update(pointer Point) Rect {
 	}
 	return p.Bounds
 }
+
+// Close deactivates the drag preview.
 func (p *DragPreview) Close() { p.Active = false }
 
 // AutoScroll returns a frame's actual scroll delta, clamped to remaining
@@ -449,6 +521,7 @@ type AutoScroll struct {
 	Active      bool
 }
 
+// NewAutoScroll configures the width and speed of edge-triggered scrolling.
 func NewAutoScroll(edge, speed float64) *AutoScroll {
 	if edge <= 0 {
 		edge = 48
@@ -458,8 +531,14 @@ func NewAutoScroll(edge, speed float64) *AutoScroll {
 	}
 	return &AutoScroll{Edge: edge, Speed: speed}
 }
+
+// Update sets the pointer position used by the next scroll step.
 func (a *AutoScroll) Update(p Point) { a.Pointer = p; a.Active = dragPointFinite(p) }
-func (a *AutoScroll) Stop()          { a.Active = false }
+
+// Stop ends edge scrolling until the next pointer update.
+func (a *AutoScroll) Stop() { a.Active = false }
+
+// Step returns the scroll delta for the elapsed interval, clamped to the remaining content.
 func (a *AutoScroll) Step(view Rect, offset, content Point, elapsed time.Duration) Point {
 	if !a.Active || elapsed <= 0 || !view.Contains(a.Pointer) {
 		return Point{}
@@ -480,8 +559,7 @@ func (a *AutoScroll) Step(view Rect, offset, content Point, elapsed time.Duratio
 	return Point{axis(a.Pointer.X, view.X, view.W, offset.X, content.X), axis(a.Pointer.Y, view.Y, view.H, offset.Y, content.Y)}
 }
 
-// SettleDraft retains an optimistic controlled draft until external state
-// accepts it or the explicit deadline expires. No background timers.
+// DraftSettlement tracks an optimistic draft until reconciliation or timeout.
 type DraftSettlement[T any] struct {
 	Draft   T
 	Expires time.Time
@@ -489,6 +567,7 @@ type DraftSettlement[T any] struct {
 	equal   func(T, T) bool
 }
 
+// SettleDraft starts a reconciliation window using the supplied equality test.
 func SettleDraft[T any](draft T, now time.Time, timeout time.Duration, equal func(T, T) bool) *DraftSettlement[T] {
 	if equal == nil {
 		panic("draft equality required")
@@ -512,6 +591,8 @@ func (r *Reorder) Move(key string, index int) ([]string, bool) {
 	r.Place(index)
 	return r.Drop()
 }
+
+// Move performs a grab, placement and drop as one transfer.
 func (t *Transfer) Move(key, list string, index int) ([]TransferList, bool) {
 	if !t.Grab(key) {
 		return t.Lists(), false
@@ -520,8 +601,8 @@ func (t *Transfer) Move(key, list string, index int) ([]TransferList, bool) {
 	return t.Drop()
 }
 
-// Tree Step moves the grabbed subtree up or down among insertion slots, or
-// requests one level change with horizontal. A failed step leaves the draft.
+// Step moves the grabbed subtree among insertion slots.
+// A horizontal step changes the depth by one level. A failed step preserves the draft.
 func (t *TreeReorder) Step(vertical, horizontal int) bool {
 	if t.moving == "" {
 		return false

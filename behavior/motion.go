@@ -10,6 +10,7 @@ import (
 // PresencePhase distinguishes visual presence from interactive/open state.
 type PresencePhase uint8
 
+// Presence phases keep content mounted through entrance and exit transitions.
 const (
 	PresenceHidden PresencePhase = iota
 	PresenceEntering
@@ -27,6 +28,7 @@ type Presence struct {
 	done                 func()
 }
 
+// NewPresence initializes content in a settled open or closed state.
 func NewPresence(open bool) *Presence {
 	p := &Presence{}
 	if open {
@@ -35,9 +37,14 @@ func NewPresence(open bool) *Presence {
 	return p
 }
 
+// Mounted reports whether the content needs a mounted view, including during exit.
 func (p *Presence) Mounted() bool { return p.Phase != PresenceHidden }
-func (p *Presence) Open() bool    { return p.Phase == PresenceEntering || p.Phase == PresenceVisible }
-func (p *Presence) Active() bool  { return p.Phase == PresenceEntering || p.Phase == PresenceExiting }
+
+// Open reports whether the content is entering or shown.
+func (p *Presence) Open() bool { return p.Phase == PresenceEntering || p.Phase == PresenceVisible }
+
+// Active reports whether an entrance or exit transition is running.
+func (p *Presence) Active() bool { return p.Phase == PresenceEntering || p.Phase == PresenceExiting }
 
 // Advance updates presence using a monotonic caller-supplied clock. A stale sample
 // is ignored, not allowed to restart a completed transition.
@@ -94,9 +101,12 @@ func (p *Presence) begin(open bool, now, duration time.Duration, reduced bool, d
 	}
 }
 
+// AnimateIn starts an entrance transition and honors reduced motion.
 func AnimateIn(p *Presence, now, duration time.Duration, reduced bool, done func()) {
 	p.begin(true, now, duration, reduced, done)
 }
+
+// AnimateOut starts an exit transition and honors reduced motion.
 func AnimateOut(p *Presence, now, duration time.Duration, reduced bool, done func()) {
 	p.begin(false, now, duration, reduced, done)
 }
@@ -121,11 +131,14 @@ type Panel struct {
 	RestoreFocus   func()
 }
 
+// BindPanel associates measured content height and focus restoration with panel visibility.
 func BindPanel(open bool, height float64, restoreFocus func()) *Panel {
 	p := &Panel{Presence: NewPresence(open), RestoreFocus: restoreFocus}
 	p.Measure(height)
 	return p
 }
+
+// Measure updates the content height used for expansion.
 func (p *Panel) Measure(height float64) {
 	if height < 0 || math.IsNaN(height) || math.IsInf(height, 0) {
 		return
@@ -133,6 +146,8 @@ func (p *Panel) Measure(height float64) {
 	p.MeasuredHeight = height
 	p.Height = height * p.Presence.Progress
 }
+
+// SetOpen changes the target visibility and handles focus inside a closing panel.
 func (p *Panel) SetOpen(open bool, now, duration time.Duration, reduced bool, focusWithin bool, done func()) {
 	if !open && p.Presence.Open() && focusWithin && p.RestoreFocus != nil {
 		p.RestoreFocus()
@@ -145,6 +160,8 @@ func (p *Panel) SetOpen(open bool, now, duration time.Duration, reduced bool, fo
 	})
 	p.Height = p.MeasuredHeight * p.Presence.Progress
 }
+
+// Advance samples the panel transition at the supplied time.
 func (p *Panel) Advance(now time.Duration) bool {
 	changed := p.Presence.Advance(now)
 	p.Height = p.MeasuredHeight * p.Presence.Progress
@@ -154,6 +171,7 @@ func (p *Panel) Advance(now time.Duration) bool {
 // HiddenState is renderer-neutral metadata, not DOM hidden/ARIA attributes.
 type HiddenState struct{ Visible, Mounted, Interactive, Searchable bool }
 
+// HiddenAttrs derives visibility and findability metadata from the presence phase.
 func HiddenAttrs(p *Presence, findable bool) HiddenState {
 	return HiddenState{Visible: p.Progress > 0, Mounted: p.Mounted(), Interactive: p.Open(), Searchable: p.Open() || findable}
 }
@@ -165,7 +183,10 @@ type Findable struct {
 	Reveal func()
 }
 
+// BindFindable pairs a search predicate with the action that reveals a match.
 func BindFindable(match func(string) bool, reveal func()) Findable { return Findable{match, reveal} }
+
+// Find reveals matching content and reports whether the query matched.
 func (f Findable) Find(query string) bool {
 	if query == "" || f.Match == nil || f.Reveal == nil || !f.Match(query) {
 		return false
@@ -173,6 +194,8 @@ func (f Findable) Find(query string) bool {
 	f.Reveal()
 	return true
 }
+
+// SupportsHiddenUntilFound reports whether the native hidden-until-found feature is available.
 func SupportsHiddenUntilFound() bool { return false }
 
 // VelocityTracker estimates recent pointer velocity from monotonic samples.
@@ -181,18 +204,25 @@ type velocitySample struct {
 	at    time.Duration
 	point Point
 }
+
+// VelocityTracker estimates pointer speed and direction from recent timed positions.
 type VelocityTracker struct {
 	horizon time.Duration
 	samples []velocitySample
 }
 
+// CreateVelocityTracker sets the time window used to estimate velocity.
 func CreateVelocityTracker(horizon time.Duration) *VelocityTracker {
 	if horizon <= 0 {
 		horizon = 100 * time.Millisecond
 	}
 	return &VelocityTracker{horizon: horizon}
 }
+
+// Reset discards samples from the previous gesture.
 func (v *VelocityTracker) Reset() { v.samples = nil }
+
+// Add records a position and rejects out-of-order samples.
 func (v *VelocityTracker) Add(at time.Duration, point Point) bool {
 	if math.IsNaN(point.X) || math.IsNaN(point.Y) || math.IsInf(point.X, 0) || math.IsInf(point.Y, 0) {
 		return false
@@ -214,6 +244,8 @@ func (v *VelocityTracker) Add(at time.Duration, point Point) bool {
 	v.samples = append(v.samples[:0], v.samples[i:]...)
 	return true
 }
+
+// Velocity returns the recent displacement per second or zero for stale samples.
 func (v *VelocityTracker) Velocity(now time.Duration) Point {
 	n := len(v.samples)
 	if n < 2 || now < v.samples[n-1].at || now-v.samples[n-1].at >= v.horizon {

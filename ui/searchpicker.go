@@ -20,6 +20,7 @@ type SearchPicker struct {
 	options   map[string]*Control
 }
 
+// NewSearchPicker binds a filterable list to a selection signal and an optional choice callback.
 func NewSearchPicker(s *Scope, label string, items []behavior.ListOption, selected *Signal[string], onChoose func(string)) (*SearchPicker, error) {
 	list, e := behavior.NewListbox(items)
 	if e != nil {
@@ -102,8 +103,14 @@ func (p *SearchPicker) refresh() {
 		p.rows.Children = []*Node{Text("No matching results", "h-9 text-sm text-zinc-500")}
 	}
 }
+
+// Highlighted returns the ID of the highlighted result.
 func (p *SearchPicker) Highlighted() string { return p.list.Highlighted() }
-func (p *SearchPicker) ResultCount() int    { return len(p.list.Visible()) }
+
+// ResultCount returns the number of options matching the current filter.
+func (p *SearchPicker) ResultCount() int { return len(p.list.Visible()) }
+
+// Summary formats the result count and highlighted ID for display.
 func (p *SearchPicker) Summary() string {
 	return fmt.Sprintf("%d matches · %s", p.ResultCount(), p.Highlighted())
 }

@@ -14,12 +14,18 @@ type PartState struct {
 	Hidden, Disabled, Focused, Expanded, Checked, Mixed bool
 }
 
+// OpenAttributes derives part state for an expanded or collapsed control.
 func OpenAttributes(open bool) PartState { return PartState{Expanded: open} }
+
+// CheckedAttributes derives part state for checked, unchecked and mixed controls.
 func CheckedAttributes(checked, mixed bool) PartState {
 	return PartState{Checked: checked, Mixed: mixed}
 }
+
+// IDPart encodes a value for use in a component identifier.
 func IDPart(value string) string { return "v-" + base64.RawURLEncoding.EncodeToString([]byte(value)) }
 
+// SlotSpec defines when a named part exists and how state maps to its output.
 type SlotSpec[S any] struct {
 	Name      string
 	Present   func(S) bool
@@ -28,26 +34,36 @@ type SlotSpec[S any] struct {
 	Live      func(S) any
 	Direct    func(S) any
 }
+
+// PrimitiveAction maps a named action and its arguments to a state transition.
 type PrimitiveAction[S any] struct {
 	Name   string
 	Reduce func(S, json.RawMessage, ChangeDetails) (S, error)
 }
+
+// PrimitiveDefinition declares initial state, named slots and supported actions.
 type PrimitiveDefinition[S any] struct {
 	Name    string
 	Initial S
 	Slots   []SlotSpec[S]
 	Actions []PrimitiveAction[S]
 }
+
+// SlotSnapshot captures the presence and output of one named part.
 type SlotSnapshot struct {
 	Name                 string
 	Present              bool
 	Semantics            PartState
 	Render, Live, Direct any
 }
+
+// SlotUpdate identifies which outputs of a slot changed.
 type SlotUpdate struct {
 	Slot                                      SlotSnapshot
 	RenderChanged, LiveChanged, DirectChanged bool
 }
+
+// BoundPart associates a named part and key with a host handle.
 type BoundPart struct {
 	Name, Key string
 	Handle    any
@@ -61,6 +77,7 @@ type slotObserver struct {
 	fn     func(SlotUpdate)
 }
 
+// Primitive owns the state and bindings of a behavior defined by named slots and actions.
 type Primitive[S any] struct {
 	state          S
 	def            PrimitiveDefinition[S]
@@ -69,9 +86,13 @@ type Primitive[S any] struct {
 	disposed, busy bool
 }
 
+// ErrDisposed signals an operation on a disposed primitive.
 var ErrDisposed = errors.New("behavior disposed")
+
+// ErrActionUnknown signals an action absent from the primitive definition.
 var ErrActionUnknown = errors.New("unknown behavior action")
 
+// DefinePrimitive validates the definition and initializes its state and slots.
 func DefinePrimitive[S any](def PrimitiveDefinition[S]) (*Primitive[S], error) {
 	if def.Name == "" {
 		return nil, errors.New("primitive name is required")

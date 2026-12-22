@@ -12,6 +12,8 @@ type ListOption struct {
 	ID, Label        string
 	Disabled, Hidden bool
 }
+
+// Listbox tracks filtered options and a keyboard highlight independently of selection.
 type Listbox struct {
 	options     []ListOption
 	query       string
@@ -19,6 +21,7 @@ type Listbox struct {
 	visible     []ListOption
 }
 
+// NewListbox validates the initial options and establishes a highlight.
 func NewListbox(options []ListOption) (*Listbox, error) {
 	l := &Listbox{}
 	if err := l.SetOptions(options); err != nil {
@@ -26,6 +29,8 @@ func NewListbox(options []ListOption) (*Listbox, error) {
 	}
 	return l, nil
 }
+
+// SetOptions replaces the options and reconciles the highlight with the filter.
 func (l *Listbox) SetOptions(options []ListOption) error {
 	seen := map[string]bool{}
 	for _, o := range options {
@@ -38,7 +43,11 @@ func (l *Listbox) SetOptions(options []ListOption) error {
 	l.rebuild()
 	return nil
 }
-func (l *Listbox) Query() string     { return l.query }
+
+// Query returns the current filter text.
+func (l *Listbox) Query() string { return l.query }
+
+// SetQuery updates the filter and reconciles the highlighted option.
 func (l *Listbox) SetQuery(q string) { l.query = q; l.rebuild() }
 func (l *Listbox) rebuild() {
 	l.visible = l.visible[:0]
@@ -75,8 +84,14 @@ func (l *Listbox) rebuild() {
 		}
 	}
 }
+
+// Visible returns options matching the current query.
 func (l *Listbox) Visible() []ListOption { return append([]ListOption(nil), l.visible...) }
-func (l *Listbox) Highlighted() string   { return l.highlighted }
+
+// Highlighted returns the highlighted option ID or an empty string.
+func (l *Listbox) Highlighted() string { return l.highlighted }
+
+// Highlight targets an enabled visible option by ID.
 func (l *Listbox) Highlight(id string) bool {
 	for _, o := range l.visible {
 		if o.ID == id && !o.Disabled {
@@ -95,6 +110,8 @@ func (l *Listbox) eligible() []string {
 	}
 	return out
 }
+
+// Move advances through enabled results with optional wraparound.
 func (l *Listbox) Move(delta int, wrap bool) string {
 	ids := l.eligible()
 	if len(ids) == 0 {
@@ -123,6 +140,8 @@ func (l *Listbox) Move(delta int, wrap bool) string {
 	l.highlighted = ids[at]
 	return l.highlighted
 }
+
+// Home highlights the first enabled result.
 func (l *Listbox) Home() string {
 	ids := l.eligible()
 	if len(ids) == 0 {
@@ -131,6 +150,8 @@ func (l *Listbox) Home() string {
 	l.highlighted = ids[0]
 	return l.highlighted
 }
+
+// End highlights the last enabled result.
 func (l *Listbox) End() string {
 	ids := l.eligible()
 	if len(ids) == 0 {
@@ -139,6 +160,8 @@ func (l *Listbox) End() string {
 	l.highlighted = ids[len(ids)-1]
 	return l.highlighted
 }
+
+// Choose returns the highlighted option if it can be selected.
 func (l *Listbox) Choose() (ListOption, bool) {
 	for _, o := range l.visible {
 		if o.ID == l.highlighted && !o.Disabled {
@@ -148,28 +171,35 @@ func (l *Listbox) Choose() (ListOption, bool) {
 	return ListOption{}, false
 }
 
-// Virtualizer computes visible + overscan rows from measured row heights, using
-// prefix sums and binary search. It never creates native nodes itself.
+// VirtualRow pairs a stable row key with its measured height.
 type VirtualRow struct {
 	Key  string
 	Size float64
 }
+
+// VirtualItem locates a row by index and offset in the full list.
 type VirtualItem struct {
 	Key          string
 	Index        int
 	Offset, Size float64
 }
+
+// VirtualWindow describes the rows to render and the total scrollable extent.
 type VirtualWindow struct {
 	Start, End    int
 	Offset, Total float64
 	Items         []VirtualItem
 }
+
+// Virtualizer indexes row heights to find visible rows and their overscan neighbors.
+// It uses prefix sums and binary search without creating native nodes.
 type Virtualizer struct {
 	rows     []VirtualRow
 	offsets  []float64
 	overscan int
 }
 
+// NewVirtualizer builds a height index with a margin measured in rows.
 func NewVirtualizer(rows []VirtualRow, overscan int) (*Virtualizer, error) {
 	v := &Virtualizer{overscan: max(0, overscan)}
 	if err := v.SetRows(rows); err != nil {
@@ -177,6 +207,8 @@ func NewVirtualizer(rows []VirtualRow, overscan int) (*Virtualizer, error) {
 	}
 	return v, nil
 }
+
+// SetRows validates replacement rows and rebuilds the height index.
 func (v *Virtualizer) SetRows(rows []VirtualRow) error {
 	seen := map[string]bool{}
 	off := make([]float64, len(rows)+1)
@@ -194,12 +226,16 @@ func (v *Virtualizer) SetRows(rows []VirtualRow) error {
 	v.offsets = off
 	return nil
 }
+
+// Total returns the combined height of all rows.
 func (v *Virtualizer) Total() float64 {
 	if len(v.offsets) == 0 {
 		return 0
 	}
 	return v.offsets[len(v.offsets)-1]
 }
+
+// Window finds the rows needed for a scroll offset and viewport height.
 func (v *Virtualizer) Window(scroll, viewport float64) VirtualWindow {
 	n := len(v.rows)
 	total := v.Total()
@@ -242,6 +278,7 @@ func (v *Virtualizer) ScrollTo(key string, scroll, viewport float64) (float64, b
 // Returns an explicit offset; native scroll/snap animations belong to adapters.
 type ScrollPicker struct{ List *Virtualizer }
 
+// Pick finds the item nearest the center of the viewport.
 func (p ScrollPicker) Pick(scroll, viewport float64) (VirtualItem, bool) {
 	if p.List == nil || len(p.List.rows) == 0 || viewport <= 0 || math.IsNaN(scroll) || math.IsNaN(viewport) {
 		return VirtualItem{}, false
@@ -258,6 +295,8 @@ func (p ScrollPicker) Pick(scroll, viewport float64) (VirtualItem, bool) {
 	r := v.rows[i]
 	return VirtualItem{r.Key, i, v.offsets[i], r.Size}, true
 }
+
+// Snap computes the scroll offset for centering a keyed row.
 func (p ScrollPicker) Snap(key string, viewport float64) (float64, bool) {
 	if p.List == nil || viewport <= 0 || math.IsNaN(viewport) {
 		return 0, false
@@ -278,9 +317,12 @@ type StickToBottom struct {
 	initialized bool
 }
 
+// NewStickToBottom sets how close to the bottom scrolling must be to follow updates.
 func NewStickToBottom(tolerance float64) *StickToBottom {
 	return &StickToBottom{Tolerance: max(0, tolerance), Following: true}
 }
+
+// OnScroll records whether the user is following the end of the content.
 func (s *StickToBottom) OnScroll(offset, total, viewport float64) {
 	if math.IsNaN(offset) || math.IsNaN(total) || math.IsNaN(viewport) {
 		return
@@ -288,6 +330,8 @@ func (s *StickToBottom) OnScroll(offset, total, viewport float64) {
 	s.Following = max(0, total-viewport)-max(0, offset) <= s.Tolerance
 	s.initialized = true
 }
+
+// ContentChanged computes the new scroll position while respecting the user's follow state.
 func (s *StickToBottom) ContentChanged(offset, newTotal, viewport float64) float64 {
 	if math.IsNaN(offset) || math.IsNaN(newTotal) || math.IsNaN(viewport) {
 		return 0
@@ -300,6 +344,8 @@ func (s *StickToBottom) ContentChanged(offset, newTotal, viewport float64) float
 	}
 	return Clamp(offset, 0, bottom)
 }
+
+// Follow resumes following and returns the bottom scroll position.
 func (s *StickToBottom) Follow(total, viewport float64) float64 {
 	s.initialized = true
 	s.Following = true
@@ -313,6 +359,7 @@ type InlineEdit[T comparable] struct {
 	editing                bool
 }
 
+// NewInlineEdit starts an inline editor with the given committed value.
 func NewInlineEdit[T comparable](value T) *InlineEdit[T] {
 	return &InlineEdit[T]{value: value, draft: value, original: value}
 }
