@@ -4,15 +4,17 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/Maxiviper117/voa/demo/pages"
-	"github.com/Maxiviper117/voa/motion"
-	"github.com/Maxiviper117/voa/ui"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/Maxiviper117/voa/behavior"
+	"github.com/Maxiviper117/voa/demo/pages"
+	"github.com/Maxiviper117/voa/motion"
+	"github.com/Maxiviper117/voa/ui"
 )
 
 // Animated associates a rendered node with its transform and opacity tracks.
@@ -23,21 +25,22 @@ type Animated struct {
 
 // Lab coordinates the motion engine, demo controls and prepared atlas geometry.
 type Lab struct {
-	e                            *motion.Engine
-	root                         *ui.Node
-	atlas                        *ui.AtlasRenderer
-	spring, drag                 *Animated
-	stagger, tiles               []*Animated
-	layers                       []*Animated
-	tileRow                      *ui.Node
-	springRight                  bool
-	dirty                        bool
-	old                          map[*ui.Node][3]float64
-	dragging                     bool
-	originX, originOffset, lastX float64
-	lastTime                     time.Duration
-	builds, signalRuns           int
-	statePrepUploads             int
+	e                  *motion.Engine
+	root               *ui.Node
+	atlas              *ui.AtlasRenderer
+	spring, drag       *Animated
+	stagger, tiles     []*Animated
+	layers             []*Animated
+	tileRow            *ui.Node
+	springRight        bool
+	dirty              bool
+	old                map[*ui.Node][3]float64
+	gesture            *behavior.Drag
+	velocity           *behavior.VelocityTracker
+	pressTime          uint32
+	originOffset       float64
+	builds, signalRuns int
+	statePrepUploads   int
 }
 
 func (l *Lab) animate(n *ui.Node) *Animated {
@@ -55,7 +58,9 @@ func (l *Lab) poses() []ui.LayerPose {
 
 // Build creates the motion demo and binds its controls to the given atlas.
 func Build(atlas *ui.AtlasRenderer) *Lab {
-	l := &Lab{e: motion.New(), atlas: atlas, dirty: true, builds: 1}
+	l := &Lab{e: motion.New(), atlas: atlas, dirty: true, builds: 1,
+		gesture: behavior.NewDrag(0), velocity: behavior.CreateVelocityTracker(100 * time.Millisecond),
+	}
 	page := pages.NewMotionLab(pages.MotionActions{
 		Retarget: func() {
 			l.springRight = !l.springRight
@@ -133,40 +138,8 @@ func (l *Lab) Prepare() error {
 
 // Pointer routes pointer input to the interactive motion demo.
 func (l *Lab) Pointer(kind int, x, y float64) {
-	d := l.drag.node.Bounds
-	switch kind {
-	case 2:
-		if x >= d.X+l.drag.x.Value() && x < d.X+d.W+l.drag.x.Value() && y >= d.Y && y < d.Y+d.H {
-			l.dragging = true
-			l.originX = x
-			l.originOffset = l.drag.x.Value()
-			l.lastX = x
-			l.lastTime = l.e.Now
-			l.drag.x.Drag(l.originOffset, 0)
-		}
-	case 3:
-		if l.dragging {
-			dt := (l.e.Now - l.lastTime).Seconds()
-			v := 0.
-			if dt > 0 {
-				v = (x - l.lastX) / dt
-			}
-			l.drag.x.Drag(max(0, min(280, l.originOffset+x-l.originX)), max(-1500, min(1500, v)))
-			l.lastX = x
-			l.lastTime = l.e.Now
-		}
-	case 4:
-		if l.dragging {
-			l.dragging = false
-			goal := 0.
-			if l.drag.x.Value()+l.drag.x.Velocity()*.07 > 140 {
-				goal = 280
-			}
-			l.drag.x.To(goal, motion.DefaultSpring)
-		} else {
-			l.root.Click(x, y)
-		}
-	}
+	// The deterministic capture fixture supplies its own simulation clock.
+	l.pointer(pointerSample{kind, x, y, uint32(l.e.Now.Milliseconds())})
 }
 func med(v []float64) float64 { sort.Float64s(v); return v[len(v)/2] }
 func main() {
@@ -193,15 +166,23 @@ func main() {
 	draw("")
 	if *out == "" {
 		start := time.Now()
+		var batch pointerBatch
+		var next time.Time
 		for {
-			l.e.AdvanceTo(time.Since(start))
-			kind, x, y := w.PointerEvent(8)
-			if kind == 1 {
+			// Pace from frame start so time spent presenting counts toward the budget.
+			time.Sleep(time.Until(next))
+			events := batch.read(w.TimedPointerEvent, l.e.Active())
+			frame := time.Now()
+			redraw, quit := l.update(frame.Sub(start), events)
+			if quit {
 				return
 			}
-			l.Pointer(kind, x, y)
+			if !redraw {
+				continue
+			}
 			must(l.Prepare())
 			draw("")
+			next = frame.Add(time.Second / 120)
 		}
 	}
 	must(os.MkdirAll(filepath.Join(*out, "frames"), 0755))

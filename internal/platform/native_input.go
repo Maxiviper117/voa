@@ -14,9 +14,17 @@ import (
 
 // PointerEvent waits for a pointer event and returns its kind and coordinates.
 func (n *Window) PointerEvent(timeout int) (kind int, x, y float64) {
+	kind, x, y, _ = n.TimedPointerEvent(timeout)
+	return
+}
+
+// TimedPointerEvent also returns the SDL queue timestamp in milliseconds.
+// Subtract timestamps as uint32 before converting to a duration to handle wraparound.
+func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks uint32) {
 	var cx, cy C.int
-	kind = int(C.wait_pointer(&cx, &cy, C.int(timeout)))
-	return kind, float64(cx), float64(cy)
+	var stamp C.uint32_t
+	kind = int(C.wait_pointer(&cx, &cy, &stamp, C.int(timeout)))
+	return kind, float64(cx), float64(cy), uint32(stamp)
 }
 
 // InjectPointer passes a synthetic pointer event through SDL to the supplied handler.

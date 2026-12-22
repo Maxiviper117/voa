@@ -254,11 +254,11 @@ static void svg_draw(cairo_t*c,const char*data,int size,double x,double y,uint32
 
 
 typedef struct {uint32_t type,timestamp,windowID,which,state;int32_t x,y,xrel,yrel;} MotionMouse;
-static int wait_pointer(int*x,int*y,int timeout){
+static int wait_pointer(int*x,int*y,uint32_t*ticks,int timeout){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
  if(e.type==0x100)return 1;
- if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?2:4;}}
- if(e.type==0x400){MotionMouse b;memcpy(&b,&e,sizeof(b));*x=b.x;*y=b.y;return 3;}
+ if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*ticks=b.timestamp;*x=b.x;*y=b.y;return e.type==0x401?2:4;}}
+ if(e.type==0x400){MotionMouse b;memcpy(&b,&e,sizeof(b));*ticks=b.timestamp;*x=b.x;*y=b.y;return 3;}
  return 5;
 }
 static int push_pointer(SDL_Window*w,int kind,int x,int y){
