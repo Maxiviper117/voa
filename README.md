@@ -4,6 +4,28 @@
 
 Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
 
+## Writing an application
+
+Start with [Studio](demo/pages/studio.go) and its [entry point](cmd/studio/main.go).
+An `app.Program` supplies the initial model, a clone function, a typed feature
+and a view. Call `app.Run(ctx, program)` to own the native window and present
+committed scenes. Choose the renderer once in `program.Window.Renderer`.
+
+[Workspace](cmd/workspace/main.go) demonstrates 1,200 projects, a paged list,
+multi-selection, debounced search, a nested editor, settings and save recovery.
+Run `go run ./cmd/workspace` after setting up native dependencies. Pass
+`-capture dist/workspace-check` for scripted interactions against isolated
+fixture data, including a deliberately lost save acknowledgment.
+
+[Pulse](cmd/saas) is a desktop SaaS layout with sample subscription data.
+Switch between six and twelve months, select a plan to filter subscriptions,
+or search recent customers and open their invoices. Run
+`make run-saas ARGS="-capture dist/saas-check"` for scripted native screenshots.
+The demo runs locally without credentials or network access.
+
+See [program ownership and testing](docs/program.md) for the transition,
+effect, projection and replay contracts. Kitchen and Behavior Lab use controlled primitives. Tasks uses a keyed template.
+
 ## Build and run demos with Make
 
 Install GNU Make and the native prerequisites for [Windows](#windows-amd64)
@@ -12,6 +34,8 @@ or [Linux](#linux). Run these commands from the repository root.
 ```sh
 make help                          # Show the detected OS and available demos
 make build                         # Build all demos
+make run-saas                      # Open the Pulse subscription dashboard
+make run-workspace                 # Launch the projects manager
 make build-studio                  # Build just Studio
 make run                           # Build and launch the kitchen sink
 make run-behaviorlab               # Build and launch the behavior lab
@@ -99,8 +123,7 @@ in `internal/scene`; published snapshots must be treated as immutable. The
 mailbox in `internal/runtime` serializes snapshots to isolate their ownership,
 and its ordered event queue has one producer. `internal/layout` measures and
 arranges retained trees. `internal/render` coordinates scene presentation and
-depends on scene and platform, never on `ui`. `unified` retains its public
-entry points.
+depends on scene and platform. `unified` exposes low-level renderer and transport adapters for instrumentation.
 
 `internal/platform` owns SDL, Cairo, HarfBuzz and cgo handles and the locked OS
 thread. `ui` exposes aliases and thin adapters for the existing window and
@@ -108,14 +131,16 @@ atlas APIs. Windows and Linux use the same implementation and build tags. Icon
 assets and their third-party notices are in `internal/icons/assets`; copies of
 the notices also remain at their former `ui/icons` location.
 
-The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
-board interface rather than a concrete `*ui.Board` so platform code does not
-import `ui`. Existing direct calls continue to work; code that assigns either
-method to a function value with an exact `*ui.Board` parameter must adapt it.
+The application API is `app.Program`. The former `ui.NewBoard` and
+`unified.NewApp` are retired. The signal comparison and isolation driver
+are private to `demo/fixtures` and run through `tasks -report` and `unified`.
+Interactive Tasks uses the typed program. Motion Lab, isolation and type
+benchmarks exercise renderer mechanics directly.
 
 ## Choose a renderer
 
-Use the paired constructor on the render thread. It owns the OS thread until
+For an application, set `program.Window.Renderer` to `ui.Auto`, `ui.CPU` or `ui.GPU`.
+For low-level renderer fixtures, use the paired constructor on the render thread. It owns the OS thread until
 the window closes. Keep the same window and atlas across scene revisions.
 
 ```go
@@ -257,7 +282,7 @@ atlas uploads and draw timings. Draw timings exclude input and queue latency.
 ## Composing demos
 
 Start with [the kitchen page](demo/pages/kitchen.go) or [the behavior lab](demo/pages/behavior.go).
-Each component is a Go function. The commands in `cmd/` own window setup, flags and capture scripts.
+Each component is a Go function. Commands supply flags and capture scripts. The app runtime owns the window for program-based demos.
 
 - [Atoms](demo/atoms) apply shared text styles to Voa primitives.
 - [Molecules](demo/molecules) combine primitives into headings, rows and cards.

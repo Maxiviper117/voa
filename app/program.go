@@ -1,0 +1,442 @@
+//go:build linux || (windows && amd64)
+
+package app
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"runtime"
+	"time"
+
+	"github.com/Maxiviper117/voa/internal/platform"
+	engine "github.com/Maxiviper117/voa/internal/render"
+	transport "github.com/Maxiviper117/voa/internal/runtime"
+	"github.com/Maxiviper117/voa/ui"
+)
+
+// None is the output of a root feature.
+type None struct{}
+
+// Window configures the program-owned native surface.
+type Window struct {
+	Title         string
+	Width, Height int
+	Renderer      ui.Renderer
+}
+
+// Program describes one root. Clone must isolate mutable fields. View and
+// Update run on the app actor. Services run on cancellable worker contexts.
+type Program[M, Msg any] struct {
+	Window        Window
+	Controls      func(*Controls[M, Msg]) *ui.FocusScope
+	History       *History[M, Msg]
+	Initial       M
+	Clone         func(M) M
+	Feature       Feature[M, Msg, None]
+	View          func(*View[Msg], M) *ui.Node
+	Template      func(*Projections[M]) func(*View[Msg]) *ui.Node
+	Project       func(*Projections[M]) func(*View[Msg], M) *ui.Node
+	Service       Service[Msg]
+	Init          []Command
+	Fault         func(error)
+	Failure       func(Request, Failure) Msg
+	Scopes        func(M) Tree
+	Subscriptions func(M) []Subscription
+	Watch         Watch[Msg]
+}
+
+type actor[M, Msg any] struct {
+	p           Program[M, Msg]
+	controls    *Controls[M, Msg]
+	template    func(*View[Msg]) *ui.Node
+	scene       ui.Scene
+	model       M
+	revision    uint64
+	view        *View[Msg]
+	mail        transport.Mailbox
+	projections *Projections[M]
+	input       *transport.Queue
+	jobs        *scheduler[Msg]
+	tree        Tree
+	facts       []fact[Msg]
+	fatal       chan error
+}
+
+func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
+	return &actor[M, Msg]{fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
+}
+
+func (a *actor[M, Msg]) close() {
+	if a.controls != nil {
+		a.controls.Scope.Dispose()
+	}
+	a.jobs.close()
+	a.projections.scope.Dispose()
+}
+
+func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
+	if !initial && a.controls != nil {
+		defer func() {
+			if err != nil {
+				a.controls.view(&View[Msg]{bindings: map[*ui.Node]ui.Binding{}}, a.p.Clone(a.model))
+			}
+		}()
+	}
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fmt.Errorf("revision %d: %v", a.revision+1, fault)
+		}
+	}()
+	if initial && a.p.Controls != nil {
+		rt := ui.NewRuntime()
+		a.controls = &Controls[M, Msg]{Scope: rt.Scope(), rt: rt, initial: a.p.Clone(a.p.Initial)}
+		a.controls.focus = a.p.Controls(a.controls)
+		a.p.View = a.controls.view
+	} else if initial && a.p.Template != nil {
+		a.template = a.p.Template(a.projections)
+	} else if initial && a.p.Project != nil {
+		a.p.View = a.p.Project(a.projections)
+	}
+	next := Next[M, Msg, None](a.p.Initial).Issue(a.p.Init...)
+	if !initial {
+		next = a.p.Feature.Update(a.p.Clone(a.model), msg)
+	}
+	model := a.p.Clone(next.model)
+	if err = a.jobs.validate(next.commands); err != nil {
+		return err
+	}
+	var tree Tree
+	if a.p.Scopes != nil {
+		tree = a.p.Scopes(a.p.Clone(model))
+	}
+	for _, c := range next.commands {
+		if !tree.Live(c.Owner) {
+			return fmt.Errorf("command for retired instance")
+		}
+	}
+	if len(next.commands) > 0 && a.p.Failure == nil {
+		return fmt.Errorf("commands require a failure mapper")
+	}
+	if len(a.facts)+len(next.facts)+len(next.commands) > maxCommands {
+		return fmt.Errorf("parent inbox full")
+	}
+	wanted := map[slot]Subscription{}
+	if a.p.Subscriptions != nil {
+		for _, source := range a.p.Subscriptions(a.p.Clone(model)) {
+			k := slot{source.Owner, source.Key}
+			if _, dup := wanted[k]; dup || k.key == "" || !tree.Live(k.owner) || a.p.Watch == nil {
+				return fmt.Errorf("invalid subscription %q", source.Key)
+			}
+			wanted[k] = source
+		}
+	}
+	if len(wanted) > maxSubscriptions {
+		return fmt.Errorf("subscription capacity exceeded")
+	}
+	defer a.projections.clear()
+	commit := a.projections.stage(model)
+	v, scene := a.view, a.scene
+	rebuild := initial || a.template == nil || a.projections.structural || !sameScopes(a.tree, tree)
+	scene.Revision = a.revision + 1
+	if rebuild {
+		v = &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg), identity: map[string]identity{}}
+		var root *ui.Node
+		if a.template != nil {
+			root = a.template(v)
+		} else {
+			root = a.p.View(v, a.p.Clone(model))
+		}
+		for node, b := range v.bindings {
+			if b.Action == "" {
+				continue
+			}
+			id := v.identity[b.Action]
+			if !tree.Live(id.owner) {
+				return fmt.Errorf("action on retired scope")
+			}
+			id.since = a.revision + 1
+			if a.view != nil {
+				if old, ok := a.view.identity[b.Action]; ok && old.owner == id.owner {
+					id = old
+				}
+			}
+			v.identity[b.Action] = id
+			b.Target.Epoch = id.since
+			v.bindings[node] = b
+		}
+		scene = ui.Scene{Revision: a.revision + 1, Width: a.p.Window.Width, Height: a.p.Window.Height, Root: ui.ExportTree(root, v.bindings), Focus: v.focus, FocusToken: v.token}
+		if _, err = ui.MountScene(scene.Root, nil); err != nil {
+			return err
+		}
+	}
+	root, patches := a.projections.patch(scene.Root, rebuild)
+	scene.Root = root
+	if err = a.jobs.ctx.Err(); err != nil {
+		return err
+	}
+	// The actor is the only writer. Serialization and all user callbacks must
+	// succeed before either the model or a renderable revision can change.
+	publish, err := a.mail.Stage(scene)
+	if err != nil {
+		return err
+	}
+	before := a.model
+	// A commit that leaves the full layout description and interaction
+	// identity untouched cannot invalidate a hit on the displayed snapshot.
+	// Advance the lower bound on every incompatible commit, including ABA.
+	if c := a.controls; c != nil {
+		if initial || !sameScopes(a.tree, tree) || !c.identity.Matches(c.focus) || !reflect.DeepEqual(a.scene.Root, scene.Root) {
+			c.since = scene.Revision
+			c.identity = c.focus.InputIdentity()
+		}
+	}
+	a.scene = scene
+	a.model, a.view, a.revision = model, v, scene.Revision
+	commit()
+	if err := publish(); err != nil {
+		return err
+	}
+	a.tree = tree
+	a.projections.patches += patches
+	if !initial && a.p.History != nil {
+		a.p.History.record(before, msg, Entry{a.revision, len(next.commands), a.projections.evaluations, a.projections.invalidations, a.projections.patches})
+	}
+	if !replay {
+		a.jobs.reconcile(tree, wanted, a.p.Watch)
+		a.facts = append(a.facts, next.facts...)
+		for _, cmd := range next.commands {
+			if rejected := a.jobs.issue(cmd); rejected != nil {
+				a.facts = append(a.facts, fact[Msg]{cmd.Owner, a.p.Failure(*rejected, Rejected)})
+			}
+		}
+		a.jobs.pump()
+	}
+	return nil
+}
+
+func (a *actor[M, Msg]) resolve(e transport.Event) (Msg, bool) {
+	var zero Msg
+	if e.Revision == 0 || e.Revision > a.revision {
+		return zero, false
+	}
+	if msg, ok := a.view.navigation[e.Kind]; ok {
+		return msg, e.FocusToken == a.view.token && e.Target == a.view.focus
+	}
+	if e.Kind == "text" || e.Kind == "backspace" {
+		if a.view.edit == nil || e.FocusToken != a.view.token || e.Target != a.view.focus {
+			return zero, false
+		}
+		return a.view.edit(e.Text, e.Kind == "backspace"), true
+	}
+	id, exists := a.view.identity[e.Kind]
+	if !exists || e.Revision < id.since || e.Target != (ui.KeyRef{Epoch: id.since}) {
+		return zero, false
+	}
+	msg, ok := a.view.actions[e.Kind]
+	return msg, ok
+}
+
+func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done chan<- struct{}) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	defer close(done)
+	defer a.close()
+	var zero Msg
+	err := a.transition(zero, true, false)
+	started <- err
+	if err != nil {
+		return
+	}
+	preferResult, servedFact := false, false
+	for ctx.Err() == nil {
+		if len(a.facts) > 0 && (!servedFact || len(a.input.Events())+len(a.jobs.done) == 0) {
+			servedFact = true
+			f := a.facts[0]
+			a.facts = a.facts[1:]
+			if a.tree.Live(f.target) {
+				if err := a.transition(f.msg, false, false); err != nil && a.p.Fault != nil {
+					a.p.Fault(err)
+				}
+			}
+			continue
+		}
+		servedFact = false
+		event, result, isResult, ok := receive(ctx, a.input.Events(), a.jobs.done, preferResult)
+		if !ok || ctx.Err() != nil {
+			return
+		}
+		preferResult = !isResult
+		if !isResult {
+			var inputErr error
+			if event.Control != nil {
+				inputErr = a.control(event, false)
+			} else if resolved, valid := a.resolve(event); valid {
+				inputErr = a.transition(resolved, false, false)
+			} else {
+				inputErr = fmt.Errorf("obsolete input %d", event.Seq)
+			}
+			event.Acknowledge(a.revision, inputErr)
+			if inputErr != nil && a.p.Fault != nil {
+				a.p.Fault(inputErr)
+			}
+			continue
+		}
+		msg, ok := a.jobs.accept(result)
+		if ok && result.fault != nil {
+			if a.p.Fault != nil {
+				a.p.Fault(result.fault)
+			}
+			if result.subscription.key != "" {
+				continue
+			}
+			msg = a.p.Failure(result.request, Unknown)
+		}
+		if !ok {
+			continue
+		}
+		if err := a.transition(msg, false, false); err != nil {
+			if a.p.Fault != nil {
+				a.p.Fault(err)
+			}
+			if result.subscription.key == "" {
+				if e := a.transition(a.p.Failure(result.request, Unknown), false, false); e != nil {
+					a.fatal <- fmt.Errorf("terminal recovery failed: %w", e)
+					return
+				}
+			}
+		}
+	}
+}
+
+// Run owns the native event pump and render clock until quit or cancellation.
+func Run[M, Msg any](parent context.Context, p Program[M, Msg]) error {
+	return run(parent, p, nil)
+}
+
+func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) error {
+	return runLoop(parent, p, test, 64, nil)
+}
+
+// frameProbe runs only on the SDL owner thread in native acceptance tests.
+type frameProbe func(*engine.Renderer, bool, bool) error
+
+func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playback, capacity int, probe frameProbe) error {
+	w, atlas, err := ui.OpenRenderer(p.Window.Title, p.Window.Width, p.Window.Height, p.Window.Renderer)
+	if err != nil {
+		return err
+	}
+	defer w.Close()
+	defer atlas.Close()
+	r := engine.NewRenderer(w, atlas)
+	ctx, cancel := context.WithCancel(parent)
+	a := newActor(ctx, p, capacity)
+	started, done := make(chan error, 1), make(chan struct{})
+	go a.serve(ctx, started, done)
+	defer func() { cancel(); <-done }()
+	if err := <-started; err != nil {
+		return err
+	}
+	start := time.Now()
+	var pending transport.Event
+	var awaiting <-chan transport.Delivery
+	var barrier uint64
+	for ctx.Err() == nil {
+		select {
+		case err := <-a.fatal:
+			return err
+		default:
+		}
+		if pending.Kind != "" && a.input.Offer(pending) {
+			pending = transport.Event{}
+		}
+		playing := p.Controls != nil && test != nil && (test.receipt != nil || test.waiting != 0)
+		if playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision {
+			quit, err := platform.PumpLifecycle(w)
+			if err != nil || quit {
+				return err
+			}
+		}
+		timeout := 8
+		if r.Engine.Active() || r.Current.Revision == 0 {
+			timeout = 0
+		}
+		if playing {
+			if !r.Engine.Active() {
+				time.Sleep(time.Millisecond)
+			}
+		} else if p.Controls != nil {
+			if awaiting != nil {
+				select {
+				case ack := <-awaiting:
+					barrier = ack.Revision
+					awaiting = nil
+				default:
+				}
+			}
+			if awaiting == nil && r.Displayed.Revision >= barrier && r.Displayed.Revision != 0 {
+				input := w.PollControl(timeout)
+				if input.Kind == 1 {
+					return nil
+				}
+				if input.Kind > 1 && input.Kind != 3 {
+					event := controlEvent(r, input)
+					if awaiting = a.input.OfferTracked(event); awaiting == nil {
+						return fmt.Errorf("control input unexpectedly full")
+					}
+				}
+			} else if !r.Engine.Active() {
+				time.Sleep(time.Millisecond)
+			}
+		} else if pending.Kind == "" {
+			input := w.PollInput(timeout)
+			if input.Kind == 1 {
+				return nil
+			}
+			if e, ok := r.Displayed.Event(input); ok && !a.input.Offer(e) {
+				pending = e
+			}
+		} else {
+			time.Sleep(time.Millisecond)
+		}
+		active := r.Engine.Active()
+		r.Advance(time.Since(start))
+		scene, changed, err := a.mail.After(r.Current.Revision)
+		if err != nil {
+			return err
+		}
+		if changed {
+			// A native resize can arrive while the actor is blocked. Never resize
+			// the window back to stale startup dimensions on the next commit.
+			scene.Width, scene.Height = w.Width, w.Height
+			if err = r.Apply(scene); err != nil {
+				return err
+			}
+		}
+		presented := changed || active || w.NeedsRedraw()
+		if presented {
+			before := time.Now()
+			if _, err = r.Present(""); err != nil {
+				return err
+			}
+			if test != nil {
+				test.report.Render = append(test.report.Render, time.Since(before))
+			}
+		}
+		if probe != nil {
+			if err := probe(r, pending.Kind != "", presented); err != nil {
+				return err
+			}
+		}
+		if test != nil {
+			if awaiting != nil || barrier > r.Displayed.Revision {
+				continue
+			}
+			done, err := test.advance(r, a.input, p.Controls != nil)
+			if done || err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
+}

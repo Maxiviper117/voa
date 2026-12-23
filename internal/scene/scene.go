@@ -12,10 +12,11 @@ type KeyRef struct {
 
 // Binding maps a scene key to an action and its target.
 type Binding struct {
-	Key    string
-	Action string
-	Target KeyRef
-	Row    bool
+	Key     string
+	Action  string
+	Target  KeyRef
+	Row     bool
+	Opacity float64 `json:",omitempty"`
 }
 
 // SnapshotNode describes one element in a scene snapshot without live callbacks.
@@ -24,6 +25,7 @@ type SnapshotNode struct {
 	Style                   style.Style
 	Caret                   int
 	Binding                 Binding
+	Absolute                *Rect `json:",omitempty"`
 	Children                []SnapshotNode
 }
 

@@ -1,13 +1,6 @@
 package platform
 
-import "time"
+import "github.com/Maxiviper117/voa/internal/scene"
 
-// ControlInput carries platform input for dispatch to the focused or hit-tested control.
-type ControlInput struct {
-	Kind          int
-	X, Y          float64
-	Key           int
-	Shift, Repeat bool
-	Text          string
-	At            time.Time
-}
+// ControlInput carries platform-independent input to the focus scope.
+type ControlInput = scene.ControlInput

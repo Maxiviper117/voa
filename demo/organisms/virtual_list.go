@@ -17,7 +17,7 @@ type VirtualList struct {
 }
 
 // NewVirtualList shows a five-row viewport over a thousand logical rows.
-func NewVirtualList(s *ui.Scope) (VirtualList, error) {
+func NewVirtualList(s *ui.Scope, offset *ui.Signal[float64]) (VirtualList, error) {
 	var p VirtualList
 	outline := molecules.Outline()
 	vr := make([]behavior.VirtualRow, 1000)
@@ -28,7 +28,7 @@ func NewVirtualList(s *ui.Scope) (VirtualList, error) {
 	if e != nil {
 		return p, e
 	}
-	offset := s.State(0.0)
+
 	list := ui.Box("gap-0")
 	rangeText := atoms.Mono("")
 

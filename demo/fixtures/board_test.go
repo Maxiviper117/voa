@@ -1,11 +1,13 @@
-package ui
+package fixtures
+
+import "github.com/Maxiviper117/voa/ui"
 
 import "testing"
 
 func TestBoardStableKeysAndDamage(t *testing.T) {
-	b := NewBoard(1000)
+	b := newBoard(1000)
 	defer b.Close()
-	b.Root.Layout(Rect{X: 0, Y: 0, W: 1160, H: 820})
+	b.Root.Layout(ui.Rect{X: 0, Y: 0, W: 1160, H: 820})
 	b.Damage()
 	ptr := b.Rows[3].Node
 	before := b.Built
@@ -40,7 +42,7 @@ func TestBoardStableKeysAndDamage(t *testing.T) {
 	removed.Title.Peek()
 }
 func TestBoardKeyboard(t *testing.T) {
-	b := NewBoard(1000)
+	b := newBoard(1000)
 	defer b.Close()
 	b.Tab()
 	if b.Focus != 1 {

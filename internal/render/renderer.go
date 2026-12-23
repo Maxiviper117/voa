@@ -163,7 +163,11 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	var poses []platform.LayerPose
 	for _, key := range r.Tree.Rows {
 		m := r.motions[key]
-		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: m.Opacity.Value()})
+		opacity := m.Opacity.Value()
+		if alpha := r.Tree.Bindings[key].Opacity; alpha > 0 {
+			opacity *= alpha
+		}
+		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity})
 	}
 	st, e := r.Atlas.MotionFrame(poses, shot)
 	if e != nil {
@@ -220,6 +224,11 @@ func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 			return base, true
 		}
 	case 5:
+		if e.Key == 9 {
+			base.Kind = "tab"
+			base.Target = p.Focus
+			return base, true
+		}
 		if p.Focus.ID != 0 {
 			switch e.Key {
 			case 8:

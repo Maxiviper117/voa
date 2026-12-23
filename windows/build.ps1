@@ -1,6 +1,6 @@
 param(
     [string]$MSYS2 = 'C:\msys64',
-    [string]$Demos = 'kitchen behaviorlab unified',
+    [string]$Demos = 'kitchen behaviorlab studio workspace saas tasks unified',
     [switch]$SDL3GPU,
     [string]$Blend2DPrefix = ''
 )

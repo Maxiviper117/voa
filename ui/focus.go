@@ -416,3 +416,42 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 }
 
 // Disclosure keeps content identity while removing it from focus traversal when closed.
+
+// InputIdentity captures the active control instances and interaction state.
+// It stays on the actor. Presentation receives no control pointers.
+type InputIdentity struct {
+	root              *Node
+	focused, dragging *Control
+	epoch             uint64
+	controls          []inputTarget
+}
+
+type inputTarget struct {
+	control  *Control
+	node     *Node
+	revision uint64
+}
+
+// InputIdentity records the current focus, gesture, overlay and target order.
+func (f *FocusScope) InputIdentity() InputIdentity {
+	root, controls := f.active()
+	id := InputIdentity{root: root, focused: f.Focused, dragging: f.dragging, epoch: f.revision}
+	for _, c := range controls {
+		id.controls = append(id.controls, inputTarget{c, c.Root, c.revision})
+	}
+	return id
+}
+
+// Matches checks identity, including replacement by visually identical controls.
+func (id InputIdentity) Matches(f *FocusScope) bool {
+	root, controls := f.active()
+	if root != id.root || f.Focused != id.focused || f.dragging != id.dragging || f.revision != id.epoch || len(controls) != len(id.controls) {
+		return false
+	}
+	for i, c := range controls {
+		if id.controls[i] != (inputTarget{c, c.Root, c.revision}) {
+			return false
+		}
+	}
+	return true
+}

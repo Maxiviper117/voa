@@ -54,17 +54,63 @@ static int changes(WindowWatch *s,int consume) {
     int lost = consume ? SDL_SetAtomicInt(&s->lost,0) : SDL_GetAtomicInt(&s->lost);
     return lost ? 2 : redraw;
 }
+static int closing(WindowWatch *s){return 0;}
 static const char *adapter(SDL_Renderer *r) {
     SDL_GPUDevice *d = SDL_GetGPURendererDevice(r);
     return SDL_GetStringProperty(SDL_GetGPUDeviceProperties(d),SDL_PROP_GPU_DEVICE_NAME_STRING,"");
 }
 #else
 enum {hasGPU=0};
-static bool inject_change(SDL_Window *w,int lost){return false;}
-typedef struct {int unused;} WindowWatch;
-static WindowWatch *watch_window(SDL_Window *w){return NULL;}
-static void unwatch(WindowWatch *s){}
-static int changes(WindowWatch *s,int consume){return 0;}
+// SDL2's public SDL_atomic_t is one int. Watch callbacks may run on
+// a posting thread, so only touch C-owned atomic flags here.
+typedef struct {int value;} WindowFlag;
+int SDL_AtomicGet(WindowFlag*);
+int SDL_AtomicSet(WindowFlag*,int);
+typedef int (*WindowFilter)(void*,SDL_Event*);
+void SDL_AddEventWatch(WindowFilter,void*);
+void SDL_DelEventWatch(WindowFilter,void*);
+typedef struct {uint32_t id;WindowFlag redraw,close;} WindowWatch;
+enum {WindowEvent=0x200,Shown=1,Exposed=3,Resized=5,SizeChanged=6,Restored=9,CloseRequested=14};
+static int window_change(void *data, SDL_Event *e){
+    if(e->type!=WindowEvent)return 1;
+    WindowWatch *s=data;
+    uint32_t id;
+    memcpy(&id,e->padding+8,sizeof(id));
+    if(id!=s->id)return 1;
+    switch(e->padding[12]){
+    case Shown: case Exposed: case Resized: case SizeChanged: case Restored:
+        SDL_AtomicSet(&s->redraw,1);
+        break;
+    case CloseRequested:
+        SDL_AtomicSet(&s->close,1);
+        break;
+    }
+    return 1;
+}
+static bool inject_change(SDL_Window *w,int lost){
+    if(lost)return false;
+    SDL_Event e={0};
+    uint32_t id=SDL_GetWindowID(w);
+    e.type=WindowEvent;
+    memcpy(e.padding+8,&id,sizeof(id));
+    e.padding[12]=Exposed;
+    return SDL_PushEvent(&e)==1;
+}
+static WindowWatch *watch_window(SDL_Window *w){
+    WindowWatch *s=calloc(1,sizeof(*s));
+    if(!s)return NULL;
+    s->id=SDL_GetWindowID(w);
+    SDL_AddEventWatch(window_change,s);
+    return s;
+}
+static void unwatch(WindowWatch *s){
+    if(s){SDL_DelEventWatch(window_change,s);free(s);}
+}
+static int changes(WindowWatch *s,int consume){
+    if(consume){SDL_PumpEvents();return SDL_AtomicSet(&s->redraw,0);}
+    return SDL_AtomicGet(&s->redraw);
+}
+static int closing(WindowWatch *s){return SDL_AtomicGet(&s->close);}
 static const char *adapter(SDL_Renderer *r){return "";}
 #endif
 */
@@ -156,7 +202,7 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 		} else if err == nil && (policy == CPU || hasBlend) {
 			err = a.UseTiledBlend2D(1, false)
 		}
-		if err == nil && C.hasGPU != 0 {
+		if err == nil {
 			w.state = &presentation{policy: policy, watch: C.watch_window(w.w)}
 			if w.state.watch == nil {
 				err = sdlError("window event watch")
@@ -191,6 +237,8 @@ func (w *Window) stopWatch() {
 		w.state = nil
 	}
 }
+
+func (w *Window) closeRequested() bool { return w.state != nil && C.closing(w.state.watch) != 0 }
 
 // NeedsRedraw reports pending drawable damage without consuming queued input.
 func (w *Window) NeedsRedraw() bool {

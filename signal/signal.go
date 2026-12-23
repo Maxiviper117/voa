@@ -130,9 +130,10 @@ func (s *Scope) observe() *observer {
 
 // Signal holds mutable state and tracks computations that read it.
 type Signal[T comparable] struct {
-	b     source
-	value T
-	scope *Scope
+	request func(T)
+	b       source
+	value   T
+	scope   *Scope
 }
 
 // State creates a scoped signal initialized to v.
@@ -153,6 +154,14 @@ func (s *Signal[T]) Set(v T) {
 	if s.b.rt.evaluating > 0 {
 		panic("signal write inside derivation or effect")
 	}
+	if s.request != nil {
+		s.request(v)
+		return
+	}
+	s.publish(v)
+}
+
+func (s *Signal[T]) publish(v T) {
 	if s.value == v {
 		return
 	}
@@ -187,3 +196,20 @@ func (s *Scope) Format[T comparable](v Value[T], f func(T) string) *Derived[stri
 
 // String formats a value with the default Go representation.
 func String[T comparable](v T) string { return fmt.Sprint(v) }
+
+// Controlled forwards attempted writes to request. Only the returned
+// publisher can change the value observed by readers.
+func Controlled[T comparable](scope *Scope, initial T, request func(T)) (*Signal[T], func(T)) {
+	if request == nil {
+		panic("missing control change handler")
+	}
+	s := scope.State(initial)
+	s.request = request
+	return s, func(value T) {
+		scope.ensure()
+		if s.b.rt.evaluating > 0 {
+			panic("publish during evaluation")
+		}
+		s.publish(value)
+	}
+}

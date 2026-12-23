@@ -19,23 +19,38 @@ type Mailbox struct{ latest atomic.Pointer[message] }
 
 // Publish encodes a scene for independent consumption by the renderer.
 func (m *Mailbox) Publish(scene scene.Scene) error {
-	raw, e := json.Marshal(scene)
-	if e != nil {
-		return e
+	publish, err := m.Stage(scene)
+	if err != nil {
+		return err
+	}
+	return publish()
+}
+
+// Stage freezes a candidate before the actor commits its model. Publication
+// still rejects any revision overtaken by another writer.
+func (m *Mailbox) Stage(scene scene.Scene) (func() error, error) {
+	raw, err := json.Marshal(scene)
+	if err != nil {
+		return nil, err
 	}
 	if scene.Revision == 0 {
-		return fmt.Errorf("zero revision")
+		return nil, fmt.Errorf("zero revision")
 	}
 	item := &message{scene.Revision, string(raw)}
-	for {
-		p := m.latest.Load()
-		if p != nil && p.revision >= item.revision {
-			return fmt.Errorf("stale scene")
-		}
-		if m.latest.CompareAndSwap(p, item) {
-			return nil
-		}
+	if p := m.latest.Load(); p != nil && p.revision >= item.revision {
+		return nil, fmt.Errorf("stale scene")
 	}
+	return func() error {
+		for {
+			p := m.latest.Load()
+			if p != nil && p.revision >= item.revision {
+				return fmt.Errorf("stale scene")
+			}
+			if m.latest.CompareAndSwap(p, item) {
+				return nil
+			}
+		}
+	}, nil
 }
 
 // After decodes the latest scene if its revision exceeds rev.
@@ -51,6 +66,8 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 
 // Event identifies an input action and the presented revision that produced it.
 type Event struct {
+	receipt       chan Delivery
+	Control       *scene.ControlFrame
 	Seq, Revision uint64
 	Kind          string
 	Target        scene.KeyRef
@@ -81,3 +98,27 @@ func (q *Queue) Offer(e Event) bool {
 
 // Events returns the receive side of the input queue.
 func (q *Queue) Events() <-chan Event { return q.ch }
+
+// Delivery identifies the committed revision at the end of one input turn.
+// A validated no-op can acknowledge the same revision it started from.
+type Delivery struct {
+	Revision uint64
+	Err      error
+}
+
+// OfferTracked gives the producer a unique one-shot receipt. A nil channel
+// indicates backpressure. Only consumers that call Acknowledge support it.
+func (q *Queue) OfferTracked(e Event) <-chan Delivery {
+	e.receipt = make(chan Delivery, 1)
+	if !q.Offer(e) {
+		return nil
+	}
+	return e.receipt
+}
+
+// Acknowledge completes an input turn without waiting for the renderer.
+func (e Event) Acknowledge(rev uint64, err error) {
+	if e.receipt != nil {
+		e.receipt <- Delivery{rev, err}
+	}
+}
