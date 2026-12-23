@@ -26,6 +26,16 @@ func (a *AtlasRenderer) UseBlend2D(workers int) error {
 	return a.blend.open(a.w, workers)
 }
 
+// UseTiledBlend2D selects the experimental retained tile compositor. When
+// verify is true, each frame is checked against a full repaint of the same commands.
+func (a *AtlasRenderer) UseTiledBlend2D(workers int, verify bool) error {
+	if err := a.UseBlend2D(workers); err != nil {
+		return err
+	}
+	a.blend.enableTiles(verify)
+	return nil
+}
+
 func (a *AtlasRenderer) beginGeometry() error {
 	if a.blend.enabled() {
 		return a.blend.begin()
@@ -44,9 +54,9 @@ func (a *AtlasRenderer) drawGeometry(texture *C.SDL_Texture, vertices []C.GPUVer
 	}
 	return nil
 }
-func (a *AtlasRenderer) finishGeometry() error {
+func (a *AtlasRenderer) finishGeometry(st *AtlasStats) error {
 	if a.blend.enabled() {
-		return a.blend.finish(a.w)
+		return a.blend.finish(a.w, st)
 	}
 	return nil
 }

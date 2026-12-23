@@ -60,8 +60,17 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		return fmt.Errorf("invalid size")
 	}
 	w := a.w
+	if w.state != nil {
+		if w.state.failed != nil {
+			return w.state.failed
+		}
+		C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
+		C.SDL_PumpEvents()
+		return a.rebuild(false, width, height)
+	}
 	accelerated := w.accelerated
 	workers := a.blend.workers()
+	tiled, verify := a.blend.tiled(), a.blend.verifyTiles()
 	// Ask SDL for the new native size before retiring this drawable.
 	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
 	C.SDL_PumpEvents()
@@ -81,7 +90,13 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		return err
 	}
 	if workers != 0 {
-		if err := next.UseBlend2D(workers); err != nil {
+		var err error
+		if tiled {
+			err = next.UseTiledBlend2D(workers, verify)
+		} else {
+			err = next.UseBlend2D(workers)
+		}
+		if err != nil {
 			next.Close()
 			return err
 		}

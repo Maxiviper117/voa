@@ -32,6 +32,7 @@ type targetedSample struct {
 }
 
 type changes struct {
+	study                         string
 	layout, retarget, play, reset bool
 	springRight                   bool
 	drag                          dragUpdate
@@ -39,13 +40,14 @@ type changes struct {
 }
 
 type app struct {
-	page     pages.MotionLab
-	tags     map[*ui.Node]ui.Binding
-	actions  map[string]func()
-	revision uint64
-	right    bool
-	gesture  gesture
-	pending  changes
+	page         pages.MotionLab
+	tags         map[*ui.Node]ui.Binding
+	actions      map[string]func()
+	revision     uint64
+	viewRevision uint64
+	right        bool
+	gesture      gesture
+	pending      changes
 }
 
 func newApp() *app {
@@ -94,6 +96,9 @@ func (a *app) handle(batch []targetedSample, mail *unified.Mailbox) changes {
 	a.pending = changes{}
 	for _, s := range batch {
 		// Reordering tiles leaves all button and gesture identities intact.
+		if s.target.Kind != "" && s.target.Revision < a.viewRevision {
+			continue
+		}
 		if s.target.Revision > a.revision || (s.target.Kind != "" && s.target.Revision == 0) {
 			continue
 		}
@@ -102,6 +107,10 @@ func (a *app) handle(batch []targetedSample, mail *unified.Mailbox) changes {
 		} else if s.kind == 4 {
 			if action := a.actions[s.target.Kind]; action != nil {
 				action()
+				if s.target.Kind == more || s.target.Kind == back {
+					a.viewRevision = a.revision + 1
+					break
+				}
 			}
 		}
 	}

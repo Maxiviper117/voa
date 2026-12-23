@@ -113,6 +113,49 @@ board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
 
+## Choose a renderer
+
+Use the paired constructor on the render thread. It owns the OS thread until
+the window closes. Keep the same window and atlas across scene revisions.
+
+```go
+w, atlas, err := ui.OpenRenderer("Voa", 1160, 780, ui.Auto)
+if err != nil {
+    return err
+}
+defer w.Close()
+defer atlas.Close()
+// Pass w and atlas to unified.NewRenderer, or prepare and draw an atlas scene.
+```
+
+- `ui.Auto` tries SDL3's native GPU choice (Direct3D 12 or Vulkan), checks
+  the adapter name and creates the motion pipeline. It accepts recognized
+  integrated adapters and rejects known software renderers and unknown names.
+  This name check is a heuristic. Fallback uses adaptive Blend2D when built,
+  otherwise SDL software. An SDL2 build uses its existing software path.
+- `ui.CPU` requires `sdl3gpu,blend2d` and selects one-worker adaptive tiles.
+- `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
+  The original constructors and benchmark flags keep their existing behavior.
+
+On SDL3, keep polling input and check `w.NeedsRedraw()` before waiting idle.
+Expose, restore, resize and renderer events invalidate the last presentation.
+Call `PrepareMotionScene` after changing layout, style or contents. Pass
+`layout=true` to `Frame` for geometry changes. An unchanged valid frame can
+skip both drawing and presentation. Captures always redraw. The renderer
+never depends on backbuffer contents after a present.
+
+On SDL-reported device loss or a native render error, Auto can rebuild from
+the retained root on the same window and retry on software. Recovery does
+not migrate back to the GPU. Handle returned errors by closing the pair.
+A driver hang or process termination cannot be recovered this way.
+
+After the [Windows Blend2D build](docs/cpu-renderer.md#windows-build), try
+`./dist/windows-blend2d/bin/motionlab.exe -renderer auto` (or `cpu`, `gpu`).
+In a configured native build environment with hardware and both dependencies,
+set `VOA_TEST_SELECTION=1` and run
+`go test -tags=sdl3gpu,blend2d -count=1 ./internal/platform`.
+Run `tla -config model/renderer.cfg model/Renderer.tla` with tla-ts.
+
 ## Experimental SDL3 GPU backend
 
 Use `BACKEND=sdl3gpu` with any Make build or run target. The `sdl3gpu` Go
@@ -185,6 +228,14 @@ in the configured build environment. For the baseline set
 renderer instead, use `VOA_TEST_RENDERER=sdl3software` with the SDL3 tag.
 
 ## Motion Lab
+
+Select **12 more motions** in the header to try the wave, ripple, bounce,
+shake, crossing paths, elastic fan, dissolve, cascade, easing race, heartbeat,
+spotlight and fold animations. Replay individual cards or select **Play all**.
+**Basics** returns to the original four demos. Open the gallery directly with
+`make run-motionlab ARGS="-gallery"`. Use `-gallery -capture dist/studies`
+to capture the gallery and exercise navigation. Plain `-capture` keeps the
+original benchmark workload.
 
 Run `make run-motionlab` to drag the thumb, retarget a spring, play the
 staggered timeline or reorder the cards. The app thread owns the page,

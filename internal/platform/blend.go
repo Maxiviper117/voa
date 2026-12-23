@@ -12,16 +12,30 @@ import "C"
 
 import (
 	"fmt"
+	"time"
 	"unsafe"
 )
 
+const hasBlend = true
+
 type blendRenderer struct {
-	handle unsafe.Pointer
-	count  int
+	handle            unsafe.Pointer
+	count             int
+	tiledMode, verify bool
 }
 
-func (b *blendRenderer) enabled() bool { return b.handle != nil }
-func (b *blendRenderer) workers() int  { return b.count }
+func (b *blendRenderer) enabled() bool     { return b.handle != nil }
+func (b *blendRenderer) workers() int      { return b.count }
+func (b *blendRenderer) tiled() bool       { return b.tiledMode }
+func (b *blendRenderer) verifyTiles() bool { return b.verify }
+func (b *blendRenderer) enableTiles(verify bool) {
+	b.tiledMode, b.verify = true, verify
+	var check C.int
+	if verify {
+		check = 1
+	}
+	C.voa_blend_set_tiled(b.handle, check)
+}
 func (b *blendRenderer) open(w *Window, workers int) error {
 	if b.enabled() {
 		return fmt.Errorf("Blend2D already selected")
@@ -56,9 +70,21 @@ func (b *blendRenderer) draw(textured bool, v []C.GPUVertex, indices []C.int) er
 	}
 	return nil
 }
-func (b *blendRenderer) finish(w *Window) error {
-	if C.voa_blend_finish(b.handle, w.r, w.t) != 0 {
+func (b *blendRenderer) finish(w *Window, st *AtlasStats) error {
+	var timing C.VoaBlendTimings
+	if C.voa_blend_finish(b.handle, w.r, w.t, &timing) != 0 {
 		return fmt.Errorf("Blend2D presentation failed: %s", C.GoString(C.SDL_GetError()))
 	}
+	frequency := float64(C.SDL_GetPerformanceFrequency())
+	duration := func(ticks C.Uint64) time.Duration {
+		return time.Duration(float64(ticks) * float64(time.Second) / frequency)
+	}
+	st.RasterEnd, st.TextureUpload = duration(timing.end), duration(timing.upload)
+	st.SDLDraw, st.SDLFlush = duration(timing.draw), duration(timing.flush)
+	st.TileDamage, st.TileReplay = duration(timing.damage), duration(timing.replay)
+	st.TileJoin, st.TileCopy = duration(timing.join), duration(timing.copy)
+	st.DirtyPixels, st.DirtyTiles, st.DirectRects = int(timing.dirty_pixels), int(timing.dirty_tiles), int(timing.direct_rects)
+	st.PresentationBytes = int(timing.upload_bytes)
+	st.FullRepaint = int(timing.full_repaint)
 	return nil
 }

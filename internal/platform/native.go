@@ -20,6 +20,7 @@ import (
 
 // Window owns the SDL window and rendering resources on the calling OS thread.
 type Window struct {
+	state         *presentation
 	w             *C.SDL_Window
 	r             *C.SDL_Renderer
 	t             *C.SDL_Texture
@@ -73,10 +74,13 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 	C.voa_start_text(n.w)
 	return n, nil
 }
-func sdlError(s string) error { return fmt.Errorf("SDL %s: %s", s, C.GoString(C.SDL_GetError())) }
+func sdlError(s string) error {
+	return renderError{fmt.Errorf("SDL %s: %s", s, C.GoString(C.SDL_GetError()))}
+}
 
 // Close releases the window and its native drawing resources.
 func (n *Window) Close() {
+	n.stopWatch()
 	C.voa_stop_text(n.w)
 	if n.c != nil {
 		C.cairo_destroy(n.c)

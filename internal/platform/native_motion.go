@@ -59,9 +59,9 @@ func (start motionClock) elapsed() time.Duration {
 	return time.Duration(float64(ticks) * float64(time.Second) / float64(C.SDL_GetPerformanceFrequency()))
 }
 
-// MotionFrame animates non-overlapping layer roots from cached vertices.
+// motionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
-func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
+func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
 	st := AtlasStats{}
 	if !a.ready {
 		return st, fmt.Errorf("prepare a scene first")
@@ -104,6 +104,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		st.Prepare = start.elapsed()
 
+		rasterStart := motionClock(C.SDL_GetPerformanceCounter())
 		if err := a.beginGeometry(); err != nil {
 			return st, err
 		}
@@ -133,11 +134,11 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 				return st, err
 			}
 		}
-		if err := a.finishGeometry(); err != nil {
-			return st, err
-		}
 		if a.blend.enabled() {
-			st.PresentationBytes = a.w.Width * a.w.Height * 4
+			st.RasterQueue = rasterStart.elapsed()
+		}
+		if err := a.finishGeometry(&st); err != nil {
+			return st, err
 		}
 	}
 	if shot != "" {
@@ -154,15 +155,17 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			return st, fmt.Errorf("motion capture failed")
 		}
 	}
+	presentStart := motionClock(C.SDL_GetPerformanceCounter())
 	if C.voa_present(a.w.r) != 0 {
 		return st, sdlError("present")
 	}
+	st.Present = presentStart.elapsed()
 	st.Submit = start.elapsed() - st.Prepare
 	return st, nil
 }
 
-// PrepareMotionScene caches the base geometry used by subsequent motion frames.
-func (a *AtlasRenderer) PrepareMotionScene(root *Node) (AtlasStats, error) {
+// prepareMotionScene caches the base geometry used by subsequent motion frames.
+func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.gpu.invalidate()
 	a.stats = AtlasStats{}
 	t := time.Now()

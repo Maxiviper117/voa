@@ -4,6 +4,23 @@ package ui
 
 import "github.com/Maxiviper117/voa/internal/platform"
 
+// Renderer selects the backend for a retained window.
+type Renderer = platform.Renderer
+
+const (
+	// Auto prefers a supported hardware GPU and allows software recovery.
+	Auto = platform.Auto
+	// CPU requires adaptive Blend2D rendering.
+	CPU = platform.CPU
+	// GPU requires hardware rendering and never falls back.
+	GPU = platform.GPU
+)
+
+// OpenRenderer opens a retained window and atlas. Close the atlas before the window.
+func OpenRenderer(title string, width, height int, renderer Renderer) (*Window, *AtlasRenderer, error) {
+	return platform.OpenRenderer(title, width, height, renderer)
+}
+
 // Window owns a native drawing surface and its event queue.
 type Window = platform.Window
 

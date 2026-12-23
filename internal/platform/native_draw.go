@@ -182,6 +182,9 @@ func countNodes(x *Node) int {
 
 // Frame paints a full frame or the supplied dirty nodes and optionally captures it.
 func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (FrameStats, error) {
+	if n.state != nil {
+		n.state.valid = false
+	}
 	var st FrameStats
 	if !full && len(dirty) == 0 {
 		return st, nil

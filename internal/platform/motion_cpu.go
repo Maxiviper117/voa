@@ -2,6 +2,8 @@
 
 package platform
 
+func (*motionGPU) open(*Window) error { panic("GPU not compiled") }
+
 type motionGPU struct{ dirty bool }
 
 func (*motionGPU) enabled(*Window) bool { return false }
