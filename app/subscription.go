@@ -45,7 +45,18 @@ func (s *scheduler[Msg]) reconcile(tree Tree, wanted map[slot]Subscription, watc
 	for _, cancel := range retire {
 		cancel()
 	}
-	for k, source := range wanted {
+	s.wanted, s.watch = wanted, watch
+	s.startListeners()
+}
+
+const maxSubscriptions = 8
+
+func (s *scheduler[Msg]) startListeners() {
+	watch := s.watch
+	for k, source := range s.wanted {
+		if s.watchCount >= maxSubscriptions || s.ctx.Err() != nil {
+			return
+		}
 		if _, exists := s.listeners[k]; exists {
 			continue
 		}
@@ -53,9 +64,16 @@ func (s *scheduler[Msg]) reconcile(tree Tree, wanted map[slot]Subscription, watc
 		s.next++
 		id := s.next
 		s.listeners[k] = listener{source, id, cancel}
+		s.watchCount++
 		s.workers.Add(1)
 		go func() {
 			defer s.workers.Done()
+			defer func() {
+				select {
+				case s.done <- result[Msg]{listenerEnded: true}:
+				case <-s.ctx.Done():
+				}
+			}()
 			defer func() {
 				if recover() != nil {
 					select {

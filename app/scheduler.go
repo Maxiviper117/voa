@@ -8,11 +8,26 @@ import (
 	transport "github.com/Maxiviper117/voa/internal/runtime"
 )
 
+// Failure classifies a terminal outcome that the service could not supply.
+type Failure uint8
+
+const (
+	// Rejected indicates that no worker started for this request.
+	Rejected Failure = iota
+	// Unknown indicates that a worker or result handler failed after dispatch.
+	Unknown
+)
+
+const maxCommands = 64
+const maxWorkers = 8
+
 type result[Msg any] struct {
-	id           uint64
-	msg          Msg
-	fault        error
-	subscription slot
+	id            uint64
+	request       Request
+	listenerEnded bool
+	msg           Msg
+	fault         error
+	subscription  slot
 }
 
 type job struct {
@@ -20,21 +35,25 @@ type job struct {
 	cancel  context.CancelFunc
 }
 type scheduler[Msg any] struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	service   Service[Msg]
-	done      chan result[Msg]
-	active    map[uint64]job
-	waiting   map[slot][]Request
-	listeners map[slot]listener
-	next      uint64
-	tree      Tree
-	workers   sync.WaitGroup
+	ctx        context.Context
+	cancel     context.CancelFunc
+	service    Service[Msg]
+	done       chan result[Msg]
+	active     map[uint64]job
+	waiting    map[slot][]Request
+	listeners  map[slot]listener
+	watchCount int
+	wanted     map[slot]Subscription
+	watch      Watch[Msg]
+	next       uint64
+	tree       Tree
+	workers    sync.WaitGroup
+	running    map[uint64]bool
 }
 
 func newScheduler[Msg any](parent context.Context, service Service[Msg], capacity int) *scheduler[Msg] {
 	ctx, cancel := context.WithCancel(parent)
-	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), active: map[uint64]job{}, waiting: map[slot][]Request{}, listeners: map[slot]listener{}}
+	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), running: map[uint64]bool{}, active: map[uint64]job{}, waiting: map[slot][]Request{}, listeners: map[slot]listener{}}
 }
 
 func (s *scheduler[Msg]) close() {
@@ -54,45 +73,90 @@ func (s *scheduler[Msg]) validate(commands []Command) error {
 	return nil
 }
 
-func (s *scheduler[Msg]) issue(c Command) {
+func (s *scheduler[Msg]) issue(c Command) *Request {
 	if s.ctx.Err() != nil {
-		return
+		return nil
 	}
 	key := slot{c.Owner, c.Key}
-	running := 0
+	s.next++
+	r := Request{Command: c, ID: s.next, Parent: s.tree.parents[c.Owner]}
 	for id, j := range s.active {
 		if j.request.Key != c.Key || j.request.Owner != c.Owner {
 			continue
 		}
-		if c.Policy == Latest {
+		if c.Policy == Latest && j.request.Policy == Latest {
 			delete(s.active, id)
 			j.cancel()
-		} else {
-			running++
+		} else if c.Policy != j.request.Policy || c.Limit != j.request.Limit || c.Policy == SingleFlight {
+			return &r
 		}
 	}
-	if c.Policy == Latest {
-		delete(s.waiting, key)
+	if q := s.waiting[key]; len(q) > 0 {
+		if q[0].Policy != r.Policy || q[0].Limit != r.Limit || c.Policy == SingleFlight {
+			return &r
+		}
+		if c.Policy == Latest {
+			delete(s.waiting, key)
+		}
 	}
-	if c.Policy == SingleFlight && running > 0 {
-		return
+	total := 0
+	for _, q := range s.waiting {
+		total += len(q)
 	}
-	s.next++
-	r := Request{Command: c, ID: s.next, Parent: s.tree.parents[c.Owner]}
-	if c.Policy == Queue && running > 0 || c.Policy == Parallel && running >= c.Limit {
-		s.waiting[key] = append(s.waiting[key], r)
-		return
+	if total >= maxCommands {
+		return &r
 	}
-	s.start(r)
+	s.waiting[key] = append(s.waiting[key], r)
+	return nil
+}
+
+// pump runs only after commit or explicit retirement. Canceled workers retain
+// their physical permit until the actor observes the worker's final result.
+func (s *scheduler[Msg]) pump() {
+	for len(s.running) < maxWorkers && s.ctx.Err() == nil {
+		var next Request
+		var chosen slot
+		for k, q := range s.waiting {
+			if !s.tree.Live(k.owner) {
+				delete(s.waiting, k)
+				continue
+			}
+			r := q[0]
+			limit := 1
+			if r.Policy == Parallel {
+				limit = r.Limit
+			}
+			for _, j := range s.active {
+				if j.request.Key == k.key && j.request.Owner == k.owner {
+					limit--
+				}
+			}
+			if limit > 0 && (next.ID == 0 || r.ID < next.ID) {
+				next = r
+				chosen = k
+			}
+		}
+		if next.ID == 0 {
+			return
+		}
+		q := s.waiting[chosen]
+		if len(q) == 1 {
+			delete(s.waiting, chosen)
+		} else {
+			s.waiting[chosen] = q[1:]
+		}
+		s.start(next)
+	}
 }
 
 func (s *scheduler[Msg]) start(r Request) {
 	ctx, cancel := context.WithCancel(s.ctx)
+	s.running[r.ID] = true
 	s.active[r.ID] = job{r, cancel}
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
-		out := result[Msg]{id: r.ID}
+		out := result[Msg]{id: r.ID, request: r}
 		func() {
 			defer func() {
 				if recover() != nil {
@@ -105,32 +169,35 @@ func (s *scheduler[Msg]) start(r Request) {
 		// retires this identity before a blocked producer can publish a late result.
 		select {
 		case s.done <- out:
-		case <-ctx.Done():
+		case <-s.ctx.Done():
 		}
 	}()
 }
 
 func (s *scheduler[Msg]) accept(out result[Msg]) (Msg, bool) {
+	if out.listenerEnded {
+		s.watchCount--
+		s.startListeners()
+		var zero Msg
+		return zero, false
+	}
 	if out.subscription.key != "" {
 		l, live := s.listeners[out.subscription]
 		return out.msg, live && l.id == out.id && s.ctx.Err() == nil
 	}
 	j, ok := s.active[out.id]
-	if !ok || s.ctx.Err() != nil {
+	if !s.running[out.id] || s.ctx.Err() != nil {
+		var zero Msg
+		return zero, false
+	}
+	delete(s.running, out.id)
+	if !ok {
+		s.pump()
 		var zero Msg
 		return zero, false
 	}
 	delete(s.active, out.id)
 	j.cancel()
-	key := slot{j.request.Owner, j.request.Key}
-	if q := s.waiting[key]; len(q) > 0 {
-		if len(q) == 1 {
-			delete(s.waiting, key)
-		} else {
-			s.waiting[key] = q[1:]
-		}
-		s.start(q[0])
-	}
 	return out.msg, true
 }
 

@@ -27,7 +27,17 @@ func workspace(s *store, renderer ui.Renderer) app.Program[model, message] {
 				return page(v, m, fmt.Sprintf("%d selected", selected.Preview()))
 			}
 		},
-		Scopes:  func(m model) app.Tree { return m.Tree },
+		Scopes: func(m model) app.Tree { return m.Tree },
+		Failure: func(r app.Request, reason app.Failure) message {
+			if r.Kind == "search" {
+				return message{Kind: "searchFailed"}
+			}
+			kind := "unknown"
+			if reason == app.Rejected {
+				kind = "rejected"
+			}
+			return message{Kind: "edit", Edit: app.Addressed[edit]{Parent: r.Parent, Child: r.Owner, Message: edit{Kind: kind, Operation: r.Operation}}}
+		},
 		Service: s.service, Watch: watchClock,
 		Subscriptions: func(m model) []app.Subscription {
 			if !m.ShowSettings {

@@ -27,14 +27,22 @@ func page(v *app.View[message], m model, count string) *ui.Node {
 	const note = "text-sm text-zinc-500"
 	const heading = "text-xl font-semibold text-zinc-950"
 	button := func(key, label, class string, msg message) *ui.Node {
-		return v.Action(key, ui.Button(label, class, nil), msg)
+		owner := app.Root()
+		if msg.Kind == "edit" {
+			owner = m.Editor.ID
+		}
+		return v.ActionAt(owner, key, ui.Button(label, class, nil), msg)
 	}
 	input := func(id int, key, text string) *ui.Node {
 		cls := "h-10 px-3 border border-zinc-300 rounded-lg text-sm text-zinc-950 bg-white"
 		if m.Focus == id {
 			cls += " border-blue-600"
 		}
-		return v.Action(key, ui.Editor(text, cls, m.Focus == id), message{Kind: "focus", ID: id})
+		owner := m.List
+		if id == 2 {
+			owner = m.Editor.ID
+		}
+		return v.ActionAt(owner, key, ui.Editor(text, cls, m.Focus == id), message{Kind: "focus", ID: id})
 	}
 	if m.Focus != 0 {
 		v.Focus(ui.KeyRef{ID: m.Focus, Epoch: m.Token}, m.Token, func(text string, back bool) message {

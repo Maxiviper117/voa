@@ -17,8 +17,8 @@ type transition = Step[sample, string, None]
 
 func fixture() Program[sample, string] {
 	return Program[sample, string]{
-		Window: Window{Width: 400, Height: 300},
-		Clone:  func(m sample) sample { return m },
+		Failure: func(Request, Failure) string { return "failed" }, Window: Window{Width: 400, Height: 300},
+		Clone: func(m sample) sample { return m },
 		Feature: Reduce[sample, string, None](func(m sample, msg string) transition {
 			switch msg {
 			case "bad":
@@ -85,7 +85,7 @@ func TestCapacityOneSave(t *testing.T) {
 	if err := a.transition("", true, false); err != nil {
 		t.Fatal(err)
 	}
-	if !a.input.Offer(transport.Event{Revision: 1, Kind: "idle"}) || a.input.Offer(transport.Event{}) {
+	if !a.input.Offer(transport.Event{Revision: 1, Kind: "idle", Target: ui.KeyRef{Epoch: 1}}) || a.input.Offer(transport.Event{}) {
 		t.Fatal("input capacity")
 	}
 	close(release)
@@ -120,6 +120,7 @@ func TestBlockedProducerShutdown(t *testing.T) {
 	s := newScheduler(t.Context(), func(context.Context, Request) string { close(ready); return "saved" }, 1)
 	s.done <- result[string]{id: 99}
 	s.issue(Command{Key: "save", Policy: SingleFlight})
+	s.pump()
 	<-ready
 	closed := make(chan struct{})
 	go func() { s.close(); close(closed) }()
@@ -156,6 +157,7 @@ func TestLatestABA(t *testing.T) {
 	defer s.close()
 	for _, q := range []string{"A", "B", "A"} {
 		s.issue(Command{Key: "search", Payload: q, Policy: Latest})
+		s.pump()
 	}
 	for id := uint64(1); id <= 3; id++ {
 		if _, ok := s.accept(result[string]{id: id}); ok != (id == 3) {

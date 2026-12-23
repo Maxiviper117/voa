@@ -94,6 +94,8 @@ func update(m model, e message) step {
 	case "query":
 		m.Query = e.Text
 		return m.find()
+	case "searchFailed":
+		m.Pending = false
 	case "results":
 		m.Results = e.Rows
 		m.Pending = false
@@ -212,11 +214,13 @@ func detail(id int) app.Feature[editor, edit, saved] {
 				m.State = "Checking"
 			}
 			return current().Issue(app.Command{Kind: kind, Key: "persist", Payload: fmt.Sprintf("%d\n%s", id, m.Title), Operation: m.Operation, Policy: app.SingleFlight})
-		case "unknown", "saved":
+		case "unknown", "saved", "rejected":
 			if e.Operation != m.Operation || (m.State != "Saving" && m.State != "Checking") {
 				return current()
 			}
-			if e.Kind == "unknown" {
+			if e.Kind == "rejected" && m.State == "Saving" {
+				m.State = "Request rejected. Try again."
+			} else if e.Kind != "saved" {
 				m.State = "Unknown"
 			} else {
 				m.State = "Saved"

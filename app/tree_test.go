@@ -69,8 +69,16 @@ func TestSubscriptionReplacementAndRetirement(t *testing.T) {
 	if _, ok := s.accept(old); ok {
 		t.Fatal("stale props admitted")
 	}
-	if msg, ok := s.accept(<-s.done); !ok || msg != "B" {
-		t.Fatal(msg)
+	for {
+		item := <-s.done
+		msg, ok := s.accept(item)
+		if item.listenerEnded {
+			continue
+		}
+		if !ok || msg != "B" {
+			t.Fatal(msg)
+		}
+		break
 	}
 	s.reconcile(tree.Dispose(id), nil, watch)
 	for range 2 {
@@ -90,12 +98,14 @@ func TestCommandPolicies(t *testing.T) {
 		s := newScheduler(t.Context(), func(ctx context.Context, r Request) string { <-ctx.Done(); return "" }, 1)
 		for range 3 {
 			s.issue(Command{Key: "a", Policy: tc.policy, Limit: 2})
+			s.pump()
 		}
 		if len(s.active) != tc.running || len(s.waiting[slot{Root(), "a"}]) != tc.queued {
 			t.Error(tc)
 		}
 		if tc.policy == Queue {
 			for n := uint64(1); n <= 3; n++ {
+				s.pump()
 				if _, ok := s.accept(result[string]{id: n}); !ok {
 					t.Error(n)
 				}

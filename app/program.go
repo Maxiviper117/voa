@@ -35,6 +35,7 @@ type Program[M, Msg any] struct {
 	Service       Service[Msg]
 	Init          []Command
 	Fault         func(error)
+	Failure       func(Request, Failure) Msg
 	Scopes        func(M) Tree
 	Subscriptions func(M) []Subscription
 	Watch         Watch[Msg]
@@ -44,6 +45,7 @@ type Program[M, Msg any] struct {
 type View[Msg any] struct {
 	bindings map[*ui.Node]ui.Binding
 	actions  map[string]Msg
+	identity map[string]identity
 	focus    ui.KeyRef
 	token    uint64
 	edit     func(string, bool) Msg
@@ -56,10 +58,24 @@ func (v *View[Msg]) Action(key string, node *ui.Node, msg Msg) *ui.Node {
 		panic("invalid or duplicate action: " + key)
 	}
 	v.actions[key] = msg
+	v.identity[key] = identity{}
 	b := v.bindings[node]
 	b.Action = key
 	b.Key = key
 	v.bindings[node] = b
+	return node
+}
+
+type identity struct {
+	owner Mount
+	since uint64
+}
+
+// ActionAt associates input with an exact feature instance. Reusing a label
+// on a remounted feature never transfers a pending click to the new instance.
+func (v *View[Msg]) ActionAt(owner Mount, key string, node *ui.Node, msg Msg) *ui.Node {
+	v.Action(key, node, msg)
+	v.identity[key] = identity{owner: owner}
 	return node
 }
 
@@ -90,10 +106,11 @@ type actor[M, Msg any] struct {
 	jobs        *scheduler[Msg]
 	tree        Tree
 	facts       []fact[Msg]
+	fatal       chan error
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
-	return &actor[M, Msg]{p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
+	return &actor[M, Msg]{fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
 }
 
 func (a *actor[M, Msg]) close() { a.jobs.close(); a.projections.scope.Dispose() }
@@ -124,7 +141,10 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 			return fmt.Errorf("command for retired instance")
 		}
 	}
-	if len(a.facts)+len(next.facts) > 64 {
+	if len(next.commands) > 0 && a.p.Failure == nil {
+		return fmt.Errorf("commands require a failure mapper")
+	}
+	if len(a.facts)+len(next.facts)+len(next.commands) > maxCommands {
 		return fmt.Errorf("parent inbox full")
 	}
 	wanted := map[slot]Subscription{}
@@ -137,10 +157,31 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 			wanted[k] = source
 		}
 	}
-	v := &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg)}
+	if len(wanted) > maxSubscriptions {
+		return fmt.Errorf("subscription capacity exceeded")
+	}
+	v := &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg), identity: map[string]identity{}}
 	defer a.projections.clear()
 	commit := a.projections.stage(model)
 	root := a.p.View(v, a.p.Clone(model))
+	for node, b := range v.bindings {
+		if b.Action == "" {
+			continue
+		}
+		id := v.identity[b.Action]
+		if !tree.Live(id.owner) {
+			return fmt.Errorf("action on retired scope")
+		}
+		id.since = a.revision + 1
+		if a.view != nil {
+			if old, ok := a.view.identity[b.Action]; ok && old.owner == id.owner {
+				id = old
+			}
+		}
+		v.identity[b.Action] = id
+		b.Target.Epoch = id.since
+		v.bindings[node] = b
+	}
 	scene := ui.Scene{Revision: a.revision + 1, Width: a.p.Window.Width, Height: a.p.Window.Height, Root: ui.ExportTree(root, v.bindings), Focus: v.focus, FocusToken: v.token}
 	if _, err = ui.MountScene(scene.Root, nil); err != nil {
 		return err
@@ -164,8 +205,11 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 		a.jobs.reconcile(tree, wanted, a.p.Watch)
 		a.facts = append(a.facts, next.facts...)
 		for _, cmd := range next.commands {
-			a.jobs.issue(cmd)
+			if rejected := a.jobs.issue(cmd); rejected != nil {
+				a.facts = append(a.facts, fact[Msg]{cmd.Owner, a.p.Failure(*rejected, Rejected)})
+			}
 		}
+		a.jobs.pump()
 	}
 	return nil
 }
@@ -181,7 +225,8 @@ func (a *actor[M, Msg]) resolve(e transport.Event) (Msg, bool) {
 		}
 		return a.view.edit(e.Text, e.Kind == "backspace"), true
 	}
-	if e.Revision != a.revision {
+	id, exists := a.view.identity[e.Kind]
+	if !exists || e.Revision < id.since || e.Target != (ui.KeyRef{Epoch: id.since}) {
 		return zero, false
 	}
 	msg, ok := a.view.actions[e.Kind]
@@ -225,7 +270,10 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 				if a.p.Fault != nil {
 					a.p.Fault(result.fault)
 				}
-				continue
+				if result.subscription.key != "" {
+					continue
+				}
+				msg = a.p.Failure(result.request, Unknown)
 			}
 		} else {
 			msg, ok = a.resolve(event)
@@ -233,8 +281,16 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 		if !ok {
 			continue
 		}
-		if err := a.transition(msg, false, false); err != nil && a.p.Fault != nil {
-			a.p.Fault(err)
+		if err := a.transition(msg, false, false); err != nil {
+			if a.p.Fault != nil {
+				a.p.Fault(err)
+			}
+			if isResult && result.subscription.key == "" {
+				if e := a.transition(a.p.Failure(result.request, Unknown), false, false); e != nil {
+					a.fatal <- fmt.Errorf("terminal recovery failed: %w", e)
+					return
+				}
+			}
 		}
 	}
 }
@@ -263,6 +319,11 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 	start := time.Now()
 	var pending transport.Event
 	for ctx.Err() == nil {
+		select {
+		case err := <-a.fatal:
+			return err
+		default:
+		}
 		if pending.Kind != "" && a.input.Offer(pending) {
 			pending = transport.Event{}
 		}
