@@ -96,7 +96,12 @@ and history. Use the Tasks report and Unified commands only for renderer tests.
 Use Program.Controls to mount a focus scope once. BindControl turns each
 validated primitive write into a typed message. Use Controls.Send for
 buttons. A visual-only event delivers the zero message, so the reducer
-must preserve its model in that case. The renderer transfers a detached
+must preserve its model in that case. Each tracked input has its own buffered receipt. Play waits for the actor to
+acknowledge that input and for presentation to reach the acknowledged revision.
+An inert control can finish at its starting revision. WaitFor still inspects
+the displayed tree. An unrelated commit alone cannot complete a step.
+
+The renderer transfers a detached
 copy of presented bounds. Acknowledgment gates the next control event
 until the actor has processed the previous one and the frame is visible.
 The actor owns focus, control state, drag sessions and modal traversal.
@@ -105,6 +110,22 @@ Normal subscription return ends that descriptor. A panic on a current
 generation also reaches Program.Fault. Remove and re-add the subscription,
 change its descriptor or remount its owner to restart it. Late terminals
 cannot unregister the replacement.
+
+A displayed control event remains compatible across contiguous commits with
+the same scene description, mount ancestry and active control identities.
+The actor compares the control instances, their revisions, focus, overlay
+and drag capture before applying geometry. It rejects a changed scene
+conservatively, even if only an unrelated visible label changed. Reverting
+a change cannot revive an older event. Controls still validate activation
+using the ordinary focus and behavior dispatch paths.
+
+Admission.tla models one displayed input and up to two intervening commits,
+including a disabled target and a change back to its original appearance.
+Weak fairness assumes dispatch, presentation and playback can run. Run
+`bash model/verify-program.sh` to check compatibility, one-shot delivery,
+exact acknowledgment and progress against five injected defects. See
+TestControlCompatibility, TestNativeCompletionBeforeClick,
+TestPlaybackRequiresExactReceipt and TestNativeDisabledReceipt.
 
 On native input saturation one extra pending event is retained and later
 events stay in SDL. The render thread continues to pump OS lifecycle events.

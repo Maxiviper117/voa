@@ -13,14 +13,16 @@ import (
 // callbacks run synchronously during Handle. The zero message should preserve
 // the model when only focus, hover or another local visual state changed.
 type Controls[M, Msg any] struct {
-	Scope    *ui.Scope
-	initial  M
-	rt       *ui.Runtime
-	focus    *ui.FocusScope
-	root     *ui.Node
-	project  []func(M) func()
-	messages []Msg
-	handling bool
+	Scope          *ui.Scope
+	initial        M
+	rt             *ui.Runtime
+	focus          *ui.FocusScope
+	root           *ui.Node
+	project        []func(M) func()
+	messages       []Msg
+	handling       bool
+	since, lastSeq uint64
+	identity       ui.InputIdentity
 }
 
 // Send records a typed intent after the control's behavior validation.

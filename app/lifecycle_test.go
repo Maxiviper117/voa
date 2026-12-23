@@ -17,8 +17,9 @@ func TestRunLoopUnderBackpressure(t *testing.T) {
 	if mode == "" {
 		t.Skip("requires native SDL")
 	}
-	for _, quit := range []bool{true, false} {
-		t.Run(fmt.Sprintf("quit=%v", quit), func(t *testing.T) {
+	for _, scenario := range []string{"quit", "close", "resize"} {
+		quit := scenario != "resize"
+		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			blocked, release := make(chan struct{}), make(chan struct{})
@@ -82,7 +83,7 @@ func TestRunLoopUnderBackpressure(t *testing.T) {
 						return nil
 					}
 					if quit {
-						if !platform.QueueQuit() {
+						if scenario == "close" && !platform.QueueWindowClose(r.Window) || scenario == "quit" && !platform.QueueQuit() {
 							return fmt.Errorf("quit injection")
 						}
 						stage = 6

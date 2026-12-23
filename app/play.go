@@ -18,18 +18,18 @@ type Interaction struct {
 	Key                           int
 }
 
-// Report separates capture-free draws from injection-to-revision intervals.
+// Report separates capture-free draws from injection-to-acknowledged-frame intervals.
 type Report struct {
 	Render, Input []time.Duration
 	Revision      uint64
 }
 
 type playback struct {
-	sentControl bool
-	steps       []Interaction
-	report      Report
-	waiting     uint64
-	started     time.Time
+	receipt <-chan transport.Delivery
+	steps   []Interaction
+	report  Report
+	waiting uint64
+	started time.Time
 }
 
 // Play uses the real event queue and presentation loop. Pass a context with
@@ -37,7 +37,7 @@ type playback struct {
 func Play[M, Msg any](ctx context.Context, p Program[M, Msg], steps ...Interaction) (Report, error) {
 	test := &playback{steps: steps}
 	err := run(ctx, p, test)
-	if err == nil && len(test.steps) > 0 {
+	if err == nil && (len(test.steps) > 0 || test.receipt != nil || test.waiting != 0) {
 		err = fmt.Errorf("window closed before completing playback")
 	}
 	return test.report, err
@@ -49,8 +49,20 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 		return false, fmt.Errorf("presentation regressed")
 	}
 	t.report.Revision = rev
+	if t.receipt != nil {
+		select {
+		case ack := <-t.receipt:
+			if ack.Err != nil {
+				return false, ack.Err
+			}
+			t.receipt = nil
+			t.waiting = ack.Revision
+		default:
+			return false, nil
+		}
+	}
 	if t.waiting != 0 {
-		if rev <= t.waiting {
+		if rev < t.waiting {
 			return false, nil
 		}
 		t.report.Input = append(t.report.Input, time.Since(t.started))
@@ -92,27 +104,28 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 			}
 			n = ui.NativeInput{Kind: 2, X: x, Y: y}
 		}
+		var event transport.Event
 		t.started = time.Now()
 		if controls {
 			actual, err := r.Window.InjectControl(ui.ControlInput{Kind: n.Kind, X: n.X, Y: n.Y, Text: n.Text, Key: n.Key})
 			if err != nil {
 				return false, err
 			}
-			if !in.Offer(controlEvent(r, actual)) {
-				return false, fmt.Errorf("control input blocked")
-			}
-			t.sentControl = true
+			event = controlEvent(r, actual)
 		} else {
 			actual, err := r.Window.InjectInput(n)
 			if err != nil {
 				return false, err
 			}
-			event, ok := r.Displayed.Event(actual)
-			if !ok || step.Click != "" && event.Kind != step.Click || !in.Offer(event) {
-				return false, fmt.Errorf("input %q missed or blocked", step.Click)
+			var ok bool
+			event, ok = r.Displayed.Event(actual)
+			if !ok || step.Click != "" && event.Kind != step.Click {
+				return false, fmt.Errorf("input %q missed", step.Click)
 			}
 		}
-		t.waiting = rev
+		if t.receipt = in.OfferTracked(event); t.receipt == nil {
+			return false, fmt.Errorf("input blocked")
+		}
 	}
 	t.steps = t.steps[1:]
 	return false, nil

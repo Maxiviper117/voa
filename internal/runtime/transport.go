@@ -66,6 +66,7 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 
 // Event identifies an input action and the presented revision that produced it.
 type Event struct {
+	receipt       chan Delivery
 	Control       *scene.ControlFrame
 	Seq, Revision uint64
 	Kind          string
@@ -97,3 +98,27 @@ func (q *Queue) Offer(e Event) bool {
 
 // Events returns the receive side of the input queue.
 func (q *Queue) Events() <-chan Event { return q.ch }
+
+// Delivery identifies the committed revision at the end of one input turn.
+// A validated no-op can acknowledge the same revision it started from.
+type Delivery struct {
+	Revision uint64
+	Err      error
+}
+
+// OfferTracked gives the producer a unique one-shot receipt. A nil channel
+// indicates backpressure. Only consumers that call Acknowledge support it.
+func (q *Queue) OfferTracked(e Event) <-chan Delivery {
+	e.receipt = make(chan Delivery, 1)
+	if !q.Offer(e) {
+		return nil
+	}
+	return e.receipt
+}
+
+// Acknowledge completes an input turn without waiting for the renderer.
+func (e Event) Acknowledge(rev uint64, err error) {
+	if e.receipt != nil {
+		e.receipt <- Delivery{rev, err}
+	}
+}

@@ -24,6 +24,20 @@ static int pump_lifecycle(void){
 static int queue_fixture_text(SDL_Window *w){
  return push_text(w,"abc");
 }
+static int queue_close(SDL_Window *w){
+ SDL_Event e;
+ memset(&e,0,sizeof e);
+#ifdef VOA_SDL3_GPU
+ e.type=SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+ e.window.windowID=SDL_GetWindowID(w);
+#else
+ e.type=0x200;
+ uint32_t id=SDL_GetWindowID(w);
+ memcpy(e.padding+8,&id,sizeof(id));
+ e.padding[12]=14;
+#endif
+ return SDL_PushEvent(&e);
+}
 static int queue_quit(void){
  SDL_Event e;
  memset(&e,0,sizeof e);
@@ -38,14 +52,17 @@ static int queue_quit(void){
 import "C"
 
 // PumpLifecycle processes OS events without consuming ordered user input.
-// SDL3's window watch records expose, resize and device changes during pumping.
-func PumpLifecycle() (bool, error) {
+// Window watches flag exposure and resize. SDL3 also reports device changes.
+func PumpLifecycle(w *Window) (bool, error) {
 	n := C.pump_lifecycle()
 	if n < 0 {
 		return false, sdlError("lifecycle pump")
 	}
-	return n != 0, nil
+	return n != 0 || w.closeRequested(), nil
 }
+
+// QueueWindowClose posts a close request for one native window.
+func QueueWindowClose(w *Window) bool { return C.queue_close(w.w) == 1 }
 
 // QueueQuit enqueues native quit for owner-thread lifecycle fixtures.
 func QueueQuit() bool { return C.queue_quit() == 1 }

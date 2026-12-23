@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	transport "github.com/Maxiviper117/voa/internal/runtime"
+
 	"github.com/Maxiviper117/voa/internal/scene"
 
 	"github.com/Maxiviper117/voa/ui"
@@ -37,5 +37,5 @@ func (s *Story[M, Msg]) Model() M { return s.a.p.Clone(s.a.model) }
 
 // Control dispatches a control event through the mounted story focus scope.
 func (s *Story[M, Msg]) Control(input ui.ControlInput) error {
-	return s.a.control(transport.Event{Revision: s.a.revision, Control: &scene.ControlFrame{Input: input}}, true)
+	return s.a.dispatchControl(&scene.ControlFrame{Input: input}, true)
 }

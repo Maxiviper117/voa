@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"runtime"
 	"time"
 
@@ -48,7 +49,6 @@ type Program[M, Msg any] struct {
 type actor[M, Msg any] struct {
 	p           Program[M, Msg]
 	controls    *Controls[M, Msg]
-	ack         chan uint64
 	template    func(*View[Msg]) *ui.Node
 	scene       ui.Scene
 	model       M
@@ -64,7 +64,7 @@ type actor[M, Msg any] struct {
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
-	return &actor[M, Msg]{ack: make(chan uint64, 1), fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
+	return &actor[M, Msg]{fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
 }
 
 func (a *actor[M, Msg]) close() {
@@ -182,6 +182,15 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 		return err
 	}
 	before := a.model
+	// A commit that leaves the full layout description and interaction
+	// identity untouched cannot invalidate a hit on the displayed snapshot.
+	// Advance the lower bound on every incompatible commit, including ABA.
+	if c := a.controls; c != nil {
+		if initial || !sameScopes(a.tree, tree) || !c.identity.Matches(c.focus) || !reflect.DeepEqual(a.scene.Root, scene.Root) {
+			c.since = scene.Revision
+			c.identity = c.focus.InputIdentity()
+		}
+	}
 	a.scene = scene
 	a.model, a.view, a.revision = model, v, scene.Revision
 	commit()
@@ -258,28 +267,30 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 			return
 		}
 		preferResult = !isResult
-		var msg Msg
-		if !isResult && event.Control != nil {
-			err := a.control(event, false)
-			a.ack <- a.revision
-			if err != nil && a.p.Fault != nil {
-				a.p.Fault(err)
+		if !isResult {
+			var inputErr error
+			if event.Control != nil {
+				inputErr = a.control(event, false)
+			} else if resolved, valid := a.resolve(event); valid {
+				inputErr = a.transition(resolved, false, false)
+			} else {
+				inputErr = fmt.Errorf("obsolete input %d", event.Seq)
+			}
+			event.Acknowledge(a.revision, inputErr)
+			if inputErr != nil && a.p.Fault != nil {
+				a.p.Fault(inputErr)
 			}
 			continue
 		}
-		if isResult {
-			msg, ok = a.jobs.accept(result)
-			if ok && result.fault != nil {
-				if a.p.Fault != nil {
-					a.p.Fault(result.fault)
-				}
-				if result.subscription.key != "" {
-					continue
-				}
-				msg = a.p.Failure(result.request, Unknown)
+		msg, ok := a.jobs.accept(result)
+		if ok && result.fault != nil {
+			if a.p.Fault != nil {
+				a.p.Fault(result.fault)
 			}
-		} else {
-			msg, ok = a.resolve(event)
+			if result.subscription.key != "" {
+				continue
+			}
+			msg = a.p.Failure(result.request, Unknown)
 		}
 		if !ok {
 			continue
@@ -288,7 +299,7 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 			if a.p.Fault != nil {
 				a.p.Fault(err)
 			}
-			if isResult && result.subscription.key == "" {
+			if result.subscription.key == "" {
 				if e := a.transition(a.p.Failure(result.request, Unknown), false, false); e != nil {
 					a.fatal <- fmt.Errorf("terminal recovery failed: %w", e)
 					return
@@ -328,7 +339,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 	}
 	start := time.Now()
 	var pending transport.Event
-	var awaiting bool
+	var awaiting <-chan transport.Delivery
 	var barrier uint64
 	for ctx.Err() == nil {
 		select {
@@ -339,8 +350,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		if pending.Kind != "" && a.input.Offer(pending) {
 			pending = transport.Event{}
 		}
-		if pending.Kind != "" || awaiting || barrier > r.Displayed.Revision {
-			quit, err := platform.PumpLifecycle()
+		playing := p.Controls != nil && test != nil && (test.receipt != nil || test.waiting != 0)
+		if playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision {
+			quit, err := platform.PumpLifecycle(w)
 			if err != nil || quit {
 				return err
 			}
@@ -349,25 +361,29 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		if r.Engine.Active() || r.Current.Revision == 0 {
 			timeout = 0
 		}
-		if p.Controls != nil {
-			if awaiting {
+		if playing {
+			if !r.Engine.Active() {
+				time.Sleep(time.Millisecond)
+			}
+		} else if p.Controls != nil {
+			if awaiting != nil {
 				select {
-				case barrier = <-a.ack:
-					awaiting = false
+				case ack := <-awaiting:
+					barrier = ack.Revision
+					awaiting = nil
 				default:
 				}
 			}
-			if !awaiting && r.Displayed.Revision >= barrier && r.Displayed.Revision != 0 {
+			if awaiting == nil && r.Displayed.Revision >= barrier && r.Displayed.Revision != 0 {
 				input := w.PollControl(timeout)
 				if input.Kind == 1 {
 					return nil
 				}
 				if input.Kind > 1 && input.Kind != 3 {
 					event := controlEvent(r, input)
-					if !a.input.Offer(event) {
+					if awaiting = a.input.OfferTracked(event); awaiting == nil {
 						return fmt.Errorf("control input unexpectedly full")
 					}
-					awaiting = true
 				}
 			} else if !r.Engine.Active() {
 				time.Sleep(time.Millisecond)
@@ -413,14 +429,10 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			}
 		}
 		if test != nil {
-			if awaiting || barrier > r.Displayed.Revision {
+			if awaiting != nil || barrier > r.Displayed.Revision {
 				continue
 			}
 			done, err := test.advance(r, a.input, p.Controls != nil)
-			if test.sentControl {
-				awaiting = true
-				test.sentControl = false
-			}
 			if done || err != nil {
 				return err
 			}

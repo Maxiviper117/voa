@@ -34,7 +34,7 @@ static int window_refresh(SDL_Window*w){
 static int wait_event(int *x,int*y,int timeout){
  SDL_Event e;
  if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
+ if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return 2;}}
  return 3;
 }
@@ -67,7 +67,7 @@ static int push_key(SDL_Window*w,int key){
 }
 static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
+ if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x400){memcpy(x,e.padding+20,4);memcpy(y,e.padding+24,4);return 6;}
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
  if(e.type==0x200 && e.padding[12]==13)return 8;
@@ -80,7 +80,7 @@ static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
 }
 static int wait_board(int*x,int*y,int*key,char*text,int timeout){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
+ if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return 2;}}
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
  if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;return 5;}
@@ -97,7 +97,7 @@ int SDL_RenderGeometry(SDL_Renderer*,SDL_Texture*,const GPUVertex*,int,const int
 typedef struct {uint32_t type,timestamp,windowID,which,state;int32_t x,y,xrel,yrel;} MotionMouse;
 static int wait_pointer(int*x,int*y,uint32_t*ticks,int timeout){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
+ if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*ticks=b.timestamp;*x=b.x;*y=b.y;return e.type==0x401?2:4;}}
  if(e.type==0x400){MotionMouse b;memcpy(&b,&e,sizeof(b));*ticks=b.timestamp;*x=b.x;*y=b.y;return 3;}
  return 5;
