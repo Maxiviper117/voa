@@ -1,0 +1,79 @@
+package app
+
+import (
+	"context"
+	"fmt"
+)
+
+// Subscription describes one long-lived input source. A changed payload
+// replaces its worker even when the key is unchanged.
+type Subscription struct {
+	Owner              Mount
+	Key, Kind, Payload string
+}
+
+// Watch delivers values until the source ends or the scope is retired.
+// Emit blocks the worker under backpressure and returns false on cancellation.
+type Watch[Msg any] func(ctx context.Context, source Subscription, emit func(Msg) bool)
+
+type listener struct {
+	source Subscription
+	id     uint64
+	cancel context.CancelFunc
+}
+
+func (s *scheduler[Msg]) reconcile(tree Tree, wanted map[slot]Subscription, watch Watch[Msg]) {
+	var retire []context.CancelFunc
+	for id, j := range s.active {
+		if !tree.Live(j.request.Owner) {
+			delete(s.active, id)
+			retire = append(retire, j.cancel)
+		}
+	}
+	for key := range s.waiting {
+		if !tree.Live(key.owner) {
+			delete(s.waiting, key)
+		}
+	}
+	for k, l := range s.listeners {
+		if wanted[k] != l.source {
+			delete(s.listeners, k)
+			retire = append(retire, l.cancel)
+		}
+	}
+	for _, cancel := range retire {
+		cancel()
+	}
+	for k, source := range wanted {
+		if _, exists := s.listeners[k]; exists {
+			continue
+		}
+		ctx, cancel := context.WithCancel(s.ctx)
+		s.next++
+		id := s.next
+		s.listeners[k] = listener{source, id, cancel}
+		s.workers.Add(1)
+		go func() {
+			defer s.workers.Done()
+			defer func() {
+				if recover() != nil {
+					select {
+					case s.done <- result[Msg]{id: id, subscription: k, fault: fmt.Errorf("subscription %q failed", source.Kind)}:
+					case <-ctx.Done():
+					}
+				}
+			}()
+			watch(ctx, source, func(msg Msg) bool {
+				if ctx.Err() != nil {
+					return false
+				}
+				select {
+				case s.done <- result[Msg]{msg: msg, id: id, subscription: k}:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			})
+		}()
+	}
+}

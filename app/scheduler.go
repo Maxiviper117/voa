@@ -9,9 +9,10 @@ import (
 )
 
 type result[Msg any] struct {
-	id    uint64
-	msg   Msg
-	fault error
+	id           uint64
+	msg          Msg
+	fault        error
+	subscription slot
 }
 
 type job struct {
@@ -19,23 +20,25 @@ type job struct {
 	cancel  context.CancelFunc
 }
 type scheduler[Msg any] struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	service Service[Msg]
-	done    chan result[Msg]
-	active  map[uint64]job
-	waiting map[string][]Request
-	next    uint64
-	workers sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	service   Service[Msg]
+	done      chan result[Msg]
+	active    map[uint64]job
+	waiting   map[slot][]Request
+	listeners map[slot]listener
+	next      uint64
+	workers   sync.WaitGroup
 }
 
 func newScheduler[Msg any](parent context.Context, service Service[Msg], capacity int) *scheduler[Msg] {
 	ctx, cancel := context.WithCancel(parent)
-	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), active: map[uint64]job{}, waiting: map[string][]Request{}}
+	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), active: map[uint64]job{}, waiting: map[slot][]Request{}, listeners: map[slot]listener{}}
 }
 
 func (s *scheduler[Msg]) close() {
 	clear(s.active)
+	clear(s.listeners)
 	s.cancel()
 	clear(s.waiting)
 	s.workers.Wait()
@@ -54,9 +57,10 @@ func (s *scheduler[Msg]) issue(c Command) {
 	if s.ctx.Err() != nil {
 		return
 	}
+	key := slot{c.Owner, c.Key}
 	running := 0
 	for id, j := range s.active {
-		if j.request.Key != c.Key {
+		if j.request.Key != c.Key || j.request.Owner != c.Owner {
 			continue
 		}
 		if c.Policy == Latest {
@@ -67,7 +71,7 @@ func (s *scheduler[Msg]) issue(c Command) {
 		}
 	}
 	if c.Policy == Latest {
-		delete(s.waiting, c.Key)
+		delete(s.waiting, key)
 	}
 	if c.Policy == SingleFlight && running > 0 {
 		return
@@ -75,7 +79,7 @@ func (s *scheduler[Msg]) issue(c Command) {
 	s.next++
 	r := Request{Command: c, ID: s.next}
 	if c.Policy == Queue && running > 0 || c.Policy == Parallel && running >= c.Limit {
-		s.waiting[c.Key] = append(s.waiting[c.Key], r)
+		s.waiting[key] = append(s.waiting[key], r)
 		return
 	}
 	s.start(r)
@@ -106,6 +110,10 @@ func (s *scheduler[Msg]) start(r Request) {
 }
 
 func (s *scheduler[Msg]) accept(out result[Msg]) (Msg, bool) {
+	if out.subscription.key != "" {
+		l, live := s.listeners[out.subscription]
+		return out.msg, live && l.id == out.id && s.ctx.Err() == nil
+	}
 	j, ok := s.active[out.id]
 	if !ok || s.ctx.Err() != nil {
 		var zero Msg
@@ -113,7 +121,7 @@ func (s *scheduler[Msg]) accept(out result[Msg]) (Msg, bool) {
 	}
 	delete(s.active, out.id)
 	j.cancel()
-	key := j.request.Key
+	key := slot{j.request.Owner, j.request.Key}
 	if q := s.waiting[key]; len(q) > 0 {
 		if len(q) == 1 {
 			delete(s.waiting, key)

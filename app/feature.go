@@ -24,6 +24,7 @@ const (
 // Command describes work. Operation identifies a durable service operation
 // independently of the runtime request number. Latest is for reads only.
 type Command struct {
+	Owner                         Mount
 	Key, Kind, Payload, Operation string
 	Policy                        Policy
 	Limit                         int
@@ -42,9 +43,11 @@ type Service[Msg any] func(context.Context, Request) Msg
 // Step describes a transition. Treat models and outputs as immutable values.
 // Use value types or copy reference fields before changing them.
 type Step[M, Msg, Out any] struct {
-	model    M
-	commands []Command
-	outputs  []Out
+	model          M
+	commands       []Command
+	outputs        []Out
+	source, parent Mount
+	facts          []fact[Msg]
 }
 
 // Next constructs a transition without starting work.

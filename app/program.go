@@ -26,15 +26,18 @@ type Window struct {
 // Program describes one root. Clone must isolate mutable fields. View and
 // Update run on the app actor. Services run on cancellable worker contexts.
 type Program[M, Msg any] struct {
-	Window  Window
-	Initial M
-	Clone   func(M) M
-	Feature Feature[M, Msg, None]
-	View    func(*View[Msg], M) *ui.Node
-	Project func(*Projections[M])
-	Service Service[Msg]
-	Init    []Command
-	Fault   func(error)
+	Window        Window
+	Initial       M
+	Clone         func(M) M
+	Feature       Feature[M, Msg, None]
+	View          func(*View[Msg], M) *ui.Node
+	Project       func(*Projections[M])
+	Service       Service[Msg]
+	Init          []Command
+	Fault         func(error)
+	Scopes        func(M) Tree
+	Subscriptions func(M) []Subscription
+	Watch         Watch[Msg]
 }
 
 // View associates actions with immutable messages. Callbacks remain on the actor.
@@ -85,6 +88,8 @@ type actor[M, Msg any] struct {
 	projections *Projections[M]
 	input       *transport.Queue
 	jobs        *scheduler[Msg]
+	tree        Tree
+	facts       []fact[Msg]
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
@@ -110,6 +115,28 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 	if err = a.jobs.validate(next.commands); err != nil {
 		return err
 	}
+	var tree Tree
+	if a.p.Scopes != nil {
+		tree = a.p.Scopes(a.p.Clone(model))
+	}
+	for _, c := range next.commands {
+		if !tree.Live(c.Owner) {
+			return fmt.Errorf("command for retired instance")
+		}
+	}
+	if len(a.facts)+len(next.facts) > 64 {
+		return fmt.Errorf("parent inbox full")
+	}
+	wanted := map[slot]Subscription{}
+	if a.p.Subscriptions != nil {
+		for _, source := range a.p.Subscriptions(a.p.Clone(model)) {
+			k := slot{source.Owner, source.Key}
+			if _, dup := wanted[k]; dup || k.key == "" || !tree.Live(k.owner) || a.p.Watch == nil {
+				return fmt.Errorf("invalid subscription %q", source.Key)
+			}
+			wanted[k] = source
+		}
+	}
 	v := &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg)}
 	defer a.projections.clear()
 	commit := a.projections.stage(model)
@@ -132,7 +159,10 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 	if err := publish(); err != nil {
 		return err
 	}
+	a.tree = tree
 	if !replay {
+		a.jobs.reconcile(tree, wanted, a.p.Watch)
+		a.facts = append(a.facts, next.facts...)
 		for _, cmd := range next.commands {
 			a.jobs.issue(cmd)
 		}
@@ -169,8 +199,20 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 	if err != nil {
 		return
 	}
-	preferResult := false
+	preferResult, servedFact := false, false
 	for ctx.Err() == nil {
+		if len(a.facts) > 0 && (!servedFact || len(a.input.Events())+len(a.jobs.done) == 0) {
+			servedFact = true
+			f := a.facts[0]
+			a.facts = a.facts[1:]
+			if a.tree.Live(f.target) {
+				if err := a.transition(f.msg, false, false); err != nil && a.p.Fault != nil {
+					a.p.Fault(err)
+				}
+			}
+			continue
+		}
+		servedFact = false
 		event, result, isResult, ok := receive(ctx, a.input.Events(), a.jobs.done, preferResult)
 		if !ok || ctx.Err() != nil {
 			return
