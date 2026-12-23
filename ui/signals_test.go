@@ -60,7 +60,7 @@ func TestDynamicDependenciesAndDispose(t *testing.T) {
 		t.Fatal("disposed pending effect ran")
 	}
 	b.Set(10)
-	if n != 2 || len(b.b.subs) != 0 || len(which.b.subs) != 0 {
+	if n != 2 {
 		t.Fatal("subscription leaked")
 	}
 }

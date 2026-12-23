@@ -1,11 +1,11 @@
 # Third-party notices
 
-Voa’s original code is [MIT-licensed](LICENSE). The [embedded SVGs](ui/icons.go) retain their own terms.
+Voa’s original code is [MIT-licensed](LICENSE). The [embedded SVGs](internal/icons/icons.go) retain their own terms.
 
 | Icons | Attribution and license |
 | --- | --- |
-| Check and folder | Tailwind Labs, Inc. · [Heroicons MIT license](ui/icons/LICENSE-heroicons.txt) |
-| Search, zap and the matching chevron-down path | Lucide Icons and Contributors · [Lucide ISC and Feather MIT notices](ui/icons/LICENSE-lucide.txt), including Cole Bemis |
+| Check and folder | Tailwind Labs, Inc. · [Heroicons MIT license](internal/icons/assets/LICENSE-heroicons.txt) |
+| Search, zap and the matching chevron-down path | Lucide Icons and Contributors · [Lucide ISC and Feather MIT notices](internal/icons/assets/LICENSE-lucide.txt), including Cole Bemis |
 
 Keep both icon notices with copies of the icons, including compiled applications. Voa uses system fonts and ships no font files.
 

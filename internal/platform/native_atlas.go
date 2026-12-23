@@ -1,0 +1,418 @@
+//go:build linux || (windows && amd64)
+
+package platform
+
+/*
+#include "native.h"
+*/
+import "C"
+import (
+	"fmt"
+	"github.com/Maxiviper117/voa/internal/icons"
+	"math"
+	"time"
+	"unsafe"
+)
+
+const atlasSize = 1024
+
+type atlasKey struct {
+	kind, name string
+	size       int
+	bold, mono bool
+	glyph      uint32
+}
+type atlasEntry struct{ x, y, w, h, left, top int }
+type fontKey struct {
+	size       int
+	bold, mono bool
+}
+type fontRunKey struct {
+	font fontKey
+	text string
+}
+type glyphItem struct {
+	id   uint32
+	x, y float64
+}
+type glyphRun struct {
+	glyphs                []glyphItem
+	width, baselineOffset float64
+}
+type AtlasStats struct {
+	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
+	Layout, Prepare, Submit                                                        time.Duration
+}
+type AtlasRenderer struct {
+	solidRanges, texturedRanges   map[*Node]vertexSpan
+	motionSolid, motionText       []C.GPUVertex
+	w                             *Window
+	tex                           *C.SDL_Texture
+	entries                       map[atlasKey]atlasEntry
+	fonts                         map[fontKey]*C.cairo_scaled_font_t
+	runs                          map[fontRunKey]glyphRun
+	x, y, row                     int
+	ready                         bool
+	solid, textured               []C.GPUVertex
+	solidIndices, texturedIndices []C.int
+	stats                         AtlasStats
+}
+
+func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
+	a := &AtlasRenderer{w: w, entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
+	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
+	if a.tex == nil {
+		return nil, sdlError("create atlas")
+	}
+	if C.SDL_SetTextureBlendMode(a.tex, 1) != 0 {
+		C.SDL_DestroyTexture(a.tex)
+		return nil, sdlError("atlas blending")
+	}
+	return a, nil
+}
+func (a *AtlasRenderer) Close() {
+	for _, f := range a.fonts {
+		C.cairo_scaled_font_destroy(f)
+	}
+	if a.tex != nil {
+		C.SDL_DestroyTexture(a.tex)
+	}
+}
+func (a *AtlasRenderer) Counts() (int, int) { return len(a.entries), len(a.runs) }
+func (a *AtlasRenderer) font(k fontKey) *C.cairo_scaled_font_t {
+	if f := a.fonts[k]; f != nil {
+		return f
+	}
+	C.select_font(a.w.c, C.bool(k.mono), C.bool(k.bold))
+	C.cairo_set_font_size(a.w.c, C.double(k.size))
+	f := C.cairo_scaled_font_reference(C.cairo_get_scaled_font(a.w.c))
+	a.fonts[k] = f
+	return f
+}
+func (a *AtlasRenderer) shape(k fontKey, text string) (glyphRun, error) {
+	key := fontRunKey{k, text}
+	if run, ok := a.runs[key]; ok {
+		return run, nil
+	}
+	a.stats.ShapeMisses++
+	f := a.font(k)
+	str := C.CString(text)
+	defer C.free(unsafe.Pointer(str))
+	var n C.int
+	var width C.double
+	result := C.shape_run(f, str, C.int(k.size), &n, &width)
+	if n < 0 || result == nil {
+		return glyphRun{}, fmt.Errorf("font shaping failed")
+	}
+	defer C.free(unsafe.Pointer(result))
+	var ext C.FontExtents
+	C.cairo_scaled_font_extents(f, &ext)
+	out := glyphRun{width: float64(width), baselineOffset: float64(ext.ascent-ext.descent) / 2}
+	for _, g := range unsafe.Slice(result, int(n)) {
+		out.glyphs = append(out.glyphs, glyphItem{uint32(g.glyph), float64(g.x), float64(g.y)})
+	}
+	if len(a.runs) >= 512 {
+		a.runs = map[fontRunKey]glyphRun{}
+	}
+	a.runs[key] = out
+	return out, nil
+}
+func (a *AtlasRenderer) GlyphCount(text string, size int) (int, error) {
+	r, e := a.shape(fontKey{size, false, false}, text)
+	return len(r.glyphs), e
+}
+func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
+	if e, ok := a.entries[k]; ok {
+		a.stats.CacheHits++
+		return e, nil
+	}
+	var m C.Mask
+	if k.kind == "icon" {
+		if data := icons.SVG(k.name); data != "" {
+			s := C.CString(data)
+			m = C.svg_mask(s, C.int(k.size))
+			C.free(unsafe.Pointer(s))
+		} else {
+			s := C.CString(k.name)
+			m = C.raster_icon(s, C.int(k.size))
+			C.free(unsafe.Pointer(s))
+		}
+		if m.pixels == nil {
+			return atlasEntry{}, fmt.Errorf("icon rasterization failed: %s", k.name)
+		}
+	} else {
+		m = C.raster_glyph(a.font(fontKey{k.size, k.bold, k.mono}), C.ulong(k.glyph))
+	}
+	if m.pixels != nil {
+		defer C.free(unsafe.Pointer(m.pixels))
+	}
+	e := atlasEntry{w: int(m.w), h: int(m.h), left: int(m.left), top: int(m.top)}
+	if e.w == 0 || e.h == 0 {
+		a.entries[k] = e
+		return e, nil
+	}
+	if m.pixels == nil {
+		return e, fmt.Errorf("mask allocation failed")
+	}
+	if a.x+e.w+1 >= atlasSize {
+		a.x = 1
+		a.y += a.row + 2
+		a.row = 0
+	}
+	if a.y+e.h+1 >= atlasSize || a.x+e.w+1 >= atlasSize {
+		return atlasEntry{}, fmt.Errorf("atlas full; no unsafe eviction")
+	}
+	e.x, e.y = a.x, a.y
+	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
+	if C.SDL_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
+		return e, sdlError("atlas upload")
+	}
+	a.x += e.w + 2
+	a.row = max(a.row, e.h)
+	a.entries[k] = e
+	if k.kind == "icon" {
+		a.stats.NewIcons++
+	} else {
+		a.stats.NewGlyphs++
+	}
+	a.stats.UploadBytes += e.w * e.h * 4
+	return e, nil
+}
+func vertex(x, y, u, v float64, col Color) C.GPUVertex {
+	return C.GPUVertex{position: C.FPoint{x: C.float(x), y: C.float(y)}, color: C.VertexColor{r: C.uint8_t(col >> 16), g: C.uint8_t(col >> 8), b: C.uint8_t(col), a: 255}, tex_coord: C.FPoint{x: C.float(u), y: C.float(v)}}
+}
+func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	r = min(r, b.W/2, b.H/2)
+	offset := len(a.solid)
+	if r < 0.5 {
+		a.solid = append(a.solid, vertex(b.X, b.Y, 0, 0, col), vertex(b.X+b.W, b.Y, 0, 0, col), vertex(b.X+b.W, b.Y+b.H, 0, 0, col), vertex(b.X, b.Y+b.H, 0, 0, col))
+		a.solidIndices = append(a.solidIndices, C.int(offset), C.int(offset+1), C.int(offset+2), C.int(offset), C.int(offset+2), C.int(offset+3))
+		return
+	}
+	// Rounded rectangles have an opaque inset mesh and a half-pixel
+	// coverage fringe. Straight axis-aligned rectangles remain exact quads.
+	a.solid = append(a.solid, vertex(b.X+b.W/2, b.Y+b.H/2, 0, 0, col))
+	centers := [][2]float64{{b.X + b.W - r, b.Y + r}, {b.X + b.W - r, b.Y + b.H - r}, {b.X + r, b.Y + b.H - r}, {b.X + r, b.Y + r}}
+	count := 0
+	// Keep sagitta error below ~0.25px without excessive triangles on small controls.
+	segments := max(2, min(16, int(math.Ceil((math.Pi/2)/(2*math.Acos(max(-1, 1-.25/r)))))))
+	for k, c := range centers {
+		for i := 0; i <= segments; i++ {
+			ang := (-.5 + float64(k)*.5 + float64(i)/(2*float64(segments))) * math.Pi
+			sn, cs := math.Sincos(ang)
+			inner := max(0, r-.5)
+			outer := r + .5
+			edge := vertex(c[0]+cs*outer, c[1]+sn*outer, 0, 0, col)
+			edge.color.a = 0
+			a.solid = append(a.solid, vertex(c[0]+cs*inner, c[1]+sn*inner, 0, 0, col), edge)
+			count++
+		}
+	}
+	for i := 0; i < count; i++ {
+		curr := offset + 1 + 2*i
+		next := offset + 1 + 2*((i+1)%count)
+		a.solidIndices = append(a.solidIndices, C.int(offset), C.int(curr), C.int(next), C.int(curr), C.int(curr+1), C.int(next), C.int(next), C.int(curr+1), C.int(next+1))
+	}
+}
+func (a *AtlasRenderer) shapes(n *Node, parent Color) {
+	start, indexStart := len(a.solid), len(a.solidIndices)
+	defer func() { a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)} }()
+	b, s := n.Bounds, n.Style
+	bg := parent
+	if s.BG != 0 {
+		bg = s.BG
+	}
+	if s.RingWidth > 0 {
+		rw := s.RingWidth
+		a.fill(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, s.RingColor)
+		if !s.Border && s.BG == 0 {
+			a.fill(b, s.Radius, parent)
+		}
+	}
+	if s.Border {
+		a.fill(b, s.Radius, s.Stroke)
+		bw := s.BorderWidth
+		if bw <= 0 {
+			bw = 1
+		}
+		a.fill(Rect{X: b.X + bw, Y: b.Y + bw, W: b.W - 2*bw, H: b.H - 2*bw}, max(0, s.Radius-bw), bg)
+	} else if s.BG != 0 {
+		a.fill(b, s.Radius, bg)
+	}
+	if n.Kind == "input" && n.Caret >= 0 {
+		rr := []rune(n.Label)
+		end := min(n.Caret, len(rr))
+		run, err := a.shape(fontKey{int(s.Size), s.Bold, s.Mono}, string(rr[:end]))
+		if err == nil {
+			cx := min(b.X+b.W-3, b.X+s.PX+run.width+1)
+			a.fill(Rect{X: cx, Y: b.Y + 9, W: 1.5, H: max(0, b.H-18)}, 0, namedColor("indigo-300"))
+		}
+	}
+
+	for _, c := range n.Children {
+		a.shapes(c, bg)
+	}
+}
+func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
+	if e.w <= 0 || e.h <= 0 {
+		return
+	}
+	x = math.Round(x)
+	y = math.Round(y)
+	w, h := float64(e.w), float64(e.h)
+	l, t := max(x, clip.X), max(y, clip.Y)
+	r, b := min(x+w, clip.X+clip.W), min(y+h, clip.Y+clip.H)
+	if r <= l || b <= t {
+		return
+	}
+	u1, v1 := (float64(e.x)+l-x)/atlasSize, (float64(e.y)+t-y)/atlasSize
+	u2, v2 := (float64(e.x)+r-x)/atlasSize, (float64(e.y)+b-y)/atlasSize
+	o := len(a.textured)
+	a.textured = append(a.textured, vertex(l, t, u1, v1, col), vertex(r, t, u2, v1, col), vertex(r, b, u2, v2, col), vertex(l, b, u1, v2, col))
+	a.texturedIndices = append(a.texturedIndices, C.int(o), C.int(o+1), C.int(o+2), C.int(o), C.int(o+2), C.int(o+3))
+	a.stats.Quads++
+}
+func (a *AtlasRenderer) contents(n *Node) error {
+	start, indexStart := len(a.textured), len(a.texturedIndices)
+	defer func() { a.texturedRanges[n] = vertexSpan{start, len(a.textured), indexStart, len(a.texturedIndices)} }()
+	s, b := n.Style, n.Bounds
+	if n.Kind == "icon" {
+		size := int(min(b.W, b.H))
+		if size > 0 {
+			e, err := a.get(atlasKey{kind: "icon", name: n.Label, size: size})
+			if err != nil {
+				return err
+			}
+			a.quad(e, b.X+(b.W-float64(size))/2, b.Y+(b.H-float64(size))/2, s.FG, b)
+		}
+	} else if n.Kind != "box" && n.Label != "" {
+		k := fontKey{int(s.Size), s.Bold, s.Mono}
+		run, err := a.shape(k, n.Label)
+		if err != nil {
+			return err
+		}
+		x := b.X + s.PX
+		if n.IsButton() {
+			x = b.X + (b.W-run.width)/2
+		}
+		base := b.Y + b.H/2 + run.baselineOffset
+		for _, g := range run.glyphs {
+			e, err := a.get(atlasKey{kind: "glyph", size: k.size, bold: k.bold, mono: k.mono, glyph: g.id})
+			if err != nil {
+				return err
+			}
+			a.quad(e, x+g.x+float64(e.left), base+g.y+float64(e.top), s.FG, b)
+		}
+	}
+	for _, c := range n.Children {
+		if err := a.contents(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (a *AtlasRenderer) measure(n *Node) error {
+	if n.Kind != "box" && n.Kind != "icon" && n.Label != "" {
+		s := n.Style
+		run, err := a.shape(fontKey{int(s.Size), s.Bold, s.Mono}, n.Label)
+		if err != nil {
+			return err
+		}
+		n.MeasuredWidth = math.Ceil(run.width) + 3
+	}
+	for _, child := range n.Children {
+		if err := a.measure(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats, error) {
+	a.stats = AtlasStats{}
+	if layout || !a.ready {
+		t := time.Now()
+		if err := a.measure(root); err != nil {
+			return a.stats, err
+		}
+		root.Layout(Rect{X: 0, Y: 0, W: float64(a.w.Width), H: float64(a.w.Height)})
+		a.stats.Layout = time.Since(t)
+		a.solidRanges = map[*Node]vertexSpan{}
+		a.solid = a.solid[:0]
+		a.solidIndices = a.solidIndices[:0]
+		a.shapes(root, 0x020617)
+		a.ready = true
+	}
+	t := time.Now()
+	a.texturedRanges = map[*Node]vertexSpan{}
+	a.textured = a.textured[:0]
+	a.texturedIndices = a.texturedIndices[:0]
+	if err := a.contents(root); err != nil {
+		return a.stats, err
+	}
+	a.stats.Prepare = time.Since(t)
+	t = time.Now()
+	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
+		return a.stats, sdlError("clear")
+	}
+	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
+		if len(v) == 0 {
+			return nil
+		}
+		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+			return sdlError("geometry")
+		}
+		a.stats.GeometryCalls++
+		return nil
+	}
+	if err := draw(nil, a.solid, a.solidIndices); err != nil {
+		return a.stats, err
+	}
+	if err := draw(a.tex, a.textured, a.texturedIndices); err != nil {
+		return a.stats, err
+	}
+	if shot != "" {
+		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
+		defer C.cairo_surface_destroy(surf)
+		C.cairo_surface_flush(surf)
+		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+			return a.stats, sdlError("read geometry")
+		}
+		C.cairo_surface_mark_dirty(surf)
+		p := C.CString(shot)
+		defer C.free(unsafe.Pointer(p))
+		if C.cairo_surface_write_to_png(surf, p) != 0 {
+			return a.stats, fmt.Errorf("capture failed")
+		}
+	}
+	C.SDL_RenderPresent(a.w.r)
+	a.stats.Submit = time.Since(t)
+	return a.stats, nil
+}
+
+func (a *AtlasRenderer) ValidateAtlas() error {
+	type pair struct {
+		k atlasKey
+		e atlasEntry
+	}
+	var slots []pair
+	for k, v := range a.entries {
+		if v.w <= 0 || v.h <= 0 {
+			continue
+		}
+		if v.x < 1 || v.y < 1 || v.x+v.w >= atlasSize || v.y+v.h >= atlasSize {
+			return fmt.Errorf("out-of-bounds atlas entry: %+v", k)
+		}
+		slots = append(slots, pair{k, v})
+	}
+	for i, x := range slots {
+		for _, y := range slots[i+1:] {
+			if x.e.x < y.e.x+y.e.w && y.e.x < x.e.x+x.e.w && x.e.y < y.e.y+y.e.h && y.e.y < x.e.y+x.e.h {
+				return fmt.Errorf("atlas slot overlap: %+v and %+v", x.k, y.k)
+			}
+		}
+	}
+	return nil
+}

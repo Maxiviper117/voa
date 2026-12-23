@@ -1,0 +1,158 @@
+//go:build linux || (windows && amd64)
+
+package platform
+
+/*
+#include "native.h"
+*/
+import "C"
+import (
+	"fmt"
+	"math"
+	"sort"
+	"time"
+	"unsafe"
+)
+
+type LayerPose struct {
+	Node                        *Node
+	X, Y, Scale, Angle, Opacity float64
+}
+type vertexSpan struct{ start, end, indexStart, indexEnd int }
+
+func staticIndices(indices []C.int, ranges []vertexSpan) []C.int {
+	ordered := append([]vertexSpan(nil), ranges...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].indexStart < ordered[j].indexStart })
+	out := make([]C.int, 0, len(indices))
+	at := 0
+	for _, r := range ordered {
+		if r.indexEnd <= r.indexStart {
+			continue
+		}
+		out = append(out, indices[at:r.indexStart]...)
+		at = r.indexEnd
+	}
+	return append(out, indices[at:]...)
+}
+
+func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
+	centerX := p.Node.Bounds.X + p.Node.Bounds.W/2
+	centerY := p.Node.Bounds.Y + p.Node.Bounds.H/2
+	sn, cs := math.Sincos(p.Angle)
+	for i := span.start; i < span.end; i++ {
+		v := &vertices[i]
+		x, y := (float64(v.position.x)-centerX)*p.Scale, (float64(v.position.y)-centerY)*p.Scale
+		v.position.x = C.float(centerX + x*cs - y*sn + p.X)
+		v.position.y = C.float(centerY + x*sn + y*cs + p.Y)
+		v.color.a = C.uint8_t(math.Round(float64(v.color.a) * max(0, min(1, p.Opacity))))
+	}
+}
+
+// Animate independent, non-overlapping layer roots from cached base vertices.
+// Frame(root,true,...) must be called when layout/style/content changes.
+func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
+	st := AtlasStats{}
+	if !a.ready {
+		return st, fmt.Errorf("prepare a scene first")
+	}
+	start := time.Now()
+	a.motionSolid = append(a.motionSolid[:0], a.solid...)
+	a.motionText = append(a.motionText[:0], a.textured...)
+	var spans, textSpans []vertexSpan
+	for _, p := range poses {
+		if p.Node == nil || p.Scale < 0 {
+			return st, fmt.Errorf("invalid pose")
+		}
+		r, ok := a.solidRanges[p.Node]
+		if !ok {
+			return st, fmt.Errorf("unprepared layer")
+		}
+		for _, other := range spans {
+			if r.start < other.end && other.start < r.end {
+				return st, fmt.Errorf("overlapping or nested motion layers unsupported")
+			}
+		}
+		spans = append(spans, r)
+		applyPose(a.motionSolid, r, p)
+		tr := a.texturedRanges[p.Node]
+		for _, other := range textSpans {
+			if tr.start < other.end && other.start < tr.end {
+				return st, fmt.Errorf("nested text layer unsupported")
+			}
+		}
+		textSpans = append(textSpans, tr)
+		applyPose(a.motionText, tr, p)
+	}
+	st.Prepare = time.Since(start)
+	start = time.Now()
+	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
+		return st, sdlError("motion clear")
+	}
+	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
+		if len(v) == 0 || len(i) == 0 {
+			return nil
+		}
+		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+			return sdlError("motion draw")
+		}
+		st.GeometryCalls++
+		return nil
+	}
+	if err := draw(nil, a.motionSolid, staticIndices(a.solidIndices, spans)); err != nil {
+		return st, err
+	}
+	if err := draw(a.tex, a.motionText, staticIndices(a.texturedIndices, textSpans)); err != nil {
+		return st, err
+	}
+	// Draw each moving sibling layer as shape then glyphs so intersecting cards occlude correctly.
+	for i, r := range spans {
+		if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+			return st, err
+		}
+		tr := textSpans[i]
+		if err := draw(a.tex, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
+			return st, err
+		}
+	}
+	if shot != "" {
+		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
+		defer C.cairo_surface_destroy(surf)
+		C.cairo_surface_flush(surf)
+		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+			return st, sdlError("motion capture")
+		}
+		C.cairo_surface_mark_dirty(surf)
+		p := C.CString(shot)
+		defer C.free(unsafe.Pointer(p))
+		if C.cairo_surface_write_to_png(surf, p) != 0 {
+			return st, fmt.Errorf("motion capture failed")
+		}
+	}
+	C.SDL_RenderPresent(a.w.r)
+	st.Submit = time.Since(start)
+	return st, nil
+}
+
+func (a *AtlasRenderer) PrepareMotionScene(root *Node) (AtlasStats, error) {
+	a.stats = AtlasStats{}
+	t := time.Now()
+	if err := a.measure(root); err != nil {
+		return a.stats, err
+	}
+	root.Layout(Rect{X: 0, Y: 0, W: float64(a.w.Width), H: float64(a.w.Height)})
+	a.stats.Layout = time.Since(t)
+	t = time.Now()
+	a.solid = a.solid[:0]
+	a.solidIndices = a.solidIndices[:0]
+	a.solidRanges = map[*Node]vertexSpan{}
+	a.shapes(root, 0x020617)
+	a.textured = a.textured[:0]
+	a.texturedIndices = a.texturedIndices[:0]
+	a.texturedRanges = map[*Node]vertexSpan{}
+	if err := a.contents(root); err != nil {
+		return a.stats, err
+	}
+	a.stats.Prepare = time.Since(t)
+	a.ready = true
+	return a.stats, nil
+}

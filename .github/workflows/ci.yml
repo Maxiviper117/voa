@@ -100,7 +100,7 @@ jobs:
           foreach ($dll in Get-ChildItem dist/windows/bin -Filter *.dll) {
             if (!$notices.Contains($dll.Name)) { throw "Missing notice for $($dll.Name)" }
           }
-          foreach ($file in Get-ChildItem ui/icons/LICENSE-*.txt) {
+          foreach ($file in Get-ChildItem internal/icons/assets/LICENSE-*.txt) {
             $text = Get-Content $file -Raw -Encoding utf8
             if (!$notices.Contains($text.TrimEnd())) { throw "Missing attribution for $file" }
           }

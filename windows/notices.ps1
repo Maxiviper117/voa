@@ -19,8 +19,8 @@ if ($delta) { throw "Check notice coverage for $($delta.InputObject -join ', ')"
 
 $sections = [ordered]@{
     'Go runtime and standard library' = "$goRoot/LICENSE"
-    'Heroicons' = "$root/ui/icons/LICENSE-heroicons.txt"
-    'Lucide and Feather' = "$root/ui/icons/LICENSE-lucide.txt"
+    'Heroicons' = "$root/internal/icons/assets/LICENSE-heroicons.txt"
+    'Lucide and Feather' = "$root/internal/icons/assets/LICENSE-lucide.txt"
 }
 $lines = @(
     'Voa third-party notices'

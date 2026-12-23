@@ -1,4 +1,29 @@
-# Repository instructions
+# Voa repository instructions
+
+## Components and behavior
+
+- Start with the pure Go controllers in `behavior/`. Reuse or extend them before adding a primitive. Keep transitions deterministic given state and explicit inputs, including elapsed time. Run effects and I/O in adapters. Never duplicate interaction logic across primitives.
+- Use `ui/` for declarative constructors, typed options and composition. Give each primitive its own `<name>.go` and colocated `<name>_test.go`. Preserve public APIs and compatibility adapters unless the user explicitly approves a breaking change.
+- Route mouse, keyboard, accessibility and agent actions through the same validated transition. For activation, use the shared `Control` path through `behavior.Dispatch`. Preserve source metadata, disabled and visibility checks, cancellation and agent policy. Never bypass validation by writing signals directly from input adapters.
+- Use `signal/` for state, derived values, effects and batching. Register cleanup with the owning scope. Keep `ui/` scope and text bindings thin.
+- Use `style/` for Tailwind-like utilities, theme tokens, named slots, overrides and unstyled variants. Use `motion/` for reusable springs, transitions and timing. Keep animation loops out of primitives.
+- Prefer concrete types and composition. Introduce small interfaces at real boundaries. Avoid deep package hierarchies and speculative generic frameworks.
+
+## Engine dependencies and ownership
+
+Keep every `internal/` package independent of `ui/`, including transitive imports. Public adapters may depend on the engine.
+
+- `internal/scene` owns renderer-neutral nodes, snapshots, identities and revisions. It uses `internal/layout` for measurement and arrangement. Keep layout independent of the renderer and platform.
+- `internal/runtime` transports scene snapshots and ordered input. Treat published snapshots as immutable. Preserve mailbox serialization, increasing revisions and the event queue’s single producer.
+- `internal/render` coordinates presentation using scene, runtime, motion and platform. Keep application state on the app thread and presentation on the render thread. Preserve the public `unified/` entry points.
+- Isolate SDL, cgo, OS-specific integration and native handle lifetimes in `internal/platform` on the locked OS thread. Keep the existing `internal/threadid` helper limited to diagnostics. Store SVGs and notices in `internal/icons/assets`. Only the SVGs are embedded.
+
+## Verification
+
+- Format only the Go files you change with `gofmt -w <files>`. Verify `gofmt -l <files>` prints nothing. Run `golint ./...` and address new findings. If `golint` is missing, use `go run golang.org/x/lint/golint@v0.0.0-20241112194109-818c5a804067 ./...`.
+- Add colocated unit and regression tests for changed behavior, including equivalent actions across input sources. Model important state-machine and concurrency invariants in `model/` with TLA-ts. With `tla` on PATH, run the matching scripts, such as `bash model/verify-controls.sh` or `bash model/verify-scene.sh`.
+- Follow [README.md](README.md) for native dependencies and capture commands. Run `go test ./...`, `go test -race ./...`, `go vet ./...` and `go build ./cmd/...`. Preserve Windows and Linux CI.
+- Exercise `kitchen` for controls, `behaviorlab` for interactions and `unified` for rendering, stale input and thread ownership. Run the fixtures relevant to the change and report any checks you could not verify.
 
 ## Pull requests
 

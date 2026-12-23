@@ -5,7 +5,7 @@ import "testing"
 func TestBoardStableKeysAndDamage(t *testing.T) {
 	b := NewBoard(1000)
 	defer b.Close()
-	b.Root.Layout(Rect{0, 0, 1160, 820})
+	b.Root.Layout(Rect{X: 0, Y: 0, W: 1160, H: 820})
 	b.Damage()
 	ptr := b.Rows[3].Node
 	before := b.Built
@@ -32,9 +32,12 @@ func TestBoardStableKeysAndDamage(t *testing.T) {
 	b.Filter(false)
 	removed := b.Rows[1000]
 	b.Remove(1000)
-	if len(removed.Title.b.subs) != 0 || len(removed.Done.b.subs) != 0 {
-		t.Fatal("subscription leaked")
-	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("removed row scope remained live")
+		}
+	}()
+	removed.Title.Peek()
 }
 func TestBoardKeyboard(t *testing.T) {
 	b := NewBoard(1000)

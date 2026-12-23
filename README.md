@@ -64,6 +64,33 @@ SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
 
+## Packages and ownership
+
+`ui` provides constructors and composition. `behavior` contains deterministic
+interaction controllers. `signal` owns reactive state, derived values, effects,
+scopes and batching; `ui` retains its existing scope and text-binding adapters.
+`style` resolves native utility classes and slot overrides, while `motion`
+contains animation math. These are native rendering primitives, not CSS or a DOM.
+
+Renderer-neutral scene values, retained nodes and identity/version contracts live
+in `internal/scene`; published snapshots must be treated as immutable. The
+mailbox in `internal/runtime` serializes snapshots to isolate their ownership,
+and its ordered event queue has one producer. `internal/layout` measures and
+arranges retained trees. `internal/render` coordinates scene presentation and
+depends on scene and platform, never on `ui`. `unified` retains its public
+entry points.
+
+`internal/platform` owns SDL, Cairo, HarfBuzz and cgo handles and the locked OS
+thread. `ui` exposes aliases and thin adapters for the existing window and
+atlas APIs. Windows and Linux use the same implementation and build tags. Icon
+assets and their third-party notices are in `internal/icons/assets`; copies of
+the notices also remain at their former `ui/icons` location.
+
+The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
+board interface rather than a concrete `*ui.Board` so platform code does not
+import `ui`. Existing direct calls continue to work; code that assigns either
+method to a function value with an exact `*ui.Board` parameter must adapt it.
+
 ## License
 
 Voa’s original code is available under the [MIT License](LICENSE). Copyright (c) 2026 Maxiviper117.
