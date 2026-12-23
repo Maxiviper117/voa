@@ -51,6 +51,7 @@ struct VoaBlend {
     bool tiled = false, verify = false, valid = false;
     int width = 0, height = 0;
     std::vector<TileCommand> previous, current;
+    size_t current_count = 0;
     VoaBlend() : atlas(1024 * 1024, 0), workers(1) {}
 };
 static uint8_t byte(float f) { return uint8_t(std::clamp(int(std::lround(f * 255.0f)), 0, 255)); }
@@ -79,7 +80,7 @@ extern "C" int voa_blend_upload(void *p, int x, int y, int w, int h, const void 
 }
 extern "C" int voa_blend_begin(void *p) {
     auto *b = static_cast<VoaBlend *>(p);
-    if (b->tiled) { b->current.clear(); return 0; }
+    if (b->tiled) { b->current_count = 0; return 0; }
     BLContextCreateInfo info{};
     info.thread_count = b->workers == 1 ? 0 : b->workers;
     if (b->context.begin(b->frame, info) != BL_SUCCESS) return -1;
@@ -183,9 +184,10 @@ static int draw_text(VoaBlend *b, const SDL_Vertex *v, const int *idx, int count
 static int record_command(VoaBlend *b, bool textured, const SDL_Vertex *v, const int *idx, int count) {
     int lo = idx[0], hi = idx[0];
     for (int i=1; i<count; ++i) { lo=std::min(lo,idx[i]); hi=std::max(hi,idx[i]); }
-    TileCommand c{}; c.textured = textured;
+    if (b->current_count == b->current.size()) b->current.emplace_back();
+    TileCommand &c = b->current[b->current_count++]; c.textured = textured;
     c.vertices.assign(v+lo, v+hi+1);
-    c.indices.reserve(count);
+    c.indices.clear(); c.indices.reserve(count);
     c.x0 = c.y0 = std::numeric_limits<float>::infinity();
     c.x1 = c.y1 = -std::numeric_limits<float>::infinity();
     for (int i=0; i<count; ++i) {
@@ -197,7 +199,6 @@ static int record_command(VoaBlend *b, bool textured, const SDL_Vertex *v, const
     }
     // Include antialiased edges and conservative rounding at tile boundaries.
     c.x0-=2; c.y0-=2; c.x1+=2; c.y1+=2;
-    b->current.push_back(std::move(c));
     return 0;
 }
 extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n, const int *idx, int count) {
@@ -221,49 +222,65 @@ extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n,
     }
     return 0;
 }
-static bool tile_equal(const std::vector<TileCommand>& a, const std::vector<TileCommand>& b, int x, int y, int w, int h) {
-    size_t i=0,j=0;
-    for (;;) {
-        while (i<a.size() && !a[i].intersects(x,y,w,h)) ++i;
-        while (j<b.size() && !b[j].intersects(x,y,w,h)) ++j;
-        if (i==a.size() || j==b.size()) return i==a.size() && j==b.size();
-        if (!(a[i]==b[j])) return false;
-        ++i; ++j;
-    }
-}
 static int replay(VoaBlend *b, const TileCommand &c) {
     return c.textured ? draw_text(b,c.vertices.data(),c.indices.data(),int(c.indices.size())) :
         draw_solids(b,c.vertices.data(),c.indices.data(),int(c.indices.size()));
 }
-static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty) {
+static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty, VoaBlendTimings *timings) {
     const int tile=64, halo=8;
-    for (int y=0; y<b->height; y+=tile) for (int x=0; x<b->width; x+=tile) {
-        SDL_Rect r{x,y,std::min(tile,b->width-x),std::min(tile,b->height-y)};
-        if (!b->valid || !tile_equal(b->previous,b->current,r.x,r.y,r.w,r.h)) dirty.push_back(r);
+    Uint64 start=SDL_GetPerformanceCounter();
+    int cols=(b->width+tile-1)/tile, rows=(b->height+tile-1)/tile;
+    std::vector<std::vector<size_t>> before(size_t(cols)*rows), after(size_t(cols)*rows);
+    auto bin = [&](const std::vector<TileCommand> &commands, std::vector<std::vector<size_t>> &bins) {
+        for (size_t i=0;i<commands.size();++i) {
+            const auto &c=commands[i];
+            // Clamp before converting to int, including offscreen geometry.
+            int x0=int(std::floor(std::clamp(double(c.x0),0.0,double(b->width))/tile));
+            int y0=int(std::floor(std::clamp(double(c.y0),0.0,double(b->height))/tile));
+            int x1=int(std::ceil(std::clamp(double(c.x1),0.0,double(b->width))/tile));
+            int y1=int(std::ceil(std::clamp(double(c.y1),0.0,double(b->height))/tile));
+            for (int y=y0;y<y1;++y) for (int x=x0;x<x1;++x) bins[size_t(y)*cols+x].push_back(i);
+        }
+    };
+    if (b->valid) bin(b->previous,before);
+    bin(b->current,after);
+    for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
+        SDL_Rect r{x*tile,y*tile,std::min(tile,b->width-x*tile),std::min(tile,b->height-y*tile)};
+        auto &a=before[size_t(y)*cols+x]; auto &c=after[size_t(y)*cols+x];
+        bool same=b->valid && a.size()==c.size();
+        for (size_t i=0;same && i<a.size();++i) same=b->previous[a[i]]==b->current[c[i]];
+        if (!same) dirty.push_back(r);
     }
+    timings->damage=SDL_GetPerformanceCounter()-start;
     if (dirty.empty()) return 0;
     BLContextCreateInfo info{}; info.thread_count=b->workers==1 ? 0 : b->workers;
-    if (!b->valid) {
-        if (b->context.begin(b->frame,info) != BL_SUCCESS || b->context.clear_all() != BL_SUCCESS ||
-            b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS) return -1;
-        for (const auto &c:b->current) if (replay(b,c)) return -1;
-        return b->context.end() == BL_SUCCESS ? 0 : -1;
+    bool full=!b->valid;
+    if (!full && b->scratch.is_empty() && b->scratch.create(b->width,b->height,BL_FORMAT_PRGB32) != BL_SUCCESS) return -1;
+    int x=0,y=0,right=b->width,bottom=b->height;
+    if (!full) {
+        x=b->width; y=b->height; right=0; bottom=0;
+        for (const auto &r:dirty) { x=std::min(x,r.x); y=std::min(y,r.y); right=std::max(right,r.x+r.w); bottom=std::max(bottom,r.y+r.h); }
+        x=std::max(0,x-halo); y=std::max(0,y-halo);
+        right=std::min(b->width,right+halo); bottom=std::min(b->height,bottom+halo);
     }
-    if (b->scratch.is_empty() && b->scratch.create(b->width,b->height,BL_FORMAT_PRGB32) != BL_SUCCESS) return -1;
-    for (const auto &r:dirty) {
-        int x=std::max(0,r.x-halo), y=std::max(0,r.y-halo);
-        int right=std::min(b->width,r.x+r.w+halo), bottom=std::min(b->height,r.y+r.h+halo);
-        BLRectI clip(x,y,right-x,bottom-y);
-        if (b->context.begin(b->scratch,info) != BL_SUCCESS || b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS ||
-            b->context.clip_to_rect(clip) != BL_SUCCESS || b->context.clear_rect(clip) != BL_SUCCESS) return -1;
-        for (const auto &c:b->current) if (c.intersects(x,y,right-x,bottom-y) && replay(b,c)) return -1;
-        if (b->context.end() != BL_SUCCESS) return -1;
+    BLImage &target=full ? b->frame : b->scratch;
+    start=SDL_GetPerformanceCounter();
+    if (b->context.begin(target,info) != BL_SUCCESS || b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS ||
+        b->context.clip_to_rect(BLRectI(x,y,right-x,bottom-y)) != BL_SUCCESS || b->context.clear_rect(BLRectI(x,y,right-x,bottom-y)) != BL_SUCCESS) return -1;
+    for (const auto &c:b->current) if (c.intersects(x,y,right-x,bottom-y) && replay(b,c)) return -1;
+    timings->replay=SDL_GetPerformanceCounter()-start;
+    start=SDL_GetPerformanceCounter();
+    if (b->context.end() != BL_SUCCESS) return -1;
+    timings->join=SDL_GetPerformanceCounter()-start;
+    start=SDL_GetPerformanceCounter();
+    if (!full) {
         BLImageData src{},dst{};
         if (b->scratch.get_data(&src) != BL_SUCCESS || b->frame.make_mutable(&dst) != BL_SUCCESS) return -1;
-        for (int row=0;row<r.h;++row)
+        for (const auto &r:dirty) for (int row=0;row<r.h;++row)
             std::memcpy(static_cast<uint8_t *>(dst.pixel_data)+(r.y+row)*dst.stride+r.x*4,
                         static_cast<uint8_t *>(src.pixel_data)+(r.y+row)*src.stride+r.x*4,size_t(r.w)*4);
     }
+    timings->copy=SDL_GetPerformanceCounter()-start;
     return 0;
 }
 static int verify_full(VoaBlend *b) {
@@ -289,7 +306,8 @@ extern "C" int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *te
     Uint64 start = SDL_GetPerformanceCounter();
     std::vector<SDL_Rect> dirty;
     if (b->tiled) {
-        if (paint_tiles(b,dirty)) { std::fprintf(stderr,"tile paint failed\n"); b->valid=false; return -1; }
+        b->current.resize(b->current_count);
+        if (paint_tiles(b,dirty,timings)) { std::fprintf(stderr,"tile paint failed\n"); b->valid=false; return -1; }
         if (b->verify && verify_full(b)) { b->valid=false; return -1; }
     } else if (b->context.end() != BL_SUCCESS) return -1;
     Uint64 now = SDL_GetPerformanceCounter();

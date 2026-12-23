@@ -91,6 +91,7 @@ func main() {
 		return pos
 	}
 	var times, prepare, rasterQueue, rasterEnd, upload, sdlDraw, sdlFlush, present []float64
+	var tileDamage, tileReplay, tileJoin, tileCopy []float64
 	bytes, presentBytes, dirtyPixels, dirtyTiles := 0, 0, 0, 0
 	frames := 0
 	geometry := 0
@@ -141,6 +142,10 @@ func main() {
 			times = append(times, elapsed)
 			prepare = append(prepare, float64(st.Prepare)/float64(time.Microsecond))
 			rasterQueue = append(rasterQueue, float64(st.RasterQueue)/float64(time.Millisecond))
+			tileDamage = append(tileDamage, float64(st.TileDamage)/float64(time.Millisecond))
+			tileReplay = append(tileReplay, float64(st.TileReplay)/float64(time.Millisecond))
+			tileJoin = append(tileJoin, float64(st.TileJoin)/float64(time.Millisecond))
+			tileCopy = append(tileCopy, float64(st.TileCopy)/float64(time.Millisecond))
 			rasterEnd = append(rasterEnd, float64(st.RasterEnd)/float64(time.Millisecond))
 			upload = append(upload, float64(st.TextureUpload)/float64(time.Millisecond))
 			sdlDraw = append(sdlDraw, float64(st.SDLDraw)/float64(time.Millisecond))
@@ -200,6 +205,12 @@ func main() {
 	if *blend {
 		stages := map[string][]float64{"raster_queue": rasterQueue, "raster_context_end": rasterEnd,
 			"texture_upload": upload, "sdl_draw_queue": sdlDraw, "sdl_flush": sdlFlush, "present": present}
+		if *tiled {
+			stages["tile_damage"] = tileDamage
+			stages["tile_replay"] = tileReplay
+			stages["tile_join"] = tileJoin
+			stages["tile_copy"] = tileCopy
+		}
 		for name, samples := range stages {
 			report[name+"_median_ms"] = med(samples)
 			report[name+"_p95_ms"] = samples[int(.95*float64(len(samples)-1))]

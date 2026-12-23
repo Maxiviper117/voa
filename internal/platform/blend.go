@@ -79,6 +79,8 @@ func (b *blendRenderer) finish(w *Window, st *AtlasStats) error {
 	}
 	st.RasterEnd, st.TextureUpload = duration(timing.end), duration(timing.upload)
 	st.SDLDraw, st.SDLFlush = duration(timing.draw), duration(timing.flush)
+	st.TileDamage, st.TileReplay = duration(timing.damage), duration(timing.replay)
+	st.TileJoin, st.TileCopy = duration(timing.join), duration(timing.copy)
 	st.DirtyPixels, st.DirtyTiles = int(timing.dirty_pixels), int(timing.dirty_tiles)
 	st.PresentationBytes = int(timing.upload_bytes)
 	return nil

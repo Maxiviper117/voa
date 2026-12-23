@@ -227,13 +227,13 @@ recreating the drawable. It does not use `SDL_LockTexture`. Opaque,
 integer-aligned rectangles use Blend2D's rectangle operation; other supported
 geometry uses the existing Blend2D polygon and cached tinted-glyph blit paths.
 
-The scratch render has an eight-pixel halo because clipping exactly on the tile
+The original scratch render had an eight-pixel halo because clipping exactly on the tile
 boundary changed Blend2D antialiasing by one channel value in Motion Lab. The
 halo and supported geometry have **not** been proven correct for all inputs;
-run the full-frame oracle for new workloads. This implementation retains and
-replays tiles serially, allocates command vectors, and does not yet have direct
+run the full-frame oracle for new workloads. The original implementation retained and
+replayed tiles serially, allocated command vectors, and did not have direct
 CPU glyph/rectangle compositing, a rounded-corner cache, a measured crossover
-or parallel tile compositing. Unsupported geometry has the same error behavior
+or parallel tile compositing. These remain outstanding after batching, below. Unsupported geometry has the same error behavior
 as the existing Blend2D adapter, not a general fallback. It is not ready to
 replace the default backend.
 
@@ -280,3 +280,45 @@ SDL_VIDEODRIVER=dummy dist/linux-blend2d/bin/motionlab -tiled -verify-tiles -cap
 # Omit -verify-tiles for timing; it does a complete extra repaint each frame.
 SDL_VIDEODRIVER=dummy dist/linux-blend2d/bin/motionlab -tiled -capture dist/tile-timing -no-frame-capture
 ```
+
+## Batched tile replay follow-up
+
+The current experiment bins the old and new ordered commands by tile, compares
+those exact sequences, and repaints the bounding rectangle of all dirty tiles
+(with the same halo) once per frame. It copies only dirty tile interiors back
+to the retained image. This avoids one Blend2D context and full command replay
+per tile; command vector storage is also reused across frames. Disconnected
+dirty tiles may have a large common bounding box, so this can rasterize much
+more than the dirty area. Blend2D may use its worker threads inside the single
+context; independent parallel tile compositing is not implemented.
+
+With the same guest, dummy driver, resolution, warmup and 472-frame workload as
+above, three sequential capture-free processes per setting produced:
+
+| Mode | Workers | Median ms | p95 ms | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full Blend2D | 1 | 2.318–2.523 | 3.372–5.456 | 42,332–42,824 |
+| Full Blend2D | 2 | 2.070–2.090 | 3.079–3.433 | 42,252–42,916 |
+| Batched tiles | 1 | 1.880–1.934 | 2.844–3.051 | 44,676–44,772 |
+| Batched tiles | 2 | 1.922–1.968 | 2.807–3.157 | 44,416–44,576 |
+
+For one-worker tiled frames, per-trial median recording was 0.365–0.376 ms,
+damage binning/comparison 0.365–0.367 ms, scratch submission/rasterization
+0.046–0.047 ms, context end 0.001 ms, tile copying 0.004 ms, texture update
+0.005 ms and SDL flush 0.825–0.834 ms. Synchronous rendering can occur during
+submission; with two workers, median submission was 0.029–0.030 ms and context
+end was 0.075–0.094 ms. The internal stages exclude the cost of creating their
+timing values and do not exactly sum to total time. All frames together still
+updated 75,022,336 texture bytes. These runs suggest an improvement for this
+particular workload, not a general crossover or sub-1 ms result.
+
+The 1,000-row unified fixture, which previously missed the stall threshold,
+completed once with 45 frames during the stall, 29 distinct positions, no
+atlas uploads, and passed its subsequent resize and stale-input checks. Three
+subsequent sequential runs passed with 38, 38 and 41 frames. These headless
+runs do not prove the threshold will always pass. The
+full-repaint oracle and native damage test remain required. Direct scalar/SIMD
+premultiplied compositing, cached rounded shapes, parallel independent tiles,
+allocation profiling, measured crossover and systematic caret, scroll,
+full-screen and resize timing remain future work; no conclusion on their
+benefits follows from the batching measurement.

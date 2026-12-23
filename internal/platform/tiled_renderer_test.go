@@ -69,6 +69,12 @@ func TestTiledDamageAndResize(t *testing.T) {
 	if st := draw(); st.DirtyPixels != 0 || st.PresentationBytes != 0 {
 		t.Fatalf("unchanged frame: %+v", st)
 	}
+	// Disjoint damage at opposite sides, including geometry outside the viewport,
+	// exercises bin boundaries and a shared haloed scratch replay.
+	poses[0].X, poses[2].X, poses[2].Angle = -35, 70, .1
+	draw()
+	poses[0].X, poses[2].X, poses[2].Angle = 0, 0, 0
+	draw()
 	poses[0], poses[1] = poses[1], poses[0]
 	draw()
 	if got := pixel(80, 60); got != (color.RGBA{232, 64, 23, 255}) {

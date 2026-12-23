@@ -46,6 +46,7 @@ type AtlasStats struct {
 	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles                      int
 	Layout, Prepare, Submit                                                        time.Duration
 	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present              time.Duration
+	TileDamage, TileReplay, TileJoin, TileCopy                                     time.Duration
 }
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
