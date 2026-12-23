@@ -39,6 +39,19 @@ Keep every `internal/` package independent of `ui/`, including transitive import
 - Follow [README.md](README.md) for native dependencies and capture commands. Run `go test ./...`, `go test -race ./...`, `go vet ./...` and `go build ./cmd/...`. Preserve Windows and Linux CI.
 - Exercise `kitchen` for controls, `behaviorlab` for interactions and `unified` for rendering, stale input and thread ownership. Run the fixtures relevant to the change and report any checks you could not verify.
 
+### AgNesse acceptance tests
+
+- Use AgNesse alongside Go tests and TLA-ts for observable native behavior. Keep it test-only. Run only trusted pages and fixtures because they can launch commands.
+- For border or renderer changes, follow the [Windows setup](tools/acceptance/README.md) for Java 21, Python 3, Blend2D and SDL3 hardware GPU support. From the repository root in the configured desktop shell, run both commands.
+
+```powershell
+python tools/acceptance/run.py Borders
+python tools/acceptance/run.py Borders --negative-control
+```
+
+- Expect 24 correct answers normally. The Borders negative control must reject only the deliberately tightened 100% CPU corner threshold, with 23 correct answers. Report exceptions, missing backends or unexpected results. Inspect captures and `results.json` in the printed directory under `artifacts/agnesse/`.
+- For a new page, follow [Borders.md](demo/pages/Specs/Borders.md). Place the Markdown decision table in the Go fixture's `Specs/` directory. Measure fresh native output in Go, expose it through a thin adapter in `tools/acceptance/voa_fixture.py`, and register the package, test, output variable and expected answer count in `PAGES` in `tools/acceptance/run.py`. Give each negative control its own expected failure.
+
 ## Pull requests
 
 Always open pull requests as drafts. Leave them in draft until the user explicitly asks to mark them ready for review.
