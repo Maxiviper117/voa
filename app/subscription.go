@@ -23,6 +23,7 @@ type listener struct {
 }
 
 func (s *scheduler[Msg]) reconcile(tree Tree, wanted map[slot]Subscription, watch Watch[Msg]) {
+	s.tree = tree
 	var retire []context.CancelFunc
 	for id, j := range s.active {
 		if !tree.Live(j.request.Owner) {

@@ -31,7 +31,7 @@ type Program[M, Msg any] struct {
 	Clone         func(M) M
 	Feature       Feature[M, Msg, None]
 	View          func(*View[Msg], M) *ui.Node
-	Project       func(*Projections[M])
+	Project       func(*Projections[M]) func(*View[Msg], M) *ui.Node
 	Service       Service[Msg]
 	Init          []Command
 	Fault         func(error)
@@ -105,7 +105,7 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 		}
 	}()
 	if initial && a.p.Project != nil {
-		a.p.Project(a.projections)
+		a.p.View = a.p.Project(a.projections)
 	}
 	next := Next[M, Msg, None](a.p.Initial).Issue(a.p.Init...)
 	if !initial {
@@ -241,6 +241,10 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 
 // Run owns the native event pump and render clock until quit or cancellation.
 func Run[M, Msg any](parent context.Context, p Program[M, Msg]) error {
+	return run(parent, p, nil)
+}
+
+func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) error {
 	w, atlas, err := ui.OpenRenderer(p.Window.Title, p.Window.Width, p.Window.Height, p.Window.Renderer)
 	if err != nil {
 		return err
@@ -289,7 +293,17 @@ func Run[M, Msg any](parent context.Context, p Program[M, Msg]) error {
 			}
 		}
 		if changed || active || w.NeedsRedraw() {
+			before := time.Now()
 			if _, err = r.Present(""); err != nil {
+				return err
+			}
+			if test != nil {
+				test.report.Render = append(test.report.Render, time.Since(before))
+			}
+		}
+		if test != nil {
+			done, err := test.advance(r, a.input)
+			if done || err != nil {
 				return err
 			}
 		}

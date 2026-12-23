@@ -28,6 +28,7 @@ type scheduler[Msg any] struct {
 	waiting   map[slot][]Request
 	listeners map[slot]listener
 	next      uint64
+	tree      Tree
 	workers   sync.WaitGroup
 }
 
@@ -77,7 +78,7 @@ func (s *scheduler[Msg]) issue(c Command) {
 		return
 	}
 	s.next++
-	r := Request{Command: c, ID: s.next}
+	r := Request{Command: c, ID: s.next, Parent: s.tree.parents[c.Owner]}
 	if c.Policy == Queue && running > 0 || c.Policy == Parallel && running >= c.Limit {
 		s.waiting[key] = append(s.waiting[key], r)
 		return

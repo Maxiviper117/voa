@@ -32,6 +32,7 @@ type Command struct {
 
 // Request identifies one invocation, including retries of the same operation.
 type Request struct {
+	Parent Mount
 	Command
 	ID uint64
 }
