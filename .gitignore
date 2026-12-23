@@ -33,10 +33,5 @@ go.work.sum
 # .idea/
 # .vscode/
 
-/dist/windows/
-/dist/linux/
-/dist/windows-deps/
-/dist/windows-sdl3gpu/
-/dist/linux-sdl3gpu/
-/dist/bench-sdl2/
-/dist/bench-sdl3gpu/
+/artifacts/
+/dist/
