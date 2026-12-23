@@ -9,7 +9,8 @@ void voa_blend_close(void *p);
 int voa_blend_upload(void *p, int x, int y, int width, int height, const void *pixels);
 int voa_blend_begin(void *p);
 int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n, const int *indices, int count);
-int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *texture);
+typedef struct { Uint64 end, upload, draw, flush; } VoaBlendTimings;
+int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *texture, VoaBlendTimings *timings);
 #ifdef __cplusplus
 }
 #endif

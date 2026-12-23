@@ -20,6 +20,7 @@ import (
 func med(v []float64) float64 { sort.Float64s(v); return v[len(v)/2] }
 func main() {
 	out := flag.String("capture", "", "capture frames and report")
+	noCapture := flag.Bool("no-frame-capture", false, "skip PNG capture during the scripted benchmark")
 	software := flag.Bool("software", false, "use the SDL software renderer")
 	blend := flag.Bool("blend2d", false, "use the experimental Blend2D CPU renderer")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
@@ -78,7 +79,7 @@ func main() {
 		}
 		return pos
 	}
-	var times, prepare []float64
+	var times, prepare, rasterQueue, rasterEnd, upload, sdlDraw, sdlFlush, present []float64
 	bytes, presentBytes := 0, 0
 	frames := 0
 	geometry := 0
@@ -128,15 +129,21 @@ func main() {
 		if i >= 8 {
 			times = append(times, elapsed)
 			prepare = append(prepare, float64(st.Prepare)/float64(time.Microsecond))
+			rasterQueue = append(rasterQueue, float64(st.RasterQueue)/float64(time.Millisecond))
+			rasterEnd = append(rasterEnd, float64(st.RasterEnd)/float64(time.Millisecond))
+			upload = append(upload, float64(st.TextureUpload)/float64(time.Millisecond))
+			sdlDraw = append(sdlDraw, float64(st.SDLDraw)/float64(time.Millisecond))
+			sdlFlush = append(sdlFlush, float64(st.SDLFlush)/float64(time.Millisecond))
+			present = append(present, float64(st.Present)/float64(time.Millisecond))
 			bytes += st.UploadBytes
 			presentBytes += st.PresentationBytes
 			geometry = max(geometry, st.GeometryCalls)
 		}
-		if i%4 == 0 {
+		if !*noCapture && i%4 == 0 {
 			draw(filepath.Join(*out, "frames", fmt.Sprintf("%04d.png", frames)))
 			frames++
 		}
-		if i == 175 {
+		if !*noCapture && i == 175 {
 			draw(filepath.Join(*out, "motion-lab.png"))
 		}
 	}
@@ -156,6 +163,8 @@ func main() {
 		"timed_frames":                             len(times),
 		"motion_prepare_median_us":                 med(prepare),
 		"motion_frame_median_ms":                   med(times),
+		"present_median_ms":                        med(present),
+		"frame_captures_enabled":                   !*noCapture,
 		"motion_frame_p95_ms":                      times[int(.95*float64(len(times)-1))],
 		"motion_frame_atlas_upload_bytes":          bytes,
 		"motion_frame_cpu_presentation_bytes":      presentBytes,
@@ -170,6 +179,14 @@ func main() {
 		"retarget_preserved_position_and_velocity": interruption,
 		"flip_no_jump":                             flipChecked,
 		"pointer_snap":                             drag.Value(),
+	}
+	if *blend {
+		stages := map[string][]float64{"raster_queue": rasterQueue, "raster_context_end": rasterEnd,
+			"texture_upload": upload, "sdl_draw_queue": sdlDraw, "sdl_flush": sdlFlush, "present": present}
+		for name, samples := range stages {
+			report[name+"_median_ms"] = med(samples)
+			report[name+"_p95_ms"] = samples[int(.95*float64(len(samples)-1))]
+		}
 	}
 	b, e := json.MarshalIndent(report, "", "  ")
 	must(e)

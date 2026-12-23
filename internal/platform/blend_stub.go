@@ -23,4 +23,4 @@ func (*blendRenderer) close()                                          {}
 func (*blendRenderer) upload(int, int, int, int, unsafe.Pointer) error { panic("Blend2D disabled") }
 func (*blendRenderer) begin() error                                    { panic("Blend2D disabled") }
 func (*blendRenderer) draw(bool, []C.GPUVertex, []C.int) error         { panic("Blend2D disabled") }
-func (*blendRenderer) finish(*Window) error                            { panic("Blend2D disabled") }
+func (*blendRenderer) finish(*Window, *AtlasStats) error               { panic("Blend2D disabled") }

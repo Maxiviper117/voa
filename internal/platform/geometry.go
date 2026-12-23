@@ -44,9 +44,9 @@ func (a *AtlasRenderer) drawGeometry(texture *C.SDL_Texture, vertices []C.GPUVer
 	}
 	return nil
 }
-func (a *AtlasRenderer) finishGeometry() error {
+func (a *AtlasRenderer) finishGeometry(st *AtlasStats) error {
 	if a.blend.enabled() {
-		return a.blend.finish(a.w)
+		return a.blend.finish(a.w, st)
 	}
 	return nil
 }

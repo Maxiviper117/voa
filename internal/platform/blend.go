@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"fmt"
+	"time"
 	"unsafe"
 )
 
@@ -56,9 +57,16 @@ func (b *blendRenderer) draw(textured bool, v []C.GPUVertex, indices []C.int) er
 	}
 	return nil
 }
-func (b *blendRenderer) finish(w *Window) error {
-	if C.voa_blend_finish(b.handle, w.r, w.t) != 0 {
+func (b *blendRenderer) finish(w *Window, st *AtlasStats) error {
+	var timing C.VoaBlendTimings
+	if C.voa_blend_finish(b.handle, w.r, w.t, &timing) != 0 {
 		return fmt.Errorf("Blend2D presentation failed: %s", C.GoString(C.SDL_GetError()))
 	}
+	frequency := float64(C.SDL_GetPerformanceFrequency())
+	duration := func(ticks C.Uint64) time.Duration {
+		return time.Duration(float64(ticks) * float64(time.Second) / frequency)
+	}
+	st.RasterEnd, st.TextureUpload = duration(timing.end), duration(timing.upload)
+	st.SDLDraw, st.SDLFlush = duration(timing.draw), duration(timing.flush)
 	return nil
 }

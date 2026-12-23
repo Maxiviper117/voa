@@ -45,6 +45,7 @@ type AtlasStats struct {
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
 	CPUAtlasBytes, PresentationBytes                                               int
 	Layout, Prepare, Submit                                                        time.Duration
+	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present              time.Duration
 }
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
@@ -407,7 +408,10 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	if err := draw(a.tex, a.textured, a.texturedIndices); err != nil {
 		return a.stats, err
 	}
-	if err := a.finishGeometry(); err != nil {
+	if a.blend.enabled() {
+		a.stats.RasterQueue = time.Since(t)
+	}
+	if err := a.finishGeometry(&a.stats); err != nil {
 		return a.stats, err
 	}
 	if a.blend.enabled() {
@@ -427,9 +431,11 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 			return a.stats, fmt.Errorf("capture failed")
 		}
 	}
+	presentStart := time.Now()
 	if C.voa_present(a.w.r) != 0 {
 		return a.stats, sdlError("present")
 	}
+	a.stats.Present = time.Since(presentStart)
 	a.stats.Submit = time.Since(t)
 	return a.stats, nil
 }

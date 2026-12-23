@@ -104,6 +104,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		st.Prepare = start.elapsed()
 
+		rasterStart := motionClock(C.SDL_GetPerformanceCounter())
 		if err := a.beginGeometry(); err != nil {
 			return st, err
 		}
@@ -133,7 +134,10 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 				return st, err
 			}
 		}
-		if err := a.finishGeometry(); err != nil {
+		if a.blend.enabled() {
+			st.RasterQueue = rasterStart.elapsed()
+		}
+		if err := a.finishGeometry(&st); err != nil {
 			return st, err
 		}
 		if a.blend.enabled() {
@@ -154,9 +158,11 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			return st, fmt.Errorf("motion capture failed")
 		}
 	}
+	presentStart := motionClock(C.SDL_GetPerformanceCounter())
 	if C.voa_present(a.w.r) != 0 {
 		return st, sdlError("present")
 	}
+	st.Present = presentStart.elapsed()
 	st.Submit = start.elapsed() - st.Prepare
 	return st, nil
 }

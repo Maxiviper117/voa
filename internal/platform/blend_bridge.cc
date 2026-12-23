@@ -148,12 +148,24 @@ extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n,
     auto *b = static_cast<VoaBlend *>(p);
     return textured ? draw_text(b, v, idx, count) : draw_solids(b, v, idx, count);
 }
-extern "C" int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *texture) {
+extern "C" int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *texture, VoaBlendTimings *timings) {
     auto *b=static_cast<VoaBlend *>(p);
+    Uint64 start = SDL_GetPerformanceCounter();
     if (b->context.end() != BL_SUCCESS) return -1;
+    Uint64 now = SDL_GetPerformanceCounter();
+    timings->end = now - start;
+    start = now;
     BLImageData data{};
     if (b->frame.get_data(&data) != BL_SUCCESS || !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE) ||
-        !SDL_UpdateTexture(texture, nullptr, data.pixel_data, int(data.stride)) || !SDL_RenderClear(renderer) ||
-        !SDL_RenderTexture(renderer, texture, nullptr, nullptr)) return -1;
+        !SDL_UpdateTexture(texture, nullptr, data.pixel_data, int(data.stride))) return -1;
+    now = SDL_GetPerformanceCounter();
+    timings->upload = now - start;
+    start = now;
+    if (!SDL_RenderClear(renderer) || !SDL_RenderTexture(renderer, texture, nullptr, nullptr)) return -1;
+    now = SDL_GetPerformanceCounter();
+    timings->draw = now - start;
+    start = now;
+    if (!SDL_FlushRenderer(renderer)) return -1;
+    timings->flush = SDL_GetPerformanceCounter() - start;
     return 0;
 }

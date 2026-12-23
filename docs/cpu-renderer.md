@@ -154,3 +154,28 @@ Native renderer tests can keep the screenshots by setting
 `VOA_TEST_CAPTURE_DIR` to a different directory per run. Use
 `VOA_TEST_RENDERER=sdl2` without tags, `sdl3software` with `-tags=sdl3gpu`,
 `sdl3gpu` with that tag and lavapipe configured, or `blend2d` with both tags.
+
+## Baseline instrumentation (work in progress)
+
+The Motion Lab report can now separate Blend2D geometry submission (which can
+execute raster work synchronously or queue it), `BLContext::end` (including
+worker completion), the full-frame SDL texture update, SDL draw submission,
+explicit SDL renderer flush, and present. These are elapsed wall times, not
+CPU thread time, and the stages need not sum to the externally timed frame:
+scene/motion preparation and other overhead remain outside those categories.
+The explicit flush moves any SDL queued rendering out of present, so compare
+this instrumented baseline with the same instrumentation and driver settings.
+`-capture DIR -no-frame-capture` runs the same scripted 472 timed frames and
+writes the report without interleaved PNG encoding. The texture update still
+copies a fully initialized 1160×780×4 image each frame; no retained contents
+of an SDL locked texture are assumed.
+
+For the planned incremental path, [Lite XL's renderer documentation](https://lite-xl.com/developer-guide/advanced-topics/how-renderer-works/)
+describes replaying ordered commands for changed cells; its grid hashes
+commands, not pixels. [Vello's architecture](https://github.com/linebender/vello/blob/main/ARCHITECTURE.md)
+describes tiled sparse strips and explicit coverage near edges. The
+[ImGui software renderer](https://github.com/emilk/imgui_software_renderer/blob/master/src/imgui_sw.cpp)
+illustrates a general triangle and texture rasterizer with fixed-point edge
+arithmetic. These are design references, not evidence that Voa already
+implements their approaches. Incremental rendering, damage validation and
+comparative measurements remain to be implemented.
