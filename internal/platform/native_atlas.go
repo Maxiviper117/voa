@@ -42,11 +42,11 @@ type glyphRun struct {
 
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
-	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
-	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles                      int
-	Layout, Prepare, Submit                                                        time.Duration
-	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present              time.Duration
-	TileDamage, TileReplay, TileJoin, TileCopy                                     time.Duration
+	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls      int
+	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles, DirectRects, FullRepaint int
+	Layout, Prepare, Submit                                                             time.Duration
+	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present                   time.Duration
+	TileDamage, TileReplay, TileJoin, TileCopy                                          time.Duration
 }
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.

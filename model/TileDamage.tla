@@ -27,7 +27,10 @@ Dirty(t) ==
 Render == /\ image'=[t \in Tiles |-> IF Dirty(t) THEN Paint(t) ELSE image[t]]
           /\ prior'=[t \in Tiles |-> IF Dirty(t) THEN Key(t) ELSE prior[t]]
           /\ clean'=TRUE /\ valid'=TRUE /\ UNCHANGED <<back,front,shade,atlas,epoch>>
-Next == Change \/ Render
+FullRender == /\ image'=[t \in Tiles |-> Paint(t)]
+              /\ prior'=[t \in Tiles |-> Key(t)]
+              /\ clean'=TRUE /\ valid'=TRUE /\ UNCHANGED <<back,front,shade,atlas,epoch>>
+Next == Change \/ Render \/ FullRender
 Spec == Init /\ [][Next]_vars
 Correct == clean => \A t \in Tiles: image[t]=Paint(t)
 ====

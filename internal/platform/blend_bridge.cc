@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <new>
 #include <limits>
 #include <unordered_map>
@@ -48,7 +49,8 @@ struct VoaBlend {
     std::unordered_map<GlyphKey, BLImage, GlyphHash> glyphs;
     size_t glyph_bytes = 0;
     unsigned workers;
-    bool tiled = false, verify = false, valid = false;
+    bool tiled = false, verify = false, valid = false, direct = false;
+    int full_threshold = 70;
     int width = 0, height = 0;
     std::vector<TileCommand> previous, current;
     size_t current_count = 0;
@@ -59,6 +61,13 @@ static BLRgba32 color(const SDL_Vertex &v) { return BLRgba32(byte(v.color.r), by
 extern "C" void *voa_blend_open(int w, int h, int workers) {
     VoaBlend *b = new (std::nothrow) VoaBlend();
     if (!b) return nullptr;
+    const char *direct = std::getenv("VOA_TILE_DIRECT");
+    b->direct = direct && std::strcmp(direct,"1") == 0;
+    const char *threshold = std::getenv("VOA_TILE_FULL_THRESHOLD");
+    if (threshold) {
+        char *end=nullptr; long v=std::strtol(threshold,&end,10);
+        if (end!=threshold && *end=='\0' && v>=0 && v<=100) b->full_threshold=int(v);
+    }
     b->workers = unsigned(workers);
     b->width = w; b->height = h;
     if (b->frame.create(w, h, BL_FORMAT_PRGB32) != BL_SUCCESS) { delete b; return nullptr; }
@@ -226,6 +235,21 @@ static int replay(VoaBlend *b, const TileCommand &c) {
     return c.textured ? draw_text(b,c.vertices.data(),c.indices.data(),int(c.indices.size())) :
         draw_solids(b,c.vertices.data(),c.indices.data(),int(c.indices.size()));
 }
+// Direct fills are limited to a trailing run of opaque integer quads. Applying
+// them after Blend2D's join therefore preserves painter order without a flush
+// between operations. All other commands use the original renderer.
+static bool direct_rect(const TileCommand &c, SDL_Rect &r, uint32_t &pixel) {
+    if (c.textured || c.indices.size()!=6 || c.vertices.size()!=4 || c.indices[0]!=0 ||
+        c.indices[1]!=1 || c.indices[2]!=2 || c.indices[3]!=0 || c.indices[4]!=2 || c.indices[5]!=3) return false;
+    const auto &v=c.vertices;
+    double x0=v[0].position.x, y0=v[0].position.y, x1=v[2].position.x, y1=v[2].position.y;
+    if (v[0].color.a!=1 || x0!=v[3].position.x || x1!=v[1].position.x || y0!=v[1].position.y || y1!=v[3].position.y ||
+        x0>=x1 || y0>=y1 || std::floor(x0)!=x0 || std::floor(y0)!=y0 || std::floor(x1)!=x1 || std::floor(y1)!=y1 ||
+        x0 < -10000000 || y0 < -10000000 || x1 > 10000000 || y1 > 10000000) return false;
+    r=SDL_Rect{int(x0),int(y0),int(x1-x0),int(y1-y0)};
+    pixel=0xff000000u | (uint32_t(byte(v[0].color.r))<<16) | (uint32_t(byte(v[0].color.g))<<8) | byte(v[0].color.b);
+    return true;
+}
 static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty, VoaBlendTimings *timings) {
     const int tile=64, halo=8;
     Uint64 start=SDL_GetPerformanceCounter();
@@ -254,7 +278,10 @@ static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty, VoaBlendTiming
     timings->damage=SDL_GetPerformanceCounter()-start;
     if (dirty.empty()) return 0;
     BLContextCreateInfo info{}; info.thread_count=b->workers==1 ? 0 : b->workers;
-    bool full=!b->valid;
+    int64_t dirty_pixels=0;
+    for (const auto &r:dirty) dirty_pixels+=int64_t(r.w)*r.h;
+    bool full=!b->valid || (b->full_threshold<100 && dirty_pixels*100 >= int64_t(b->width)*b->height*b->full_threshold);
+    timings->full_repaint = full ? 1 : 0;
     if (!full && b->scratch.is_empty() && b->scratch.create(b->width,b->height,BL_FORMAT_PRGB32) != BL_SUCCESS) return -1;
     int x=0,y=0,right=b->width,bottom=b->height;
     if (!full) {
@@ -267,12 +294,36 @@ static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty, VoaBlendTiming
     start=SDL_GetPerformanceCounter();
     if (b->context.begin(target,info) != BL_SUCCESS || b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS ||
         b->context.clip_to_rect(BLRectI(x,y,right-x,bottom-y)) != BL_SUCCESS || b->context.clear_rect(BLRectI(x,y,right-x,bottom-y)) != BL_SUCCESS) return -1;
-    for (const auto &c:b->current) if (c.intersects(x,y,right-x,bottom-y) && replay(b,c)) return -1;
+    size_t suffix=b->current.size();
+    if (b->direct) {
+        SDL_Rect r{}; uint32_t pixel=0;
+        while (suffix>0 && direct_rect(b->current[suffix-1],r,pixel)) --suffix;
+    }
+    for (size_t i=0;i<suffix;++i) {
+        const auto &c=b->current[i];
+        if (c.intersects(x,y,right-x,bottom-y) && replay(b,c)) return -1;
+    }
     timings->replay=SDL_GetPerformanceCounter()-start;
     start=SDL_GetPerformanceCounter();
     if (b->context.end() != BL_SUCCESS) return -1;
     timings->join=SDL_GetPerformanceCounter()-start;
     start=SDL_GetPerformanceCounter();
+    if (suffix<b->current.size()) {
+        BLImageData pixels{};
+        if (target.make_mutable(&pixels) != BL_SUCCESS) return -1;
+        for (size_t i=suffix;i<b->current.size();++i) {
+            SDL_Rect r{}; uint32_t pixel=0;
+            if (!direct_rect(b->current[i],r,pixel)) return -1;
+            int left=std::max(x,r.x), top=std::max(y,r.y);
+            int rgt=std::min(right,r.x+r.w), bot=std::min(bottom,r.y+r.h);
+            if (left>=rgt || top>=bot) continue;
+            for (int row=top;row<bot;++row) {
+                auto *dst=reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(pixels.pixel_data)+row*pixels.stride);
+                std::fill(dst+left,dst+rgt,pixel);
+            }
+            ++timings->direct_rects;
+        }
+    }
     if (!full) {
         BLImageData src{},dst{};
         if (b->scratch.get_data(&src) != BL_SUCCESS || b->frame.make_mutable(&dst) != BL_SUCCESS) return -1;

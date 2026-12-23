@@ -92,7 +92,7 @@ func main() {
 	}
 	var times, prepare, rasterQueue, rasterEnd, upload, sdlDraw, sdlFlush, present []float64
 	var tileDamage, tileReplay, tileJoin, tileCopy []float64
-	bytes, presentBytes, dirtyPixels, dirtyTiles := 0, 0, 0, 0
+	bytes, presentBytes, dirtyPixels, dirtyTiles, directRects, fullRepaints := 0, 0, 0, 0, 0, 0
 	frames := 0
 	geometry := 0
 	var interruption bool
@@ -155,6 +155,8 @@ func main() {
 			presentBytes += st.PresentationBytes
 			dirtyPixels += st.DirtyPixels
 			dirtyTiles += st.DirtyTiles
+			directRects += st.DirectRects
+			fullRepaints += st.FullRepaint
 			geometry = max(geometry, st.GeometryCalls)
 		}
 		if !*noCapture && i%4 == 0 {
@@ -188,6 +190,8 @@ func main() {
 		"motion_frame_cpu_presentation_bytes":      presentBytes,
 		"dirty_pixels_total":                       dirtyPixels,
 		"dirty_tiles_total":                        dirtyTiles,
+		"direct_rects_total":                       directRects,
+		"full_repaints_total":                      fullRepaints,
 		"tiled":                                    *tiled,
 		"verify_tiles":                             *verify,
 		"scene_builds":                             app.builds,

@@ -233,7 +233,7 @@ halo and supported geometry have **not** been proven correct for all inputs;
 run the full-frame oracle for new workloads. The original implementation retained and
 replayed tiles serially, allocated command vectors, and did not have direct
 CPU glyph/rectangle compositing, a rounded-corner cache, a measured crossover
-or parallel tile compositing. These remain outstanding after batching, below. Unsupported geometry has the same error behavior
+or parallel tile compositing. The rectangle experiment below is a later addition; the other items remain outstanding. Unsupported geometry has the same error behavior
 as the existing Blend2D adapter, not a general fallback. It is not ready to
 replace the default backend.
 
@@ -317,8 +317,84 @@ completed once with 45 frames during the stall, 29 distinct positions, no
 atlas uploads, and passed its subsequent resize and stale-input checks. Three
 subsequent sequential runs passed with 38, 38 and 41 frames. These headless
 runs do not prove the threshold will always pass. The
-full-repaint oracle and native damage test remain required. Direct scalar/SIMD
-premultiplied compositing, cached rounded shapes, parallel independent tiles,
-allocation profiling, measured crossover and systematic caret, scroll,
-full-screen and resize timing remain future work; no conclusion on their
-benefits follows from the batching measurement.
+full-repaint oracle and native damage test remain required. The later
+rectangle and damage-sweep experiment is described below.
+
+## Direct rectangle and damage sweep decision
+
+The tiled adapter has an experimental scalar direct opaque-fill path for a
+trailing painter-order run of integer-aligned axis-aligned rectangles. After
+the Blend2D context joins, it writes packed opaque pixels into the target; it
+therefore does not reorder a rectangle ahead of any later glyph or shape.
+Unsupported, translucent, fractional and rotated shapes still use the existing
+Blend2D adapter. The test checks direct fills, overlapping rectangles, movement,
+translucent fallback and full-repaint pixel parity. This is not a general
+premultiplied-alpha compositor. `VOA_TILE_DIRECT=1` enables it; it is **off by
+default** because measurements below did not show a reliable benefit. No SIMD
+was added. On Motion Lab, no commands qualified for the trailing-run fast path.
+
+`cmd/tilebench` exercises the native scene renderer and presentation path with
+an idle frame, a blinking 2×20 caret, moving opaque rectangles, 30 visible text
+rows moving as a scroll proxy, and actual drawable recreation. It is synthetic:
+the scroll case is not the 1,000-row unified fixture. Each setting below used
+three sequential one-worker processes on the same Intel Xeon 8573C guest and
+SDL dummy driver, 1160×780, 10 warmup and 100 measured frames per case (10
+resize samples). Values are ranges of process medians in milliseconds; dirty
+percentages are measured tile pixels over full-frame pixels:
+
+| Case | Dirty area | Full Blend2D | Tiled, partial only | Tiled, adaptive | Adaptive with direct fill |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0% | 1.745–1.847 | 1.064–1.093 | 1.030–1.048 | 1.060–1.170 |
+| Caret | 0.5% | 1.646–1.760 | 1.070–1.173 | 1.018–1.114 | 1.053–1.165 |
+| 256 square | 11.3% | 1.740–1.780 | 1.212–1.283 | 1.154–1.295 | 1.282–1.400 |
+| 512 square | 36.7% | 1.780–1.810 | 1.709–1.782 | 1.650–1.722 | 1.880–2.041 |
+| 768 square | 71.7% | 1.866–1.889 | 2.284–2.559 | 1.945–2.276 | 2.612–2.855 |
+| Full damage | 100% | 1.976–2.004 | 2.738–2.806 | 2.157–2.362 | 2.921–3.165 |
+| Scroll proxy | 27.2% | 1.870–2.027 | 2.145–2.259 | 1.944–2.058 | 1.826–2.137 |
+| Resize | ~100% | 5.937–6.499 | 4.093–5.953 | 4.264–6.161 | 3.178–6.527 |
+
+The direct path executed 50 fills in each caret trial and 100 in each rectangle
+trial; it executed none in the scroll case. Its small-case timing ranges overlap
+and it was slower for large fills. The partial-only path's observed crossover
+against full Blend2D lies between 36.7% and 71.7% dirty area in this sweep.
+The tiled path therefore defaults to a conservative full backing-image repaint
+at 70% dirty area. The measured adaptive 71.7% and 100% cases improve on the
+partial-only cases, but remain slower than the separate full backend, and p95
+can still regress. This threshold is an experiment tied to this workload and
+host, not a universal optimum. `VOA_TILE_FULL_THRESHOLD=100` disables the
+crossover fallback for comparison; 0–99 selects a percentage. Uploads remain
+limited to damaged tiles, including after a full backing repaint.
+
+The 472-frame Motion Lab runs, one worker and three sequential trials, measured
+2.317–2.362 ms median for full Blend2D, 1.801–2.089 ms for adaptive tiles with
+direct fills off, and 1.969–2.204 ms with them enabled. There were zero direct
+fills in that workload, so that comparison does not measure fill performance.
+A separate oracle run compares every tiled frame byte-for-byte against a full
+repaint, and a separate 120-frame capture compares RGB against full Blend2D.
+The clipping halo remains an unproven limitation for arbitrary geometry; the
+adapter rejects unsupported mesh formats as before rather than providing a
+general fallback.
+
+Independent tile parallelism and a rounded-corner cache were not added: the
+prior two-worker Motion Lab trials did not show an advantage over one worker, and
+this sweep shows substantial fixed SDL flush and damage/recording costs, with
+no evidence yet that those additions would offset their complexity. Rounded
+shape costs and allocation counts have not been isolated, so this is a bounded
+engineering decision, not a claim that either technique cannot help elsewhere.
+Do not replace the default renderer based on this headless Linux experiment.
+
+```sh
+make build-tilebench BACKEND=blend2d
+SDL_VIDEODRIVER=dummy VOA_TILE_DIRECT=0 dist/linux-blend2d/bin/tilebench -mode full
+SDL_VIDEODRIVER=dummy VOA_TILE_DIRECT=0 VOA_TILE_FULL_THRESHOLD=100 dist/linux-blend2d/bin/tilebench
+SDL_VIDEODRIVER=dummy VOA_TILE_DIRECT=0 dist/linux-blend2d/bin/tilebench
+SDL_VIDEODRIVER=dummy VOA_TILE_DIRECT=1 dist/linux-blend2d/bin/tilebench
+SDL_VIDEODRIVER=dummy VOA_TILE_DIRECT=1 dist/linux-blend2d/bin/tilebench -verify -samples 3
+```
+
+With adaptive repaint and direct fills disabled, three final 1,000-row unified
+runs passed with 47, 51 and 44 stall frames (threshold 35), including subsequent
+resize and stale-input checks. The separate 1.2-second isolation run rendered
+138 frames with 125 distinct positions, 8.24 ms median and 12.45 ms p95 gaps.
+These are headless observations; earlier unbatched failures remain recorded
+above. The abstract TLA-ts model now also includes full repaint as an action.
