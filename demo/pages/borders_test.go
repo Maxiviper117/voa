@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
@@ -49,7 +50,7 @@ func TestNativeBorders(t *testing.T) {
 			}
 			root := page.Focus.Root
 			frame(root, filepath.Join(dir, backend.name+"-lab.png"))
-			checkHollowBorder(t, frame, filepath.Join(dir, backend.name+"-hollow.png"))
+			report := checkHollowBorder(t, frame, filepath.Join(dir, backend.name+"-hollow.png"))
 			var buttons []*ui.Node
 			var visit func(*ui.Node)
 			visit = func(n *ui.Node) {
@@ -101,7 +102,7 @@ func TestNativeBorders(t *testing.T) {
 				}
 				path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", backend.name, pct))
 				frame(fixture, path)
-				checkCorners(t, path, samples)
+				report.WorstCorner[pct] = checkCorners(t, path, samples)
 				var times []time.Duration
 				for i := 0; i < 65; i++ {
 					start := time.Now()
@@ -113,13 +114,26 @@ func TestNativeBorders(t *testing.T) {
 				slices.Sort(times)
 				t.Logf("%d%% frame wall p50 %v p95 %v", pct, times[29], times[56])
 			}
+			data, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, backend.name+".json"), data, 0644); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
 
+type borderReport struct {
+	CenterError, RingError int
+	WorstCorner            map[int]float64
+}
+
 // An inherited solid color cannot reproduce a sibling under a transparent
 // border. Check both halves of the opening, the stroke and the focus ring.
-func checkHollowBorder(t *testing.T, frame func(*ui.Node, string), path string) {
+func checkHollowBorder(t *testing.T, frame func(*ui.Node, string), path string) borderReport {
+	report := borderReport{WorstCorner: make(map[int]float64)}
 	stripe := ui.Box("")
 	stripe.Absolute = &ui.Rect{X: 40, Y: 0, W: 100, H: 100}
 	stripe.Style.BG = 0x123456
@@ -138,10 +152,18 @@ func checkHollowBorder(t *testing.T, frame func(*ui.Node, string), path string) 
 		{25, 30, 255}, {60, 30, 0x12}, {60, 10, 1}, {60, 8, 0xab}, {60, 7, 0x12},
 	} {
 		red, _, _, _ := img.At(sample.x, sample.y).RGBA()
-		if math.Abs(float64(int(red>>8)-sample.red)) > 2 {
+		delta := int(math.Abs(float64(int(red>>8) - sample.red)))
+		if sample.y == 30 {
+			report.CenterError = max(report.CenterError, delta)
+		}
+		if sample.y == 8 {
+			report.RingError = delta
+		}
+		if delta > 2 {
 			t.Errorf("(%d,%d) red=%d want %d", sample.x, sample.y, red>>8, sample.red)
 		}
 	}
+	return report
 }
 
 func readBorderCapture(t *testing.T, path string) image.Image {
@@ -158,7 +180,8 @@ func readBorderCapture(t *testing.T, path string) image.Image {
 	return img
 }
 
-func checkCorners(t *testing.T, path string, nodes []*ui.Node) {
+func checkCorners(t *testing.T, path string, nodes []*ui.Node) float64 {
+	var worst float64
 	img := readBorderCapture(t, path)
 	var sum float64
 	var count int
@@ -185,7 +208,11 @@ func checkCorners(t *testing.T, path string, nodes []*ui.Node) {
 				}
 				// Allow rasterizer rounding but reject a single visibly
 				// faceted corner even if the other three are accurate.
-				if count == startCount || (sum-startSum)/float64(count-startCount) > .04 {
+				if count == startCount {
+					t.Fatal("empty corner")
+				}
+				worst = max(worst, (sum-startSum)/float64(count-startCount))
+				if (sum-startSum)/float64(count-startCount) > .04 {
 					t.Errorf("%s corner (%g,%g) exceeds coverage tolerance", path, cx, cy)
 				}
 			}
@@ -195,6 +222,7 @@ func checkCorners(t *testing.T, path string, nodes []*ui.Node) {
 		t.Fatal("empty sample")
 	}
 	t.Logf("%s corner MAE %.4f", filepath.Base(path), sum/float64(count))
+	return worst
 }
 
 // Supersample the ideal annulus independently of mesh segmentation.

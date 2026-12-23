@@ -1,0 +1,77 @@
+"""Run a pinned AgNesse page against a fresh native Go capture."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[2]
+CACHE = ROOT / "artifacts/agnesse"
+PAGES = {"Borders": ("demo/pages", "TestNativeBorders", "VOA_BORDER_DIR", 24)}
+
+
+def pinned(name, url, digest):
+    path = CACHE / name
+    if not path.exists():
+        with urlopen(url, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"Download mismatch: {name}")
+        path.write_bytes(data)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Cache mismatch: {name}")
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("page", choices=PAGES)
+    parser.add_argument("--negative-control", action="store_true",
+                        help="Require one genuine wrong answer on the first CPU corner")
+    args = parser.parse_args()
+    package, test, variable, checks = PAGES[args.page]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    jar = pinned("agnesse-20261120-standalone.jar",
+                 "https://github.com/unclebob/agnesse/releases/download/20261120/agnesse-20261120-standalone.jar",
+                 "4bd31a6b27a9eb864aa7875ee18db4c4742dc38d470d49a158fcd0879c1c1529")
+    pinned("slim.py",
+           "https://raw.githubusercontent.com/unclebob/agnesse/26854c97c2a4f9b92915052eefc0ec64ac351399/slim/python/slim.py",
+           "8134c0bc68c6f44a24494b39720dcce3860bfaf2a143cffbf49f179a387769a9")
+    out = Path(tempfile.mkdtemp(prefix=args.page, dir=CACHE))
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env[variable] = str(out)
+    print(out, flush=True)
+    subprocess.run(["go", "test", "-tags=sdl3gpu,blend2d", "-count=1", "-run",
+                    "^" + test + "$", "./" + package], cwd=ROOT, env=env, check=True)
+    result = out / "results.json"
+    specs = out / "Specs"
+    specs.mkdir()
+    page = args.page + ".md"
+    source = (ROOT / package / "Specs" / page).read_text(encoding="utf-8")
+    if args.negative_control:
+        source = source.replace("<=0.04", "<=0.001", 1)
+    (specs / page).write_text(source, encoding="utf-8")
+    run = subprocess.run(["java", "-jar", str(jar), "-r", str(specs.relative_to(ROOT)), "-c",
+                          args.page + "?test", "-b", str(result)], cwd=ROOT, env=env)
+    report, = json.loads(result.read_text(encoding="utf-8"))["run"]["pages"]
+    counts = report["counts"]
+    print(counts)
+    wrong = int(args.negative_control)
+    if (report["path"] != args.page or counts["wrong"] != wrong
+            or counts["right"] != checks - wrong or counts["ignored"]
+            or counts["exceptions"] or counts["tableFailures"]
+            or run.returncode != wrong):
+        raise SystemExit("Unexpected acceptance results")
+    if args.negative_control:
+        failures = [(cell["row"], cell["column"], cell["expected"])
+                    for block in report["blocks"] for row in block["rows"]
+                    for cell in row["cells"] if cell["status"] == "fail"]
+        if failures != [(3, 3, "<=0.001")]:
+            raise SystemExit(f"Unexpected negative control failures: {failures}")
+
+
+if __name__ == "__main__":
+    main()
