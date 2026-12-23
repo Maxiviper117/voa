@@ -14,8 +14,11 @@ import (
 
 type blendRenderer struct{}
 
-func (*blendRenderer) enabled() bool { return false }
-func (*blendRenderer) workers() int  { return 0 }
+func (*blendRenderer) enabled() bool     { return false }
+func (*blendRenderer) workers() int      { return 0 }
+func (*blendRenderer) tiled() bool       { return false }
+func (*blendRenderer) verifyTiles() bool { return false }
+func (*blendRenderer) enableTiles(bool)  { panic("Blend2D disabled") }
 func (*blendRenderer) open(*Window, int) error {
 	return fmt.Errorf("Blend2D support requires the blend2d and sdl3gpu build tags")
 }

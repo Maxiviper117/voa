@@ -23,8 +23,13 @@ func main() {
 	noCapture := flag.Bool("no-frame-capture", false, "skip PNG capture during the scripted benchmark")
 	software := flag.Bool("software", false, "use the SDL software renderer")
 	blend := flag.Bool("blend2d", false, "use the experimental Blend2D CPU renderer")
+	tiled := flag.Bool("tiled", false, "use experimental retained Blend2D tiles")
+	verify := flag.Bool("verify-tiles", false, "compare each tiled frame with full repaint")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
 	flag.Parse()
+	if *tiled {
+		*blend = true
+	}
 	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, !*software && !*blend)
 	if err != nil {
 		log.Fatal(err)
@@ -36,7 +41,13 @@ func main() {
 	}
 	defer a.Close()
 	if *blend {
-		if err := a.UseBlend2D(*workers); err != nil {
+		var err error
+		if *tiled {
+			err = a.UseTiledBlend2D(*workers, *verify)
+		} else {
+			err = a.UseBlend2D(*workers)
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -80,7 +91,7 @@ func main() {
 		return pos
 	}
 	var times, prepare, rasterQueue, rasterEnd, upload, sdlDraw, sdlFlush, present []float64
-	bytes, presentBytes := 0, 0
+	bytes, presentBytes, dirtyPixels, dirtyTiles := 0, 0, 0, 0
 	frames := 0
 	geometry := 0
 	var interruption bool
@@ -137,6 +148,8 @@ func main() {
 			present = append(present, float64(st.Present)/float64(time.Millisecond))
 			bytes += st.UploadBytes
 			presentBytes += st.PresentationBytes
+			dirtyPixels += st.DirtyPixels
+			dirtyTiles += st.DirtyTiles
 			geometry = max(geometry, st.GeometryCalls)
 		}
 		if !*noCapture && i%4 == 0 {
@@ -168,6 +181,10 @@ func main() {
 		"motion_frame_p95_ms":                      times[int(.95*float64(len(times)-1))],
 		"motion_frame_atlas_upload_bytes":          bytes,
 		"motion_frame_cpu_presentation_bytes":      presentBytes,
+		"dirty_pixels_total":                       dirtyPixels,
+		"dirty_tiles_total":                        dirtyTiles,
+		"tiled":                                    *tiled,
+		"verify_tiles":                             *verify,
 		"scene_builds":                             app.builds,
 		"scene_revisions":                          l.Current.Revision,
 		"retained_layers":                          l.Reused,

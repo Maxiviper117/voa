@@ -43,7 +43,7 @@ type glyphRun struct {
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
-	CPUAtlasBytes, PresentationBytes                                               int
+	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles                      int
 	Layout, Prepare, Submit                                                        time.Duration
 	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present              time.Duration
 }
@@ -413,9 +413,6 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	}
 	if err := a.finishGeometry(&a.stats); err != nil {
 		return a.stats, err
-	}
-	if a.blend.enabled() {
-		a.stats.PresentationBytes = a.w.Width * a.w.Height * 4
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))

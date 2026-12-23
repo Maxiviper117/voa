@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <new>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -24,13 +26,31 @@ struct GlyphHash {
         return h;
     }
 };
+// A command is an immutable primitive, stored in painter order. Exact byte
+// comparisons avoid a hash collision turning into stale pixels.
+struct TileCommand {
+    bool textured;
+    std::vector<SDL_Vertex> vertices;
+    std::vector<int> indices;
+    float x0, y0, x1, y1;
+    bool intersects(int x, int y, int w, int h) const {
+        return x0 < x+w && x1 > x && y0 < y+h && y1 > y;
+    }
+    bool operator==(const TileCommand &o) const {
+        return textured == o.textured && indices == o.indices && vertices.size() == o.vertices.size() &&
+            std::memcmp(vertices.data(), o.vertices.data(), vertices.size()*sizeof(SDL_Vertex)) == 0;
+    }
+};
 struct VoaBlend {
-    BLImage frame;
+    BLImage frame, scratch;
     BLContext context;
     std::vector<uint8_t> atlas;
     std::unordered_map<GlyphKey, BLImage, GlyphHash> glyphs;
     size_t glyph_bytes = 0;
     unsigned workers;
+    bool tiled = false, verify = false, valid = false;
+    int width = 0, height = 0;
+    std::vector<TileCommand> previous, current;
     VoaBlend() : atlas(1024 * 1024, 0), workers(1) {}
 };
 static uint8_t byte(float f) { return uint8_t(std::clamp(int(std::lround(f * 255.0f)), 0, 255)); }
@@ -39,13 +59,18 @@ extern "C" void *voa_blend_open(int w, int h, int workers) {
     VoaBlend *b = new (std::nothrow) VoaBlend();
     if (!b) return nullptr;
     b->workers = unsigned(workers);
+    b->width = w; b->height = h;
     if (b->frame.create(w, h, BL_FORMAT_PRGB32) != BL_SUCCESS) { delete b; return nullptr; }
     return b;
 }
+extern "C" void voa_blend_set_tiled(void *p, int verify) { auto *b = static_cast<VoaBlend *>(p); b->tiled = true; b->verify = verify != 0; }
 extern "C" void voa_blend_close(void *p) { delete static_cast<VoaBlend *>(p); }
 extern "C" int voa_blend_upload(void *p, int x, int y, int w, int h, const void *src) {
     auto *b = static_cast<VoaBlend *>(p);
     if (!b || x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 1024 || y+h > 1024) return -1;
+    // Atlas coordinates may be reused; invalidate both tinted glyphs and the
+    // retained frame before new mask data becomes visible.
+    b->glyphs.clear(); b->glyph_bytes = 0; b->valid = false;
     const uint32_t *pixels = static_cast<const uint32_t *>(src);
     for (int row = 0; row < h; ++row)
         for (int col = 0; col < w; ++col)
@@ -54,6 +79,7 @@ extern "C" int voa_blend_upload(void *p, int x, int y, int w, int h, const void 
 }
 extern "C" int voa_blend_begin(void *p) {
     auto *b = static_cast<VoaBlend *>(p);
+    if (b->tiled) { b->current.clear(); return 0; }
     BLContextCreateInfo info{};
     info.thread_count = b->workers == 1 ? 0 : b->workers;
     if (b->context.begin(b->frame, info) != BL_SUCCESS) return -1;
@@ -80,7 +106,18 @@ static int draw_solids(VoaBlend *b, const SDL_Vertex *v, const int *indices, int
             if (indices[at-7] != base+1) return -1;
             used = at-pos;
         } else return -1;
-        if (b->context.fill_polygon(polygon.data(), polygon.size(), color(v[base])) != BL_SUCCESS) return -1;
+        // Integer, opaque, axis-aligned quads need no polygon edge rasterizer.
+        // Everything else keeps the original Blend2D polygon path.
+        bool rect = b->tiled && used == 6 && v[base].color.a == 1.0f &&
+            polygon[0].y == polygon[1].y && polygon[1].x == polygon[2].x &&
+            polygon[2].y == polygon[3].y && polygon[3].x == polygon[0].x &&
+            polygon[0].x < polygon[1].x && polygon[0].y < polygon[3].y &&
+            polygon[0].x >= 0 && polygon[0].y >= 0 && polygon[1].x <= b->width && polygon[3].y <= b->height;
+        for (const auto &p : polygon) rect = rect && std::floor(p.x)==p.x && std::floor(p.y)==p.y;
+        if (rect) {
+            BLRectI r(int(polygon[0].x),int(polygon[0].y),int(polygon[1].x-polygon[0].x),int(polygon[3].y-polygon[0].y));
+            if (b->context.fill_rect(r,color(v[base])) != BL_SUCCESS) return -1;
+        } else if (b->context.fill_polygon(polygon.data(), polygon.size(), color(v[base])) != BL_SUCCESS) return -1;
         pos += used;
     }
     return 0;
@@ -143,28 +180,137 @@ static int draw_text(VoaBlend *b, const SDL_Vertex *v, const int *idx, int count
     }
     return 0;
 }
+static int record_command(VoaBlend *b, bool textured, const SDL_Vertex *v, const int *idx, int count) {
+    int lo = idx[0], hi = idx[0];
+    for (int i=1; i<count; ++i) { lo=std::min(lo,idx[i]); hi=std::max(hi,idx[i]); }
+    TileCommand c{}; c.textured = textured;
+    c.vertices.assign(v+lo, v+hi+1);
+    c.indices.reserve(count);
+    c.x0 = c.y0 = std::numeric_limits<float>::infinity();
+    c.x1 = c.y1 = -std::numeric_limits<float>::infinity();
+    for (int i=0; i<count; ++i) {
+        c.indices.push_back(idx[i]-lo);
+        const auto &p = v[idx[i]].position;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) return -1;
+        c.x0=std::min(c.x0,p.x); c.y0=std::min(c.y0,p.y);
+        c.x1=std::max(c.x1,p.x); c.y1=std::max(c.y1,p.y);
+    }
+    // Include antialiased edges and conservative rounding at tile boundaries.
+    c.x0-=2; c.y0-=2; c.x1+=2; c.y1+=2;
+    b->current.push_back(std::move(c));
+    return 0;
+}
 extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n, const int *idx, int count) {
     for (int i=0; i<count; ++i) if (idx[i]<0 || idx[i]>=n) return -1;
     auto *b = static_cast<VoaBlend *>(p);
-    return textured ? draw_text(b, v, idx, count) : draw_solids(b, v, idx, count);
+    if (!b->tiled) return textured ? draw_text(b, v, idx, count) : draw_solids(b, v, idx, count);
+    int at = 0;
+    while (at < count) {
+        int size = 0, base = idx[at];
+        if (textured) size = 6;
+        else if (at+6 <= count && idx[at+1] == base+1 && idx[at+2] == base+2 && idx[at+3] == base) size=6;
+        else if (at+9 <= count && idx[at+1] == base+1 && idx[at+2] == base+3) {
+            int next=at;
+            do { if (next+9 > count || idx[next] != base) return -1; next+=9; }
+            while (idx[next-7] != base+1 && next < count);
+            if (idx[next-7] != base+1) return -1;
+            size=next-at;
+        } else return -1;
+        if (at+size>count || record_command(b,textured != 0,v,idx+at,size)) return -1;
+        at+=size;
+    }
+    return 0;
+}
+static bool tile_equal(const std::vector<TileCommand>& a, const std::vector<TileCommand>& b, int x, int y, int w, int h) {
+    size_t i=0,j=0;
+    for (;;) {
+        while (i<a.size() && !a[i].intersects(x,y,w,h)) ++i;
+        while (j<b.size() && !b[j].intersects(x,y,w,h)) ++j;
+        if (i==a.size() || j==b.size()) return i==a.size() && j==b.size();
+        if (!(a[i]==b[j])) return false;
+        ++i; ++j;
+    }
+}
+static int replay(VoaBlend *b, const TileCommand &c) {
+    return c.textured ? draw_text(b,c.vertices.data(),c.indices.data(),int(c.indices.size())) :
+        draw_solids(b,c.vertices.data(),c.indices.data(),int(c.indices.size()));
+}
+static int paint_tiles(VoaBlend *b, std::vector<SDL_Rect> &dirty) {
+    const int tile=64, halo=8;
+    for (int y=0; y<b->height; y+=tile) for (int x=0; x<b->width; x+=tile) {
+        SDL_Rect r{x,y,std::min(tile,b->width-x),std::min(tile,b->height-y)};
+        if (!b->valid || !tile_equal(b->previous,b->current,r.x,r.y,r.w,r.h)) dirty.push_back(r);
+    }
+    if (dirty.empty()) return 0;
+    BLContextCreateInfo info{}; info.thread_count=b->workers==1 ? 0 : b->workers;
+    if (!b->valid) {
+        if (b->context.begin(b->frame,info) != BL_SUCCESS || b->context.clear_all() != BL_SUCCESS ||
+            b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS) return -1;
+        for (const auto &c:b->current) if (replay(b,c)) return -1;
+        return b->context.end() == BL_SUCCESS ? 0 : -1;
+    }
+    if (b->scratch.is_empty() && b->scratch.create(b->width,b->height,BL_FORMAT_PRGB32) != BL_SUCCESS) return -1;
+    for (const auto &r:dirty) {
+        int x=std::max(0,r.x-halo), y=std::max(0,r.y-halo);
+        int right=std::min(b->width,r.x+r.w+halo), bottom=std::min(b->height,r.y+r.h+halo);
+        BLRectI clip(x,y,right-x,bottom-y);
+        if (b->context.begin(b->scratch,info) != BL_SUCCESS || b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS ||
+            b->context.clip_to_rect(clip) != BL_SUCCESS || b->context.clear_rect(clip) != BL_SUCCESS) return -1;
+        for (const auto &c:b->current) if (c.intersects(x,y,right-x,bottom-y) && replay(b,c)) return -1;
+        if (b->context.end() != BL_SUCCESS) return -1;
+        BLImageData src{},dst{};
+        if (b->scratch.get_data(&src) != BL_SUCCESS || b->frame.make_mutable(&dst) != BL_SUCCESS) return -1;
+        for (int row=0;row<r.h;++row)
+            std::memcpy(static_cast<uint8_t *>(dst.pixel_data)+(r.y+row)*dst.stride+r.x*4,
+                        static_cast<uint8_t *>(src.pixel_data)+(r.y+row)*src.stride+r.x*4,size_t(r.w)*4);
+    }
+    return 0;
+}
+static int verify_full(VoaBlend *b) {
+    BLImage reference;
+    if (reference.create(b->width,b->height,BL_FORMAT_PRGB32) != BL_SUCCESS) return -1;
+    if (b->context.begin(reference) != BL_SUCCESS || b->context.clear_all() != BL_SUCCESS ||
+        b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS) return -1;
+    for (const auto &c:b->current) if (replay(b,c)) return -1;
+    if (b->context.end() != BL_SUCCESS) return -1;
+    BLImageData a{},r{};
+    if (b->frame.get_data(&a) != BL_SUCCESS || reference.get_data(&r) != BL_SUCCESS) return -1;
+    for (int y=0; y<b->height; ++y)
+        if (std::memcmp(static_cast<uint8_t *>(a.pixel_data)+y*a.stride,static_cast<uint8_t *>(r.pixel_data)+y*r.stride,size_t(b->width)*4)) {
+            auto *aa = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(a.pixel_data)+y*a.stride);
+            auto *rr = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(r.pixel_data)+y*r.stride);
+            for (int x=0;x<b->width;++x) if (aa[x]!=rr[x]) { std::fprintf(stderr,"tile mismatch at %d,%d: %08x != %08x\n",x,y,aa[x],rr[x]); break; }
+            return -1;
+        }
+    return 0;
 }
 extern "C" int voa_blend_finish(void *p, SDL_Renderer *renderer, SDL_Texture *texture, VoaBlendTimings *timings) {
     auto *b=static_cast<VoaBlend *>(p);
     Uint64 start = SDL_GetPerformanceCounter();
-    if (b->context.end() != BL_SUCCESS) return -1;
+    std::vector<SDL_Rect> dirty;
+    if (b->tiled) {
+        if (paint_tiles(b,dirty)) { std::fprintf(stderr,"tile paint failed\n"); b->valid=false; return -1; }
+        if (b->verify && verify_full(b)) { b->valid=false; return -1; }
+    } else if (b->context.end() != BL_SUCCESS) return -1;
     Uint64 now = SDL_GetPerformanceCounter();
     timings->end = now - start;
     start = now;
     BLImageData data{};
-    if (b->frame.get_data(&data) != BL_SUCCESS || !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE) ||
-        !SDL_UpdateTexture(texture, nullptr, data.pixel_data, int(data.stride))) return -1;
-    now = SDL_GetPerformanceCounter();
-    timings->upload = now - start;
-    start = now;
+    if (b->frame.get_data(&data) != BL_SUCCESS || !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE)) return -1;
+    if (b->tiled) {
+        for (const auto &r:dirty) {
+            auto *pixels=static_cast<uint8_t *>(data.pixel_data)+r.y*data.stride+r.x*4;
+            if (!SDL_UpdateTexture(texture,&r,pixels,int(data.stride))) { b->valid=false; return -1; }
+            timings->dirty_pixels += r.w*r.h; timings->upload_bytes += r.w*r.h*4; ++timings->dirty_tiles;
+        }
+        b->previous.swap(b->current); b->valid=true;
+    } else {
+        if (!SDL_UpdateTexture(texture, nullptr, data.pixel_data, int(data.stride))) return -1;
+        timings->dirty_pixels=b->width*b->height; timings->upload_bytes=timings->dirty_pixels*4;
+    }
+    now = SDL_GetPerformanceCounter(); timings->upload = now - start; start = now;
     if (!SDL_RenderClear(renderer) || !SDL_RenderTexture(renderer, texture, nullptr, nullptr)) return -1;
-    now = SDL_GetPerformanceCounter();
-    timings->draw = now - start;
-    start = now;
+    now = SDL_GetPerformanceCounter(); timings->draw = now - start; start = now;
     if (!SDL_FlushRenderer(renderer)) return -1;
     timings->flush = SDL_GetPerformanceCounter() - start;
     return 0;

@@ -140,9 +140,6 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if err := a.finishGeometry(&st); err != nil {
 			return st, err
 		}
-		if a.blend.enabled() {
-			st.PresentationBytes = a.w.Width * a.w.Height * 4
-		}
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))

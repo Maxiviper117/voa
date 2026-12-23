@@ -17,12 +17,23 @@ import (
 )
 
 type blendRenderer struct {
-	handle unsafe.Pointer
-	count  int
+	handle            unsafe.Pointer
+	count             int
+	tiledMode, verify bool
 }
 
-func (b *blendRenderer) enabled() bool { return b.handle != nil }
-func (b *blendRenderer) workers() int  { return b.count }
+func (b *blendRenderer) enabled() bool     { return b.handle != nil }
+func (b *blendRenderer) workers() int      { return b.count }
+func (b *blendRenderer) tiled() bool       { return b.tiledMode }
+func (b *blendRenderer) verifyTiles() bool { return b.verify }
+func (b *blendRenderer) enableTiles(verify bool) {
+	b.tiledMode, b.verify = true, verify
+	var check C.int
+	if verify {
+		check = 1
+	}
+	C.voa_blend_set_tiled(b.handle, check)
+}
 func (b *blendRenderer) open(w *Window, workers int) error {
 	if b.enabled() {
 		return fmt.Errorf("Blend2D already selected")
@@ -68,5 +79,7 @@ func (b *blendRenderer) finish(w *Window, st *AtlasStats) error {
 	}
 	st.RasterEnd, st.TextureUpload = duration(timing.end), duration(timing.upload)
 	st.SDLDraw, st.SDLFlush = duration(timing.draw), duration(timing.flush)
+	st.DirtyPixels, st.DirtyTiles = int(timing.dirty_pixels), int(timing.dirty_tiles)
+	st.PresentationBytes = int(timing.upload_bytes)
 	return nil
 }

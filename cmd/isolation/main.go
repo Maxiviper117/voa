@@ -87,8 +87,13 @@ func main() {
 	probes := flag.Bool("probes", false, "capture five pixel probes during stall (separate run)")
 	software := flag.Bool("software", false, "use the SDL software renderer")
 	blend := flag.Bool("blend2d", false, "use the experimental Blend2D renderer")
+	tiled := flag.Bool("tiled", false, "use experimental retained Blend2D tiles")
+	verify := flag.Bool("verify-tiles", false, "compare each tiled frame with full repaint")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
 	flag.Parse()
+	if *tiled {
+		*blend = true
+	}
 	// Keep window, events, GL context and renderer on one OS thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -104,7 +109,13 @@ func main() {
 	}
 	defer atlas.Close()
 	if *blend {
-		if e := atlas.UseBlend2D(*workers); e != nil {
+		var e error
+		if *tiled {
+			e = atlas.UseTiledBlend2D(*workers, *verify)
+		} else {
+			e = atlas.UseBlend2D(*workers)
+		}
+		if e != nil {
 			log.Fatal(e)
 		}
 	}

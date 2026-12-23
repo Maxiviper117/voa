@@ -177,8 +177,8 @@ describes tiled sparse strips and explicit coverage near edges. The
 [ImGui software renderer](https://github.com/emilk/imgui_software_renderer/blob/master/src/imgui_sw.cpp)
 illustrates a general triangle and texture rasterizer with fixed-point edge
 arithmetic. These are design references, not evidence that Voa already
-implements their approaches. Incremental rendering, damage validation and
-comparative measurements remain to be implemented.
+implements their approaches. The retained-tile experiment and its remaining
+limitations are described below.
 
 A first instrumented baseline on this task's Linux cloud guest (Intel Xeon
 Platinum 8573C, five visible CPUs) used the pinned SDL 3.4.22 headless build,
@@ -211,4 +211,72 @@ for workers in 1 2; do
       -capture "dist/baseline/w${workers}-${trial}" -no-frame-capture
   done
 done
+```
+
+## Retained-tile experiment (incomplete)
+
+`-tiled` on Motion Lab, unified, or isolation selects an optional retained
+64×64 tile path; `-verify-tiles` additionally repaints the complete frame and
+compares all premultiplied bytes on every frame. Existing backend defaults do
+not change. The tile path records individual painter-ordered primitives and
+compares exact command sequences for every tile, considering both the old and
+new frame. Changed tiles replay their intersecting background and layers. It
+keeps a backing image, updates only changed texture rectangles using
+`SDL_UpdateTexture`, and forces a complete redraw after atlas uploads or
+recreating the drawable. It does not use `SDL_LockTexture`. Opaque,
+integer-aligned rectangles use Blend2D's rectangle operation; other supported
+geometry uses the existing Blend2D polygon and cached tinted-glyph blit paths.
+
+The scratch render has an eight-pixel halo because clipping exactly on the tile
+boundary changed Blend2D antialiasing by one channel value in Motion Lab. The
+halo and supported geometry have **not** been proven correct for all inputs;
+run the full-frame oracle for new workloads. This implementation retains and
+replays tiles serially, allocates command vectors, and does not yet have direct
+CPU glyph/rectangle compositing, a rounded-corner cache, a measured crossover
+or parallel tile compositing. Unsupported geometry has the same error behavior
+as the existing Blend2D adapter, not a general fallback. It is not ready to
+replace the default backend.
+
+On the same Intel Xeon Platinum 8573C guest, SDL dummy driver, 1160×780,
+three sequential capture-free processes per mode (eight warmup, 472 timed),
+the following ranges are per-trial medians and p95s, in milliseconds:
+
+| Mode | Workers | Median | p95 | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full Blend2D | 1 | 2.335–2.482 | 3.992–4.758 | 42,180–42,328 |
+| Full Blend2D | 2 | 2.121–2.281 | 3.329–5.436 | 42,424–42,740 |
+| Retained tiles | 1 | 3.816–4.484 | 5.845–15.407 | 43,620–43,876 |
+| Retained tiles | 2 | 4.197–4.722 | 7.267–8.076 | 44,292–44,408 |
+
+The full path uploaded 1,708,262,400 bytes across timed frames; tiles uploaded
+75,022,336 bytes (18,755,584 dirty pixels, about 4.39% of full-frame pixels).
+The one-worker tile render/replay median was 2.20–2.63 ms and texture update
+median 0.005 ms, versus full submission 1.07–1.17 ms and upload 0.287–0.296 ms.
+The tile experiment is slower despite the copy reduction; the 1 ms goal is not
+met. SDL flush and present still run each frame. The distinct timing stages in
+this path differ from full Blend2D: tile recording is in submission and tile
+comparison, scratch rendering and worker completion are in context end.
+
+The Motion Lab oracle passed all scripted frames, including rotation and
+opacity. A separate run compared 120 captured frames against the unmodified
+full Blend2D path: zero RGB pixels differed. The native tiled test additionally
+checks movement and old bounds, overlapping layers and z-order, deletion,
+rotation, atlas updates and resize. `model/verify-tiles.sh` checks a finite
+abstract damage model using tla-ts and confirms counterexamples for two
+intentionally broken damage rules; it is not a proof of the C++ implementation.
+The 1.2-second isolation fixture rendered 141 frames, 112 distinct positions,
+8.29 ms median and 10.37 ms p95 gaps. The 1,000-row unified fixture **failed**
+its minimum 35-frame stall threshold twice without verification (34 and 31
+frames); with verification it rendered 24. Its later resize checks therefore
+were not reached in that fixture. The standalone native resize test passed.
+
+Reproduce after setting the Blend2D/SDL paths shown earlier:
+
+```sh
+SDL_VIDEODRIVER=dummy VOA_TEST_RENDERER=blend2d go test -tags=sdl3gpu,blend2d -count=1 -v ./internal/platform
+PATH="/path/to/tla-ts/node_modules/.bin:$PATH" bash model/verify-tiles.sh
+make build-motionlab BACKEND=blend2d
+SDL_VIDEODRIVER=dummy dist/linux-blend2d/bin/motionlab -tiled -verify-tiles -capture dist/tile-verify -no-frame-capture
+# Omit -verify-tiles for timing; it does a complete extra repaint each frame.
+SDL_VIDEODRIVER=dummy dist/linux-blend2d/bin/motionlab -tiled -capture dist/tile-timing -no-frame-capture
 ```
