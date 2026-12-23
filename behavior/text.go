@@ -14,8 +14,13 @@ type InputHistory struct {
 	limit   int
 }
 
+// NewInputHistory creates a bounded history for submitted text.
 func NewInputHistory(limit int) *InputHistory { return &InputHistory{limit: limit} }
-func (h *InputHistory) Entries() []string     { return append([]string(nil), h.entries...) }
+
+// Entries returns the saved inputs in history order.
+func (h *InputHistory) Entries() []string { return append([]string(nil), h.entries...) }
+
+// Push records an input and reports whether it was added.
 func (h *InputHistory) Push(value string) bool {
 	if strings.TrimSpace(value) == "" {
 		h.Reset("")
@@ -32,7 +37,11 @@ func (h *InputHistory) Push(value string) bool {
 	h.Reset("")
 	return true
 }
+
+// Reset ends history navigation and sets the draft to restore.
 func (h *InputHistory) Reset(draft string) { h.cursor = len(h.entries); h.draft = draft }
+
+// Previous moves to an older entry while preserving the current draft.
 func (h *InputHistory) Previous(currentDraft string) (string, bool) {
 	if len(h.entries) == 0 || h.cursor <= 0 {
 		return currentDraft, false
@@ -43,6 +52,8 @@ func (h *InputHistory) Previous(currentDraft string) (string, bool) {
 	h.cursor--
 	return h.entries[h.cursor], true
 }
+
+// Next moves toward newer entries and eventually restores the draft.
 func (h *InputHistory) Next() (string, bool) {
 	if h.cursor >= len(h.entries) {
 		return h.draft, false
@@ -61,7 +72,10 @@ type TextKey struct {
 	Ctrl, Alt, Meta, Shift, Composing bool
 }
 
+// IsComposing reports whether a key event is part of text composition.
 func IsComposing(event TextKey) bool { return event.Composing }
+
+// IsTypeaheadKey reports whether a key can contribute to a typeahead query.
 func IsTypeaheadKey(event TextKey) bool {
 	if event.Ctrl || event.Alt || event.Meta || event.Composing || event.Text == "" {
 		return false
@@ -148,6 +162,8 @@ func PageLocale(scope, page, user string) string {
 // RuneRange indexes Unicode code points using half-open bounds. Consumers
 // that address UTF-8 bytes should translate rune offsets at the view boundary.
 type RuneRange struct{ Start, End int }
+
+// MatchSegment marks a run of text as matching or surrounding a query.
 type MatchSegment struct {
 	Text    string
 	Matched bool
@@ -218,10 +234,14 @@ func fuzzyPositions(query, text string) ([]int, int, bool) {
 	}
 	return best, bestScore, best != nil
 }
+
+// FuzzyScore scores a query against text and reports whether it matched.
 func FuzzyScore(query, text string) (int, bool) {
 	_, score, ok := fuzzyPositions(query, text)
 	return score, ok
 }
+
+// MatchRanges returns matched spans in rune coordinates.
 func MatchRanges(query, text string) []RuneRange {
 	pos, _, ok := fuzzyPositions(query, text)
 	if !ok || len(pos) == 0 {
@@ -237,6 +257,8 @@ func MatchRanges(query, text string) []RuneRange {
 	}
 	return out
 }
+
+// MatchSegments splits text into matched and unmatched runs for highlighting.
 func MatchSegments(query, text string) []MatchSegment {
 	r := []rune(text)
 	ranges := MatchRanges(query, text)

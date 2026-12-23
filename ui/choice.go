@@ -1,5 +1,6 @@
 package ui
 
+// ChoiceButton sets the shared selection to choice when the button is activated.
 func ChoiceButton(s *Scope, label, choice string, selection *Signal[string], opts ControlOptions) *Control {
 	c := ActionButton(s, label, func() { selection.Set(choice) }, opts)
 	c.semantics.Role = "tab"

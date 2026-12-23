@@ -8,6 +8,8 @@ import (
 
 // Classes styles semantic slots. Unknown slots or variants are rejected.
 type Classes map[string]string
+
+// ControlState captures the interaction flags used to select conditional classes.
 type ControlState struct{ Checked, Indeterminate, Disabled, Hover, FocusVisible, Open, Highlighted bool }
 
 func (s ControlState) has(v string) (bool, error) {
@@ -31,6 +33,7 @@ func (s ControlState) has(v string) (bool, error) {
 	}
 }
 
+// Styles combines theme, variant and instance classes with the unstyled option.
 type Styles struct {
 	Theme, Variant, Instance Classes
 	Unstyled                 bool

@@ -1,0 +1,12 @@
+//go:build !sdl3gpu && (linux || (windows && amd64))
+
+package platform
+
+type motionGPU struct{ dirty bool }
+
+func (*motionGPU) enabled(*Window) bool { return false }
+func (*motionGPU) invalidate()          {}
+func (*motionGPU) close()               {}
+func (*AtlasRenderer) drawGPU([]LayerPose, []vertexSpan, []vertexSpan, *AtlasStats, motionClock) error {
+	panic("SDL3 GPU disabled")
+}

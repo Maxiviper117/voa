@@ -1,5 +1,6 @@
 package ui
 
+// Radio binds one option in a group to a shared selection signal.
 func Radio(s *Scope, label string, value *Signal[string], choice string, opts ControlOptions) *Control {
 	dot := Box("")
 	shell := Box("")

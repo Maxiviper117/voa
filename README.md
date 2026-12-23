@@ -2,7 +2,29 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Voa is an experimental native Go UI framework. Windows amd64 and Linux share the SDL2 event loop and renderer, Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code.
+Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
+
+## Build and run demos with Make
+
+Install GNU Make and the native prerequisites for [Windows](#windows-amd64)
+or [Linux](#linux). Run these commands from the repository root.
+
+```sh
+make help                          # Show the detected OS and available demos
+make build                         # Build all demos
+make build-studio                  # Build just Studio
+make run                           # Build and launch the kitchen sink
+make run-behaviorlab               # Build and launch the behavior lab
+make run-typebench ARGS="-projects"
+make run DEMO=kitchen ARGS="-capture dist/kitchen-check"
+```
+
+Use `build-<name>` or `run-<name>` with any name from `make help`.
+Make reads `go env GOHOSTOS`. Linux builds go to `dist/linux/bin/`.
+On Windows, Make calls [the PowerShell build](windows/build.ps1) to put
+the selected executables and their DLLs in `dist/windows/bin/`. For a custom
+MSYS2 location, use `make build MSYS2=D:/msys64`. The PowerShell environment
+changes stay inside Make's child process.
 
 ## Windows amd64
 
@@ -90,6 +112,106 @@ The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
 board interface rather than a concrete `*ui.Board` so platform code does not
 import `ui`. Existing direct calls continue to work; code that assigns either
 method to a function value with an exact `*ui.Board` parameter must adapt it.
+
+## Experimental SDL3 GPU backend
+
+Use `BACKEND=sdl3gpu` with any Make build or run target. The `sdl3gpu` Go
+build tag selects a separate native adapter. Accelerated windows use
+[SDL_CreateGPURenderer](https://wiki.libsdl.org/SDL3/SDL_CreateGPURenderer)
+and require a working GPU device. Explicit software windows still use
+software rendering. Each executable links one SDL version.
+
+On Windows the existing build prerequisites suffice. Make downloads the
+checksum-pinned SDL 3.4.22 MinGW archive and packages `SDL3.dll` in
+`dist/windows-sdl3gpu/bin/`. For PowerShell use
+`./windows/build.ps1 -SDL3GPU -Demos motionlab`. Keep this distribution
+separate from `dist/windows/`.
+
+On Linux install SDL 3.4+ development files with `pkg-config` metadata
+and a Vulkan driver alongside the other graphics prerequisites. To build
+the tested SDL version locally on Ubuntu with X11, run the following
+from the repository root.
+
+```sh
+sudo apt install curl cmake ninja-build pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libvulkan1
+prefix="$HOME/.local/voa-sdl-3.4.22"
+work=$(mktemp -d)
+(
+  set -e
+  cd "$work"
+  curl -fLO https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+  echo '60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  SDL3-3.4.22.tar.gz' | sha256sum -c -
+  tar -xzf SDL3-3.4.22.tar.gz
+  cmake -G Ninja -S SDL3-3.4.22 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DSDL_WAYLAND=OFF
+  cmake --build build
+  cmake --install build
+)
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+Compare the same scripted workload on a graphical desktop. Linux puts the
+second executable in `dist/linux-sdl3gpu/bin/`.
+
+```sh
+make run-motionlab BACKEND=sdl2 ARGS="-capture dist/bench-sdl2"
+make run-motionlab BACKEND=sdl3gpu ARGS="-capture dist/bench-sdl3gpu"
+```
+
+Compare the two `motion-benchmark.json` reports and their PNGs. The GPU
+build should report renderer `gpu` and its device driver.
+Motion frames cache geometry in a GPU vertex buffer and pass translation,
+scale, rotation and opacity to a vertex shader. Scene or layer order changes
+rebuild the buffer. The GPU pass draws into a texture for SDL presentation
+and capture. SDL2 and explicit software windows retain CPU transforms.
+Compare `motion_prepare_median_us` for CPU preparation and
+`motion_frame_median_ms` and `motion_frame_p95_ms` for the whole draw
+including presentation. These timings exclude PNG capture.
+
+The SDL3 build embeds DXIL and SPIR-V from `internal/platform/shaders`.
+After editing `motion.hlsl`, regenerate both formats with Microsoft DirectX
+Shader Compiler v1.8.2505.1 using
+`./internal/platform/shaders/build.ps1 -Dxc path/to/dxc.exe`. Normal builds
+need no shader compiler.
+
+For native pixel and input regression tests, set
+`VOA_TEST_RENDERER=sdl3gpu` and run `go test -tags=sdl3gpu -count=1 ./internal/platform`
+in the configured build environment. For the baseline set
+`VOA_TEST_RENDERER=sdl2` and omit the tag.
+
+## Motion Lab
+
+Run `make run-motionlab` to drag the thumb, retarget a spring, play the
+staggered timeline or reorder the cards. The app thread owns the page,
+callbacks and gesture controllers. It publishes the initial tree and subsequent
+layout changes through the same serialized scene mailbox as `unified`.
+
+The render thread owns SDL, the atlas and each keyed layer's translation,
+scale and opacity tracks. It targets input against the last presented frame
+and sends timestamped batches to the app in order. While the app is busy,
+existing animations keep advancing. New gestures need an app response.
+The live loop uses the display refresh rate when available, falls back to a
+120 Hz budget and waits for input when idle.
+
+Run `make run-motionlab ARGS="-capture dist/motion-check"` to exercise the
+same threads with a deterministic 120 Hz clock. The capture writes frames and
+`motion-benchmark.json` with thread IDs, scene revisions, retained layer count,
+atlas uploads and draw timings. Draw timings exclude input and queue latency.
+
+## Composing demos
+
+Start with [the kitchen page](demo/pages/kitchen.go) or [the behavior lab](demo/pages/behavior.go).
+Each component is a Go function. The commands in `cmd/` own window setup, flags and capture scripts.
+
+- [Atoms](demo/atoms) apply shared text styles to Voa primitives.
+- [Molecules](demo/molecules) combine primitives into headings, rows and cards.
+- [Organisms](demo/organisms) build interactive panels and expose typed handles for fixtures.
+- [Templates](demo/templates) arrange panels and register their controls in visual order.
+- [Pages](demo/pages) connect state and callbacks to a complete view.
+
+To add a gallery panel, build it in `demo/organisms`, use `p.add(control)` where each
+control appears in the row, then place its `Panel` in the page's gallery. Keep popup
+and dialog controls in their own overlay scopes.
 
 ## License
 

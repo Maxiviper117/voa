@@ -1,5 +1,6 @@
 package ui
 
+// SelectControl pairs a selection trigger with the overlay containing its choices.
 type SelectControl struct {
 	*Control
 	Popup Overlay

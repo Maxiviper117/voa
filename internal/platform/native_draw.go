@@ -95,6 +95,8 @@ func draw(c *C.cairo_t, node *Node) {
 		draw(c, child)
 	}
 }
+
+// Present lays out and paints the tree and optionally saves a screenshot.
 func (n *Window) Present(root *Node, screenshot string) error {
 	root.Layout(Rect{X: 0, Y: 0, W: float64(n.Width), H: float64(n.Height)})
 	C.color(n.c, 0x020617)
@@ -102,17 +104,17 @@ func (n *Window) Present(root *Node, screenshot string) error {
 	C.cairo_fill(n.c)
 	draw(n.c, root)
 	C.cairo_surface_flush(n.surface)
-	if C.SDL_UpdateTexture(n.t, nil, unsafe.Pointer(C.cairo_image_surface_get_data(n.surface)), C.cairo_image_surface_get_stride(n.surface)) != 0 {
+	if C.voa_UpdateTexture(n.t, nil, unsafe.Pointer(C.cairo_image_surface_get_data(n.surface)), C.cairo_image_surface_get_stride(n.surface)) != 0 {
 		return sdlError("upload")
 	}
-	if C.SDL_RenderClear(n.r) != 0 || C.SDL_RenderCopy(n.r, n.t, nil, nil) != 0 {
+	if C.voa_RenderClear(n.r) != 0 || C.voa_RenderCopy(n.r, n.t, nil, nil) != 0 {
 		return sdlError("draw")
 	}
 	if screenshot != "" {
 		shot := C.cairo_image_surface_create(0, C.int(n.Width), C.int(n.Height))
 		defer C.cairo_surface_destroy(shot)
 		C.cairo_surface_flush(shot)
-		if C.SDL_RenderReadPixels(n.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(shot)), C.cairo_image_surface_get_stride(shot)) != 0 {
+		if C.voa_read_frame(n.r, C.int(n.Width), C.int(n.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(shot)), C.cairo_image_surface_get_stride(shot)) != 0 {
 			return sdlError("read rendered pixels")
 		}
 		C.cairo_surface_mark_dirty(shot)
@@ -122,9 +124,13 @@ func (n *Window) Present(root *Node, screenshot string) error {
 			return fmt.Errorf("unable to save screenshot")
 		}
 	}
-	C.SDL_RenderPresent(n.r)
+	if C.voa_present(n.r) != 0 {
+		return sdlError("present")
+	}
 	return nil
 }
+
+// ClickEvent injects a click at the named button for native integration checks.
 func (n *Window) ClickEvent(root *Node, button string) error {
 	b := root.Find(button)
 	if b == nil || !b.IsButton() {
@@ -144,6 +150,8 @@ func (n *Window) ClickEvent(root *Node, button string) error {
 	}
 	return fmt.Errorf("click event not received")
 }
+
+// Event waits for input and reports the event kind and whether the tree changed.
 func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	var x, y C.int
 	event := int(C.wait_event(&x, &y, C.int(timeout)))
@@ -153,19 +161,16 @@ func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	return event, false
 }
 
+// FrameStats records drawing costs and transferred bytes for a frame.
 type FrameStats struct {
 	Layout, Paint, Upload, Present time.Duration
 	Bytes                          int
 	Nodes                          int
 }
 
+// Backend returns the renderer and graphics device names.
 func (n *Window) Backend() (string, string) {
-	name := C.GoString(C.renderer_name(n.r))
-	gl := "not applicable"
-	if name == "opengl" || name == "opengles2" {
-		gl = C.GoString(C.gl_renderer())
-	}
-	return name, gl
+	return C.GoString(C.renderer_name(n.r)), C.GoString(C.device_name(n.r))
 }
 func countNodes(x *Node) int {
 	v := 1
@@ -174,6 +179,8 @@ func countNodes(x *Node) int {
 	}
 	return v
 }
+
+// Frame paints a full frame or the supplied dirty nodes and optionally captures it.
 func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (FrameStats, error) {
 	var st FrameStats
 	if !full && len(dirty) == 0 {
@@ -192,7 +199,7 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 		st.Paint = time.Since(start)
 		st.Nodes = countNodes(root)
 		start = time.Now()
-		if C.SDL_UpdateTexture(n.t, nil, unsafe.Pointer(C.cairo_image_surface_get_data(n.surface)), C.cairo_image_surface_get_stride(n.surface)) != 0 {
+		if C.voa_UpdateTexture(n.t, nil, unsafe.Pointer(C.cairo_image_surface_get_data(n.surface)), C.cairo_image_surface_get_stride(n.surface)) != 0 {
 			return st, sdlError("upload")
 		}
 		st.Upload = time.Since(start)
@@ -220,7 +227,7 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 			stride := int(C.cairo_image_surface_get_stride(n.surface))
 			buf := unsafe.Add(unsafe.Pointer(C.cairo_image_surface_get_data(n.surface)), y*stride+x*4)
 			rect := C.NativeRect{x: C.int(x), y: C.int(y), w: C.int(w), h: C.int(h)}
-			if C.SDL_UpdateTexture(n.t, unsafe.Pointer(&rect), buf, C.int(stride)) != 0 {
+			if C.voa_UpdateTexture(n.t, unsafe.Pointer(&rect), buf, C.int(stride)) != 0 {
 				return st, sdlError("partial upload")
 			}
 			st.Upload += time.Since(start)
@@ -228,7 +235,7 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 		}
 	}
 	start := time.Now()
-	if C.SDL_RenderClear(n.r) != 0 || C.SDL_RenderCopy(n.r, n.t, nil, nil) != 0 {
+	if C.voa_RenderClear(n.r) != 0 || C.voa_RenderCopy(n.r, n.t, nil, nil) != 0 {
 		return st, sdlError("compose")
 	}
 	// Persistent texture is copied each frame; no reliance on the invalidated backbuffer.
@@ -236,7 +243,7 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 		target := C.cairo_image_surface_create(0, C.int(n.Width), C.int(n.Height))
 		defer C.cairo_surface_destroy(target)
 		C.cairo_surface_flush(target)
-		if C.SDL_RenderReadPixels(n.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(target)), C.cairo_image_surface_get_stride(target)) != 0 {
+		if C.voa_read_frame(n.r, C.int(n.Width), C.int(n.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(target)), C.cairo_image_surface_get_stride(target)) != 0 {
 			return st, sdlError("read frame")
 		}
 		C.cairo_surface_mark_dirty(target)
@@ -246,11 +253,14 @@ func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (Frame
 			return st, fmt.Errorf("write PNG")
 		}
 	}
-	C.SDL_RenderPresent(n.r)
+	if C.voa_present(n.r) != 0 {
+		return st, sdlError("present")
+	}
 	st.Present = time.Since(start)
 	return st, nil
 }
 
+// Board defines the task editing operations used by the SDL event adapter.
 type Board interface {
 	BoardRoot() *Node
 	Input(string)
@@ -259,6 +269,7 @@ type Board interface {
 	MoveCaret(int)
 }
 
+// BoardEvent dispatches a native event to the task board and reports any change.
 func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
 	var x, y, key C.int
 	var text [32]C.char
@@ -286,6 +297,8 @@ func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
 	}
 	return event, false
 }
+
+// InjectBoard sends synthetic task input through the native event path.
 func (n *Window) InjectBoard(b Board, node *Node, txt string, key int) error {
 	status := C.int(0)
 	want := 0

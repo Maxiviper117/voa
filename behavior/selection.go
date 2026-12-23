@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+// SelectionModifiers specifies range extension and toggling for a selection gesture.
 type SelectionModifiers struct{ Shift, Toggle bool }
 
 // Selection owns selection membership keyed by application identity. Selecting
@@ -22,13 +23,20 @@ type Selection struct {
 	multiple bool
 }
 
+// NewSelection creates a single- or multiple-selection model for the items.
 func NewSelection(items []FocusItem, multiple bool) *Selection {
 	s := &Selection{multiple: multiple, selected: make(map[string]bool)}
 	s.SetItems(items)
 	return s
 }
-func (s *Selection) Anchor() string           { return s.anchor }
+
+// Anchor returns the starting key for range selection.
+func (s *Selection) Anchor() string { return s.anchor }
+
+// Contains reports whether key is selected.
 func (s *Selection) Contains(key string) bool { return s.selected[key] }
+
+// Keys returns the selected keys in item order.
 func (s *Selection) Keys() []string {
 	out := make([]string, 0, len(s.selected))
 	for _, item := range s.items {
@@ -38,6 +46,8 @@ func (s *Selection) Keys() []string {
 	}
 	return out
 }
+
+// SetItems reconciles the selection with a replacement item list.
 func (s *Selection) SetItems(items []FocusItem) {
 	s.items = cleanFocusItems(items)
 	s.index = make(map[string]int, len(s.items))
@@ -62,7 +72,11 @@ func (s *Selection) indexOf(key string) int {
 	}
 	return -1
 }
+
+// Clear removes the current selection and range anchor.
 func (s *Selection) Clear() { clear(s.selected); s.anchor = "" }
+
+// Set replaces the selection with eligible keys.
 func (s *Selection) Set(keys ...string) {
 	s.Clear()
 	for _, key := range keys {
@@ -77,6 +91,8 @@ func (s *Selection) Set(keys ...string) {
 		}
 	}
 }
+
+// SelectAll selects eligible items according to the selection mode.
 func (s *Selection) SelectAll() {
 	if !s.multiple {
 		return
@@ -87,6 +103,8 @@ func (s *Selection) SelectAll() {
 		}
 	}
 }
+
+// Select applies a selection gesture to key using the supplied modifiers.
 func (s *Selection) Select(key string, mods SelectionModifiers) bool {
 	i := s.indexOf(key)
 	if i < 0 || !s.items[i].Eligible() {
@@ -127,26 +145,40 @@ func (s *Selection) Select(key string, mods SelectionModifiers) bool {
 	return true
 }
 
+// Lasso tracks a rectangular selection and the keys selected before the drag.
 type Lasso struct {
 	start, current Point
 	active         bool
 	base           []string
 }
 
+// NewLasso creates an inactive rectangular selection gesture.
 func NewLasso() *Lasso { return &Lasso{} }
+
+// Begin records the drag origin and the selection to restore on cancellation.
 func (l *Lasso) Begin(start Point, existing []string) {
 	l.start, l.current, l.active = start, start, true
 	l.base = slices.Clone(existing)
 }
+
+// Move updates the opposite corner and returns the selection rectangle.
 func (l *Lasso) Move(p Point) Rect {
 	if l.active {
 		l.current = p
 	}
 	return l.Bounds()
 }
-func (l *Lasso) Bounds() Rect     { return NormalizeRect(l.start, l.current) }
-func (l *Lasso) Active() bool     { return l.active }
+
+// Bounds returns the normalized rectangle between the drag endpoints.
+func (l *Lasso) Bounds() Rect { return NormalizeRect(l.start, l.current) }
+
+// Active reports whether a selection drag is in progress.
+func (l *Lasso) Active() bool { return l.active }
+
+// Cancel ends the drag and returns the original selection.
 func (l *Lasso) Cancel() []string { l.active = false; return slices.Clone(l.base) }
+
+// End collects items within the gesture and optionally retains the original selection.
 func (l *Lasso) End(items []FocusItem, additive bool) []string {
 	x := l.Keys(items, additive)
 	l.active = false
@@ -181,18 +213,26 @@ func (l *Lasso) Keys(items []FocusItem, additive bool) []string {
 	return result
 }
 
+// CellRange describes a rectangular selection between two logical cells.
 type CellRange struct {
 	Anchor, Focus Cell
 	Valid         bool
 }
 
+// NewCellRange creates an inclusive range from anchor to focus.
 func NewCellRange(anchor, focus Cell) CellRange {
 	return CellRange{Anchor: anchor, Focus: focus, Valid: anchor.Row >= 0 && anchor.Col >= 0 && focus.Row >= 0 && focus.Col >= 0}
 }
+
+// Extend returns a range with the original anchor and a new focus.
 func (r CellRange) Extend(focus Cell) CellRange { return NewCellRange(r.Anchor, focus) }
+
+// MinMax returns the upper-left and lower-right corners regardless of drag direction.
 func (r CellRange) MinMax() (Cell, Cell) {
 	return Cell{min(r.Anchor.Row, r.Focus.Row), min(r.Anchor.Col, r.Focus.Col)}, Cell{max(r.Anchor.Row, r.Focus.Row), max(r.Anchor.Col, r.Focus.Col)}
 }
+
+// Contains reports whether a cell lies in the inclusive range.
 func (r CellRange) Contains(c Cell) bool {
 	if !r.Valid {
 		return false
@@ -200,6 +240,8 @@ func (r CellRange) Contains(c Cell) bool {
 	lo, hi := r.MinMax()
 	return lo.Row <= c.Row && c.Row <= hi.Row && lo.Col <= c.Col && c.Col <= hi.Col
 }
+
+// Count returns the number of cells covered by the range.
 func (r CellRange) Count() uint64 {
 	if !r.Valid {
 		return 0
@@ -280,6 +322,8 @@ func rangeDelta(from, other CellRange, fn func(Cell) bool) {
 		}
 	}
 }
+
+// CellRangeMessage formats the selected extent for an accessibility announcement.
 func CellRangeMessage(r CellRange) string {
 	if !r.Valid {
 		return "No cells selected"

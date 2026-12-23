@@ -4,8 +4,10 @@ import (
 	"fmt"
 )
 
+// PageSize limits the number of task rows shown at once.
 const PageSize = 10
 
+// TaskRow owns the signals and retained view for a task ID.
 type TaskRow struct {
 	ID                         int
 	Title                      *Signal[string]
@@ -13,6 +15,8 @@ type TaskRow struct {
 	Scope                      *Scope
 	Node, Input, Check, Status *Node
 }
+
+// Board manages the task collection, visible page, editing focus and repaint state.
 type Board struct {
 	Runtime          *Runtime
 	Root, List, Page *Node
@@ -26,6 +30,7 @@ type Board struct {
 	Built, Updates   int
 }
 
+// NewBoard creates a board populated with the requested number of tasks.
 func NewBoard(total int) *Board {
 	b := &Board{Runtime: NewRuntime(), Rows: map[int]*TaskRow{}, dirty: map[int]bool{}}
 	titles := []string{"Design signals lifecycle", "Add retained native view tree", "Verify keyed list reconciliation", "Measure dirty rectangle uploads", "Implement keyboard focus", "Test cancellation and cleanup", "Design GPU composition path", "Build utility class parser", "Capture real native screen", "Write regression tests"}
@@ -48,6 +53,8 @@ func NewBoard(total int) *Board {
 	b.Rebuild()
 	return b
 }
+
+// Add creates a task with the supplied ID, title and completion state.
 func (b *Board) Add(id int, title string, done bool) {
 	if b.Rows[id] != nil {
 		panic("duplicate task")
@@ -97,6 +104,8 @@ func (b *Board) candidates() []int {
 	}
 	return ids
 }
+
+// Rebuild recomputes the visible page using the current filter and offset.
 func (b *Board) Rebuild() {
 	ids := b.candidates()
 	if b.Offset < 0 {
@@ -124,8 +133,14 @@ func (b *Board) Rebuild() {
 	b.Page.Label = fmt.Sprintf("%d-%d of %d tasks", start, min(b.Offset+PageSize, len(ids)), len(ids))
 	b.structural = true
 }
+
+// Filter switches between open tasks and all tasks and resets the scroll offset.
 func (b *Board) Filter(open bool) { b.OpenOnly = open; b.Offset = 0; b.Rebuild() }
-func (b *Board) Scroll(step int)  { b.Offset += step; b.Rebuild() }
+
+// Scroll moves the visible window by a relative row count.
+func (b *Board) Scroll(step int) { b.Offset += step; b.Rebuild() }
+
+// SetFocus selects a task for text editing by ID.
 func (b *Board) SetFocus(id int) {
 	if id != 0 && b.Rows[id] == nil {
 		return
@@ -145,6 +160,8 @@ func (b *Board) SetFocus(id int) {
 		b.dirty[id] = true
 	}
 }
+
+// Input inserts text at the focused task's caret.
 func (b *Board) Input(text string) {
 	if r := b.Rows[b.Focus]; r != nil {
 		orig, insert := []rune(r.Title.Peek()), []rune(text)
@@ -159,6 +176,8 @@ func (b *Board) Input(text string) {
 		r.Title.Set(string(result))
 	}
 }
+
+// Backspace deletes text immediately before the focused caret.
 func (b *Board) Backspace() {
 	if r := b.Rows[b.Focus]; r != nil {
 		orig := []rune(r.Title.Peek())
@@ -169,12 +188,16 @@ func (b *Board) Backspace() {
 		}
 	}
 }
+
+// MoveCaret moves the insertion point within the focused title.
 func (b *Board) MoveCaret(delta int) {
 	if r := b.Rows[b.Focus]; r != nil {
 		r.Input.Caret = max(0, min(r.Input.Caret+delta, len([]rune(r.Title.Peek()))))
 		b.dirty[r.ID] = true
 	}
 }
+
+// Tab cycles editing focus through the visible tasks.
 func (b *Board) Tab() {
 	if len(b.Visible) == 0 {
 		return
@@ -187,6 +210,8 @@ func (b *Board) Tab() {
 	}
 	b.SetFocus(b.Visible[0])
 }
+
+// Toggle changes the completion state of a task.
 func (b *Board) Toggle(id int) {
 	if r := b.Rows[id]; r != nil {
 		r.Done.Set(!r.Done.Peek())
@@ -195,6 +220,8 @@ func (b *Board) Toggle(id int) {
 		}
 	}
 }
+
+// Remove deletes a task and releases its row bindings.
 func (b *Board) Remove(id int) {
 	if r := b.Rows[id]; r != nil {
 		if b.Focus == id {
@@ -212,6 +239,8 @@ func (b *Board) Remove(id int) {
 		b.Rebuild()
 	}
 }
+
+// Damage returns and clears the full-redraw flag and dirty visible nodes.
 func (b *Board) Damage() (bool, []*Node) {
 	var nodes []*Node
 	for _, id := range b.Visible {
@@ -224,11 +253,15 @@ func (b *Board) Damage() (bool, []*Node) {
 	b.dirty = map[int]bool{}
 	return full, nodes
 }
+
+// Close disposes the board and its task row scopes.
 func (b *Board) Close() {
 	for _, r := range b.Rows {
 		r.Scope.Dispose()
 	}
 }
+
+// Move repositions a task in the ordered collection.
 func (b *Board) Move(id, index int) {
 	if index < 0 || index >= len(b.Order) {
 		return

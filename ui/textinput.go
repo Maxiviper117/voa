@@ -1,5 +1,6 @@
 package ui
 
+// TextInput binds a single-line editor to a string signal.
 func TextInput(s *Scope, label string, value *Signal[string], opts ControlOptions) *Control {
 	n := makeNode("input", "", "")
 	c := &Control{Root: n, semantics: Semantics{Role: "textbox", Name: label}}

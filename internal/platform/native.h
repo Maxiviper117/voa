@@ -5,29 +5,11 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-typedef struct SDL_Window SDL_Window;
-typedef struct SDL_Renderer SDL_Renderer;
-typedef struct SDL_Texture SDL_Texture;
-typedef union { uint32_t type; unsigned char padding[56]; uint64_t align; } SDL_Event;
-typedef struct { uint32_t type,timestamp,windowID,which; uint8_t button,state,clicks,padding1; int32_t x,y; } MouseButton;
-int SDL_Init(uint32_t);
-void SDL_Quit(void);
-const char* SDL_GetError(void);
-SDL_Window* SDL_CreateWindow(const char*,int,int,int,int,uint32_t);
-void SDL_DestroyWindow(SDL_Window*);
-SDL_Renderer* SDL_CreateRenderer(SDL_Window*,int,uint32_t);
-void SDL_DestroyRenderer(SDL_Renderer*);
-SDL_Texture* SDL_CreateTexture(SDL_Renderer*,uint32_t,int,int,int);
-void SDL_DestroyTexture(SDL_Texture*);
-int SDL_UpdateTexture(SDL_Texture*,const void*,const void*,int);
-int SDL_RenderClear(SDL_Renderer*);
-int SDL_RenderCopy(SDL_Renderer*,SDL_Texture*,const void*,const void*);
-int SDL_RenderReadPixels(SDL_Renderer*,const void*,uint32_t,void*,int);
-void SDL_RenderPresent(SDL_Renderer*);
-int SDL_PollEvent(SDL_Event*);
-int SDL_PushEvent(SDL_Event*);
-int SDL_WaitEventTimeout(SDL_Event*,int);
-uint32_t SDL_GetWindowID(SDL_Window*);
+#ifdef VOA_SDL3_GPU
+#include "native_sdl3.h"
+#else
+#include "native_sdl2.h"
+#endif
 
 typedef struct _cairo cairo_t;
 typedef struct _cairo_surface cairo_surface_t;
@@ -90,66 +72,9 @@ static void roundrect(cairo_t*c,double x,double y,double w,double h,double r){
  cairo_arc(c,x+r,y+r,r,3.14159265359,4.71238898038);
  cairo_close_path(c);
 }
-static int wait_event(int *x,int*y,int timeout){
- SDL_Event e;
- if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
- if(e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return 2;}}
- return 3;
-}
-static int push_click(SDL_Window*w,int x,int y){
- SDL_Event e;memset(&e,0,sizeof(e));MouseButton b;memset(&b,0,sizeof(b));
- b.type=0x402;b.windowID=SDL_GetWindowID(w);b.button=1;b.x=x;b.y=y;
- memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
-}
-
-typedef struct { int x,y,w,h; } NativeRect;
-typedef struct { const char *name; uint32_t flags,num_texture_formats,texture_formats[16]; int max_texture_width,max_texture_height; } RendererInfo;
-int SDL_GetRendererInfo(SDL_Renderer *,RendererInfo *);
-void* SDL_GL_GetProcAddress(const char*);
-void SDL_StartTextInput(void);
-void SDL_StopTextInput(void);
 void cairo_save(cairo_t*);
 void cairo_restore(cairo_t*);
 void cairo_clip(cairo_t*);
-static const char* renderer_name(SDL_Renderer*r){RendererInfo i;if(SDL_GetRendererInfo(r,&i))return "unknown";return i.name;}
-static const char* gl_renderer(void){
- typedef const unsigned char* (*GetString)(unsigned int);
- GetString get=(GetString)SDL_GL_GetProcAddress("glGetString");
- if(!get)return "unavailable";
- const unsigned char *v=get(0x1F01);return v?(const char*)v:"unavailable";
-}
-typedef struct { uint32_t type,timestamp,windowID; char text[32]; } TextEvent;
-typedef struct { uint32_t type,timestamp,windowID; uint8_t state,repeat,pad2,pad3; int32_t scancode,keycode; uint16_t mod; uint32_t unused; } KeyEvent;
-static int push_text(SDL_Window*w,const char*text){
- SDL_Event e;memset(&e,0,sizeof(e));TextEvent b;memset(&b,0,sizeof(b));b.type=0x303;b.windowID=SDL_GetWindowID(w);strncpy(b.text,text,31);memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
-}
-static int push_key(SDL_Window*w,int key){
- SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
-}
-static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
- SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
- if(e.type==0x400){memcpy(x,e.padding+20,4);memcpy(y,e.padding+24,4);return 6;}
- if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
- if(e.type==0x200 && e.padding[12]==13)return 8;
- if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
- if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;*mod=b.mod;*repeat=b.repeat;return 5;}
- return 3;
-}
-static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
- SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;b.mod=mod;b.repeat=repeat;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
-}
-static int wait_board(int*x,int*y,int*key,char*text,int timeout){
- SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
- if(e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return 2;}}
- if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
- if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;return 5;}
- return 3;
-}
-
-
 typedef struct _cairo_scaled_font cairo_scaled_font_t;
 typedef struct {unsigned long index; double x,y;} CairoGlyph;
 typedef struct {double ascent,descent,height,max_x_advance,max_y_advance;} FontExtents;
@@ -224,12 +149,6 @@ static void icon_path(cairo_t*c,const char*name,double x,double y,double size,ui
 static Mask raster_icon(const char*name,int size){
  cairo_surface_t*s=cairo_image_surface_create(0,size,size);cairo_t*c=cairo_create(s);icon_path(c,name,0,0,size,0xffffff);Mask m=surface_mask(s,size,size,0,0);cairo_destroy(c);cairo_surface_destroy(s);return m;
 }
-typedef struct {float x,y;} FPoint;
-typedef struct {uint8_t r,g,b,a;} VertexColor;
-typedef struct {FPoint position;VertexColor color;FPoint tex_coord;} GPUVertex;
-int SDL_SetTextureBlendMode(SDL_Texture*,int);
-int SDL_SetRenderDrawBlendMode(SDL_Renderer*,int);
-int SDL_RenderGeometry(SDL_Renderer*,SDL_Texture*,const GPUVertex*,int,const int*,int);
 
 
 typedef struct _RsvgHandle RsvgHandle;
@@ -252,27 +171,6 @@ static void svg_draw(cairo_t*c,const char*data,int size,double x,double y,uint32
  cairo_surface_t*s=svg_surface(data,size);if(!s)return;color(c,rgb);cairo_mask_surface(c,s,x,y);cairo_surface_destroy(s);
 }
 
-
-typedef struct {uint32_t type,timestamp,windowID,which,state;int32_t x,y,xrel,yrel;} MotionMouse;
-static int wait_pointer(int*x,int*y,int timeout){
- SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
- if(e.type==0x100)return 1;
- if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?2:4;}}
- if(e.type==0x400){MotionMouse b;memcpy(&b,&e,sizeof(b));*x=b.x;*y=b.y;return 3;}
- return 5;
-}
-static int push_pointer(SDL_Window*w,int kind,int x,int y){
- SDL_Event e;memset(&e,0,sizeof(e));
- if(kind==3){MotionMouse b;memset(&b,0,sizeof(b));b.type=0x400;b.windowID=SDL_GetWindowID(w);b.state=1;b.x=x;b.y=y;memcpy(&e,&b,sizeof(b));}
- else{MouseButton b;memset(&b,0,sizeof(b));b.type=kind==2?0x401:0x402;b.windowID=SDL_GetWindowID(w);b.button=1;b.x=x;b.y=y;memcpy(&e,&b,sizeof(b));}
- return SDL_PushEvent(&e);
-}
-
-
-void SDL_SetWindowSize(SDL_Window*,int,int);
-void SDL_GetWindowSize(SDL_Window*,int*,int*);
-int SDL_GetRendererOutputSize(SDL_Renderer*,int*,int*);
-void SDL_PumpEvents(void);
 
 
 #endif

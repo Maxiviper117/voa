@@ -17,6 +17,7 @@ type FocusItem struct {
 	Disabled, Hidden bool
 }
 
+// Eligible reports whether the item can receive focus.
 func (i FocusItem) Eligible() bool { return i.Key != "" && !i.Disabled && !i.Hidden }
 
 func focusIndex(items []FocusItem, key string) int {
@@ -69,12 +70,14 @@ func KeepFocus(before, after []FocusItem, previous string) string {
 	return FocusRecovery(before, after, previous)
 }
 
+// RovingFocus maintains one tab stop among a group of items.
 type RovingFocus struct {
 	items   []FocusItem
 	current string
 	wrap    bool
 }
 
+// NewRovingFocus chooses an eligible starting item and configures wraparound.
 func NewRovingFocus(items []FocusItem, initial string, wrap bool) *RovingFocus {
 	f := &RovingFocus{wrap: wrap}
 	f.items = cleanFocusItems(items)
@@ -82,10 +85,16 @@ func NewRovingFocus(items []FocusItem, initial string, wrap bool) *RovingFocus {
 	return f
 }
 
-func (f *RovingFocus) Current() string         { return f.current }
-func (f *RovingFocus) Items() []FocusItem      { return slices.Clone(f.items) }
+// Current returns the key of the focused item.
+func (f *RovingFocus) Current() string { return f.current }
+
+// Items returns the items in navigation order.
+func (f *RovingFocus) Items() []FocusItem { return slices.Clone(f.items) }
+
+// TabStop reports whether key is the group's active tab stop.
 func (f *RovingFocus) TabStop(key string) bool { return key != "" && key == f.current }
 
+// SetItems replaces the group and reconciles the current focus.
 func (f *RovingFocus) SetItems(items []FocusItem) string {
 	prev := f.items
 	f.items = cleanFocusItems(items)
@@ -93,6 +102,7 @@ func (f *RovingFocus) SetItems(items []FocusItem) string {
 	return f.current
 }
 
+// Set moves focus to key if it is eligible.
 func (f *RovingFocus) Set(key string) bool {
 	if i := focusIndex(f.items, key); i < 0 || !f.items[i].Eligible() {
 		return false
@@ -101,6 +111,7 @@ func (f *RovingFocus) Set(key string) bool {
 	return true
 }
 
+// First focuses the first eligible item.
 func (f *RovingFocus) First() string {
 	for _, item := range f.items {
 		if item.Eligible() {
@@ -111,6 +122,7 @@ func (f *RovingFocus) First() string {
 	return f.current
 }
 
+// Last focuses the last eligible item.
 func (f *RovingFocus) Last() string {
 	for i := len(f.items) - 1; i >= 0; i-- {
 		if f.items[i].Eligible() {
@@ -159,8 +171,10 @@ func (f *RovingFocus) Move(delta int) string {
 	return f.current
 }
 
+// FocusDirection specifies an axis and direction for keyboard navigation.
 type FocusDirection uint8
 
+// Focus directions describe movement in screen coordinates.
 const (
 	FocusLeft FocusDirection = iota + 1
 	FocusRight
@@ -213,6 +227,7 @@ func NearestInDirection(origin Rect, items []FocusItem, direction FocusDirection
 	return bestKey
 }
 
+// SpatialMove chooses a focus target by its position relative to the current item.
 func SpatialMove(items []FocusItem, current string, direction FocusDirection) string {
 	i := focusIndex(items, current)
 	if i < 0 || !items[i].Eligible() {
@@ -224,24 +239,31 @@ func SpatialMove(items []FocusItem, current string, direction FocusDirection) st
 	return current
 }
 
+// SpatialMove moves the tab stop to a spatial neighbor.
 func (f *RovingFocus) SpatialMove(direction FocusDirection) string {
 	f.current = SpatialMove(f.items, f.current, direction)
 	return f.current
 }
 
+// Typeahead accumulates a timed prefix for keyboard navigation.
 type Typeahead struct {
 	timeout time.Duration
 	query   string
 	last    time.Time
 }
 
+// NewTypeahead configures the delay after which a new prefix begins.
 func NewTypeahead(timeout time.Duration) *Typeahead {
 	if timeout <= 0 {
 		timeout = 700 * time.Millisecond
 	}
 	return &Typeahead{timeout: timeout}
 }
-func (t *Typeahead) Reset()        { t.query = ""; t.last = time.Time{} }
+
+// Reset clears the accumulated prefix.
+func (t *Typeahead) Reset() { t.query = ""; t.last = time.Time{} }
+
+// Query returns the current search prefix.
 func (t *Typeahead) Query() string { return t.query }
 
 // Push takes committed text, not keycodes or IME updates. The caller supplies
@@ -287,12 +309,14 @@ func (t *Typeahead) Push(text string, at time.Time, items []FocusItem, current s
 	return current
 }
 
-// GridFocus operates on logical cells, including ones not currently rendered.
-// The caller may map returned cells to stable row/column IDs and scroll them into view.
+// Cell identifies a logical row and column.
 type Cell struct{ Row, Col int }
 
+// InvalidCell represents the absence of an eligible grid position.
 var InvalidCell = Cell{-1, -1}
 
+// GridFocus navigates logical cells, including cells outside the rendered window.
+// The host maps logical cells to stable IDs and scrolls them into view.
 type GridFocus struct {
 	Rows, Cols int
 	Current    Cell
@@ -300,6 +324,7 @@ type GridFocus struct {
 	blocked    map[Cell]bool
 }
 
+// NewGridFocus initializes grid dimensions, starting cell and wraparound policy.
 func NewGridFocus(rows, cols int, initial Cell, wrap bool) *GridFocus {
 	g := &GridFocus{Rows: max(0, rows), Cols: max(0, cols), Current: InvalidCell, Wrap: wrap, blocked: make(map[Cell]bool)}
 	if !g.Set(initial) {
@@ -307,9 +332,13 @@ func NewGridFocus(rows, cols int, initial Cell, wrap bool) *GridFocus {
 	}
 	return g
 }
+
+// Eligible reports whether a cell is in bounds and unblocked.
 func (g *GridFocus) Eligible(c Cell) bool {
 	return c.Row >= 0 && c.Row < g.Rows && c.Col >= 0 && c.Col < g.Cols && !g.blocked[c]
 }
+
+// Set focuses a cell if it is eligible.
 func (g *GridFocus) Set(c Cell) bool {
 	if !g.Eligible(c) {
 		return false
@@ -317,6 +346,8 @@ func (g *GridFocus) Set(c Cell) bool {
 	g.Current = c
 	return true
 }
+
+// SetBlocked changes a cell's availability and reconciles focus.
 func (g *GridFocus) SetBlocked(c Cell, blocked bool) {
 	if blocked {
 		g.blocked[c] = true
@@ -327,6 +358,8 @@ func (g *GridFocus) SetBlocked(c Cell, blocked bool) {
 		g.First()
 	}
 }
+
+// SetSize updates the grid bounds and reconciles the current cell.
 func (g *GridFocus) SetSize(rows, cols int) {
 	g.Rows, g.Cols = max(0, rows), max(0, cols)
 	for c := range g.blocked {
@@ -338,6 +371,8 @@ func (g *GridFocus) SetSize(rows, cols int) {
 		g.First()
 	}
 }
+
+// First focuses the first available cell in row order.
 func (g *GridFocus) First() Cell {
 	for r := 0; r < g.Rows; r++ {
 		for c := 0; c < g.Cols; c++ {
@@ -349,6 +384,8 @@ func (g *GridFocus) First() Cell {
 	g.Current = InvalidCell
 	return g.Current
 }
+
+// Last focuses the last available cell in row order.
 func (g *GridFocus) Last() Cell {
 	for r := g.Rows - 1; r >= 0; r-- {
 		for c := g.Cols - 1; c >= 0; c-- {
@@ -360,6 +397,8 @@ func (g *GridFocus) Last() Cell {
 	g.Current = InvalidCell
 	return g.Current
 }
+
+// Move navigates in the requested direction while skipping blocked cells.
 func (g *GridFocus) Move(dir FocusDirection) Cell {
 	if !g.Eligible(g.Current) {
 		return g.First()
@@ -407,14 +446,13 @@ func ByCell(old, next Cell, notify func(Cell, bool)) {
 	}
 }
 
-// InputHints are renderer-agnostic metadata for the native text-input adapter.
-// Desktop IME behaviour, mobile keyboard selection and OS autofill are not
-// performed in the pure behaviour layer.
+// FieldHints describes the native input behavior requested by a field.
 type FieldHints struct {
 	InputMode, Autofill string
 	Secret, Multiline   bool
 }
 
+// InputHints maps a field kind to platform-independent text input hints.
 func InputHints(kind string) FieldHints {
 	switch strings.ToLower(kind) {
 	case "email":
@@ -444,6 +482,7 @@ func InputHints(kind string) FieldHints {
 	}
 }
 
+// ShortcutChord identifies a key and the modifiers required to invoke a shortcut.
 type ShortcutChord struct {
 	Key                    string
 	Ctrl, Alt, Shift, Meta bool
@@ -454,10 +493,13 @@ func normalizeShortcutChord(chord ShortcutChord) ShortcutChord {
 	return chord
 }
 
+// ShortcutEvent captures a chord and its repeat, text editing and composition context.
 type ShortcutEvent struct {
 	Chord                     ShortcutChord
 	Repeat, InText, Composing bool
 }
+
+// ShortcutOptions controls when a binding can handle an event.
 type ShortcutOptions struct {
 	AllowRepeat, AllowInText bool
 	Enabled                  func() bool
@@ -467,15 +509,20 @@ type shortcutBinding struct {
 	action  func()
 	options ShortcutOptions
 }
+
+// ShortcutRegistry tracks key bindings and the conditions under which they may fire.
 type ShortcutRegistry struct {
 	next     uint64
 	bindings map[uint64]shortcutBinding
 	order    []uint64
 }
 
+// NewShortcutRegistry creates an empty set of keyboard bindings.
 func NewShortcutRegistry() *ShortcutRegistry {
 	return &ShortcutRegistry{bindings: make(map[uint64]shortcutBinding)}
 }
+
+// Register binds an action to a chord and returns an unregister function.
 func (r *ShortcutRegistry) Register(chord ShortcutChord, options ShortcutOptions, action func()) (func(), error) {
 	chord = normalizeShortcutChord(chord)
 	if chord.Key == "" || action == nil {

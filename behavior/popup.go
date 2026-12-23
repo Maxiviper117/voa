@@ -9,6 +9,7 @@ import (
 // PopupPhase distinguishes an open popup from one retained for its exit motion.
 type PopupPhase uint8
 
+// Popup phases distinguish transition periods from settled visibility.
 const (
 	PopupClosed PopupPhase = iota
 	PopupOpening
@@ -16,8 +17,10 @@ const (
 	PopupClosing
 )
 
+// PopupPreset selects a default set of focus and dismissal rules.
 type PopupPreset uint8
 
+// Popup presets group focus and dismissal defaults by interaction pattern.
 const (
 	PopoverPreset PopupPreset = iota
 	DialogPreset
@@ -26,12 +29,14 @@ const (
 	SheetPreset
 )
 
+// PopupConfig controls modality, focus management and dismissal.
 type PopupConfig struct {
 	Modal, DismissOutside, DismissEscape, RestoreFocus, TrapFocus bool
 	Anchored                                                      bool
 	Role                                                          string
 }
 
+// ConfigForPopup returns the interaction defaults for a popup preset.
 func ConfigForPopup(p PopupPreset) PopupConfig {
 	switch p {
 	case DialogPreset, SheetPreset:
@@ -45,8 +50,10 @@ func ConfigForPopup(p PopupPreset) PopupConfig {
 	}
 }
 
+// PopupCloseReason identifies what caused a popup to start closing.
 type PopupCloseReason string
 
+// Close reasons distinguish user dismissal from actions and programmatic closure.
 const (
 	CloseEscape       PopupCloseReason = "escape"
 	CloseOutside      PopupCloseReason = "outside-press"
@@ -55,6 +62,7 @@ const (
 	CloseProgrammatic PopupCloseReason = "programmatic"
 )
 
+// IsDismissal reports whether the close reason represents a dismissal.
 func IsDismissal(r PopupCloseReason) bool { return r == CloseEscape || r == CloseOutside }
 
 // Popup is a state machine; Generation guards asynchronous animation completions.
@@ -67,6 +75,7 @@ type Popup[T any] struct {
 	Reason               PopupCloseReason
 }
 
+// NewPopup initializes a closed popup with the given interaction rules.
 func NewPopup[T any](config PopupConfig) *Popup[T] { return &Popup[T]{Config: config} }
 func (p *Popup[T]) IsOpen() bool                   { return p.Phase == PopupOpening || p.Phase == PopupOpen }
 func (p *Popup[T]) Mounted() bool                  { return p.Phase != PopupClosed }
@@ -122,10 +131,13 @@ func (p *Popup[T]) Toggle(payload T, id, focused string) (uint64, bool) {
 	return p.Open(payload, id, focused), true
 }
 
+// PopupPart describes the semantic state and relationships of one popup element.
 type PopupPart struct {
 	ID, Role, LabelledBy, DescribedBy, Controls string
 	Expanded, Hidden, Modal, Inert              bool
 }
+
+// PopupParts groups the trigger, content and supporting semantic elements.
 type PopupParts struct{ Trigger, Content, Close, Title, Description, Arrow, Backdrop, Viewport PopupPart }
 
 func (p *Popup[T]) Parts(id string) PopupParts {
@@ -144,8 +156,10 @@ func (p *Popup[T]) Parts(id string) PopupParts {
 	}
 }
 
+// PopupSide specifies the edge of the anchor used for placement.
 type PopupSide string
 
+// Popup sides describe placement relative to the anchor.
 const (
 	SideTop    PopupSide = "top"
 	SideBottom PopupSide = "bottom"
@@ -153,20 +167,25 @@ const (
 	SideRight  PopupSide = "right"
 )
 
+// PopupAlign selects alignment along the anchor's chosen edge.
 type PopupAlign string
 
+// Alignment positions the popup along the selected anchor edge.
 const (
 	AlignStart  PopupAlign = "start"
 	AlignCenter PopupAlign = "center"
 	AlignEnd    PopupAlign = "end"
 )
 
+// PositionOptions configures preferred placement and collision handling.
 type PositionOptions struct {
 	Side                       PopupSide
 	Align                      PopupAlign
 	Gap, Padding, ArrowPadding float64
 	RTL, DisableFlip           bool
 }
+
+// PopupPlacement describes the resolved bounds and alignment after collision handling.
 type PopupPlacement struct {
 	Rect             Rect
 	Side             PopupSide
@@ -279,17 +298,21 @@ func PositionPopup(anchor Rect, size Point, viewport Rect, o PositionOptions) Po
 	return PopupPlacement{Rect: pos, Side: side, Arrow: arrow, Flipped: side != o.Side, Clipped: clipped}
 }
 
+// Layer associates a popup identity with its dismissal rules.
 type Layer struct {
 	ID        string
 	Config    PopupConfig
 	Targets   []string
 	OnDismiss func(PopupCloseReason)
 }
+
+// LayerStack orders open layers for dismissal and tracks persistent targets.
 type LayerStack struct {
 	layers     []Layer
 	persistent map[string]int
 }
 
+// Push adds a layer above the current top after validating its identity.
 func (s *LayerStack) Push(v Layer) error {
 	if strings.TrimSpace(v.ID) == "" {
 		return fmt.Errorf("empty layer id")
@@ -303,6 +326,8 @@ func (s *LayerStack) Push(v Layer) error {
 	s.layers = append(s.layers, v)
 	return nil
 }
+
+// Remove deletes the layer with the given ID if present.
 func (s *LayerStack) Remove(id string) bool {
 	for i, l := range s.layers {
 		if l.ID == id {
@@ -312,6 +337,8 @@ func (s *LayerStack) Remove(id string) bool {
 	}
 	return false
 }
+
+// Top returns the uppermost layer without removing it.
 func (s *LayerStack) Top() (Layer, bool) {
 	if len(s.layers) == 0 {
 		return Layer{}, false
@@ -320,6 +347,8 @@ func (s *LayerStack) Top() (Layer, bool) {
 	l.Targets = append([]string(nil), l.Targets...)
 	return l, true
 }
+
+// Persist exempts a target from outside dismissal until the returned function runs.
 func (s *LayerStack) Persist(target string) func() {
 	if target == "" {
 		return func() {}
@@ -370,7 +399,7 @@ func (s *LayerStack) AllowsTarget(target string) bool {
 	return true
 }
 
-// Dismiss considers only top layer; an unhandled Escape never closes lower layers.
+// Escape routes dismissal only to the top layer, leaving lower layers untouched.
 func (s *LayerStack) Escape() (string, bool) {
 	l, ok := s.Top()
 	if !ok || !l.Config.DismissEscape {
@@ -398,37 +427,4 @@ func (s *LayerStack) OutsidePress(target string) (dismissed string, consumed boo
 		return l.ID, true
 	}
 	return "", !s.AllowsTarget(target)
-}
-
-// PopupResult is delivered exactly once via a buffered channel; the application
-// thread never blocks on presentation or an awaiting caller.
-type PopupResult[T any] struct {
-	Value    T
-	Accepted bool
-	Reason   PopupCloseReason
-}
-type PopupController[T any] struct {
-	token  uint64
-	active chan PopupResult[T]
-}
-
-func (c *PopupController[T]) Begin() (uint64, <-chan PopupResult[T], bool) {
-	if c.active != nil {
-		return 0, nil, false
-	}
-	c.token++
-	c.active = make(chan PopupResult[T], 1)
-	return c.token, c.active, true
-}
-func (c *PopupController[T]) Resolve(token uint64, result PopupResult[T]) bool {
-	if c.active == nil || token != c.token {
-		return false
-	}
-	c.active <- result
-	close(c.active)
-	c.active = nil
-	return true
-}
-func (c *PopupController[T]) Cancel(token uint64, reason PopupCloseReason) bool {
-	return c.Resolve(token, PopupResult[T]{Reason: reason})
 }

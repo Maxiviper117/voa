@@ -3,6 +3,7 @@ package signal
 
 import "fmt"
 
+// Runtime coordinates reactive dependency tracking, batching and effect execution.
 type Runtime struct {
 	depth      int
 	evaluating int
@@ -11,7 +12,10 @@ type Runtime struct {
 	Patches    int
 }
 
+// NewRuntime creates an independent reactive graph.
 func NewRuntime() *Runtime { return &Runtime{} }
+
+// Batch defers effect processing until the outermost batch finishes.
 func (r *Runtime) Batch(fn func()) {
 	r.depth++
 	defer func() {
@@ -22,6 +26,8 @@ func (r *Runtime) Batch(fn func()) {
 	}()
 	fn()
 }
+
+// Flush runs pending effects and processes changes they schedule.
 func (r *Runtime) Flush() {
 	if r.flushing || r.depth > 0 {
 		return
@@ -38,13 +44,17 @@ func (r *Runtime) Flush() {
 	}
 }
 
+// Scope owns reactive values, effects and cleanup callbacks for one lifetime.
 type Scope struct {
 	rt      *Runtime
 	cleanup []func()
 	dead    bool
 }
 
+// Scope creates a lifetime within this runtime.
 func (r *Runtime) Scope() *Scope { return &Scope{rt: r} }
+
+// OnDispose registers cleanup to run when the scope is disposed.
 func (s *Scope) OnDispose(fn func()) {
 	if s.dead {
 		fn()
@@ -52,6 +62,8 @@ func (s *Scope) OnDispose(fn func()) {
 	}
 	s.cleanup = append(s.cleanup, fn)
 }
+
+// Dispose detaches observers and runs registered cleanup callbacks.
 func (s *Scope) Dispose() {
 	if s.dead {
 		return
@@ -92,6 +104,7 @@ func (b *source) notify() {
 	}
 }
 
+// Read connects a value access to the computation currently collecting dependencies.
 type Read struct{ o *observer }
 type observer struct {
 	rt            *Runtime
@@ -115,18 +128,26 @@ func (s *Scope) observe() *observer {
 	return o
 }
 
+// Signal holds mutable state and tracks computations that read it.
 type Signal[T comparable] struct {
 	b     source
 	value T
 	scope *Scope
 }
 
+// State creates a scoped signal initialized to v.
 func (s *Scope) State[T comparable](v T) *Signal[T] {
 	s.ensure()
 	return &Signal[T]{b: source{rt: s.rt}, value: v, scope: s}
 }
+
+// Get subscribes the computation identified by r to future changes.
 func (s *Signal[T]) Get(r Read) T { s.scope.ensure(); s.b.track(r); return s.value }
-func (s *Signal[T]) Peek() T      { return s.Get(Read{}) }
+
+// Peek reads the current value without subscribing to changes.
+func (s *Signal[T]) Peek() T { return s.Get(Read{}) }
+
+// Set updates the stored value and notifies dependents when it changes.
 func (s *Signal[T]) Set(v T) {
 	s.scope.ensure()
 	if s.b.rt.evaluating > 0 {
@@ -139,46 +160,11 @@ func (s *Signal[T]) Set(v T) {
 	s.b.notify()
 	s.b.rt.Flush()
 }
+
+// Update transforms the current value without tracking the read.
 func (s *Signal[T]) Update(fn func(T) T) { s.Set(fn(s.Peek())) }
 
-type Derived[T comparable] struct {
-	b             source
-	o             *observer
-	calc          func(Read) T
-	value         T
-	dirty, active bool
-}
-
-func (s *Scope) Derived[T comparable](fn func(Read) T) *Derived[T] {
-	d := &Derived[T]{b: source{rt: s.rt}, o: s.observe(), calc: fn, dirty: true}
-	d.o.invalidate = func() {
-		if !d.dirty && !d.o.dead {
-			d.dirty = true
-			d.b.notify()
-		}
-	}
-	return d
-}
-func (d *Derived[T]) Get(r Read) T {
-	if d.o.dead {
-		panic("derived scope disposed")
-	}
-	if d.active {
-		panic("reactive dependency cycle")
-	}
-	d.b.track(r)
-	if !d.dirty {
-		return d.value
-	}
-	d.active = true
-	d.o.rt.evaluating++
-	defer func() { d.active = false; d.o.rt.evaluating-- }()
-	d.o.clear()
-	d.value = d.calc(Read{d.o})
-	d.dirty = false
-	return d.value
-}
-func (d *Derived[T]) Peek() T { return d.Get(Read{}) }
+// Effect runs a scoped callback and tracks its reads for subsequent updates.
 func (s *Scope) Effect(fn func(Read)) {
 	o := s.observe()
 	o.run = func() { o.clear(); s.rt.evaluating++; defer func() { s.rt.evaluating-- }(); fn(Read{o}) }
@@ -191,9 +177,13 @@ func (s *Scope) Effect(fn func(Read)) {
 	o.run()
 }
 
+// Value provides a dependency-tracked read of a signal or derived value.
 type Value[T comparable] interface{ Get(Read) T }
 
+// Format derives display text from a reactive value using f.
 func (s *Scope) Format[T comparable](v Value[T], f func(T) string) *Derived[string] {
 	return s.Derived(func(r Read) string { return f(v.Get(r)) })
 }
+
+// String formats a value with the default Go representation.
 func String[T comparable](v T) string { return fmt.Sprint(v) }

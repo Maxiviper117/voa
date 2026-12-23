@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// FocusScope manages keyboard traversal and temporary overlay focus for a control tree.
 type FocusScope struct {
 	Root                    *Node
 	Controls                []*Control
@@ -22,6 +23,7 @@ type FocusScope struct {
 	revision                uint64
 }
 
+// NewFocusScope registers the supplied controls for input dispatch within root.
 func NewFocusScope(root *Node, controls ...*Control) *FocusScope {
 	return &FocusScope{Root: root, Controls: controls}
 }
@@ -66,6 +68,8 @@ func (f *FocusScope) visibleControls() []*Control {
 	walk(root)
 	return out
 }
+
+// Focus sets the active control and whether to show its focus indicator.
 func (f *FocusScope) Focus(c *Control, visible bool) {
 	if f.Focused == c && f.focusVisible == visible {
 		return
@@ -121,6 +125,8 @@ func (f *FocusScope) tabStops() []*Control {
 	}
 	return stops
 }
+
+// Tab moves to the next eligible tab stop, or the previous one when reverse is set.
 func (f *FocusScope) Tab(reverse bool) {
 	cs := f.tabStops()
 	if len(cs) == 0 {
@@ -201,6 +207,8 @@ func (f *FocusScope) groupNavigate(e ControlInput) bool {
 	}
 	return true
 }
+
+// ShowOverlay activates an overlay with its own set of focusable controls.
 func (f *FocusScope) ShowOverlay(root *Node, controls ...*Control) {
 	if f.modal != nil {
 		return
@@ -218,6 +226,8 @@ func (f *FocusScope) ShowOverlay(root *Node, controls ...*Control) {
 	f.modalControls = controls
 	f.Tab(false)
 }
+
+// CloseOverlay dismisses the active overlay and restores the prior focus.
 func (f *FocusScope) CloseOverlay() {
 	if f.modal == nil {
 		return
@@ -245,6 +255,8 @@ func (f *FocusScope) CloseOverlay() {
 		f.Focus(restore, true)
 	}
 }
+
+// OverlayOpen reports whether an overlay currently owns input.
 func (f *FocusScope) OverlayOpen() bool { return f.modal != nil }
 
 // ShowAnchored positions a popup against a rendered trigger. The focus scope
@@ -258,6 +270,8 @@ func (f *FocusScope) ShowAnchored(anchor *Node, root *Node, controls []*Control,
 	f.popover = true
 	f.anchor = anchor
 }
+
+// LayerTree returns the composed view and its layer transforms for presentation.
 func (f *FocusScope) LayerTree() (*Node, []LayerPose) {
 	if f.modal == nil {
 		return f.Root, nil
@@ -295,6 +309,8 @@ func (f *FocusScope) cancelDrag() {
 		f.dragging = nil
 	}
 }
+
+// Handle dispatches an input event and reports whether it was handled.
 func (f *FocusScope) Handle(e ControlInput) bool {
 	root, _ := f.active()
 	if c := f.dragging; c != nil && (!contains(root, c.Root) || c.state.Disabled) {

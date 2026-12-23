@@ -11,6 +11,7 @@ import (
 	"sync"
 )
 
+// PreferenceStore persists encoded preferences by key and distinguishes missing values from errors.
 type PreferenceStore interface {
 	Load(key string) ([]byte, bool, error)
 	Save(key string, data []byte) error
@@ -23,12 +24,15 @@ type MemoryStore struct {
 	values map[string][]byte
 }
 
+// Load looks up the encoded preference in memory.
 func (s *MemoryStore) Load(key string) ([]byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.values[key]
 	return append([]byte(nil), v...), ok, nil
 }
+
+// Save stores the encoded preference under key in memory.
 func (s *MemoryStore) Save(key string, v []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -38,6 +42,8 @@ func (s *MemoryStore) Save(key string, v []byte) error {
 	s.values[key] = append([]byte(nil), v...)
 	return nil
 }
+
+// Delete removes the key from the in-memory store.
 func (s *MemoryStore) Delete(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -53,6 +59,8 @@ type FileStore struct{ Dir string }
 func (s FileStore) path(key string) string {
 	return filepath.Join(s.Dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(key))))
 }
+
+// Load reads a stored preference and distinguishes a missing key from an I/O failure.
 func (s FileStore) Load(key string) ([]byte, bool, error) {
 	if s.Dir == "" {
 		return nil, false, errors.New("empty storage dir")
@@ -63,6 +71,8 @@ func (s FileStore) Load(key string) ([]byte, bool, error) {
 	}
 	return b, e == nil, e
 }
+
+// Save persists the encoded value for a preference key.
 func (s FileStore) Save(key string, b []byte) error {
 	if s.Dir == "" {
 		return errors.New("empty storage dir")
@@ -88,6 +98,8 @@ func (s FileStore) Save(key string, b []byte) error {
 	}
 	return os.Rename(f.Name(), s.path(key))
 }
+
+// Delete removes the persisted preference for key.
 func (s FileStore) Delete(key string) error {
 	if s.Dir == "" {
 		return errors.New("empty storage dir")
@@ -113,6 +125,7 @@ type Preference[T comparable] struct {
 	pending   []T
 }
 
+// NewPreference initializes a preference from its allowed choices and backing store.
 func NewPreference[T comparable](key string, initial T, options []T, store PreferenceStore) (*Preference[T], error) {
 	p := &Preference[T]{key: key, value: initial, store: store, allowed: map[T]bool{}, listeners: map[uint64]func(T){}}
 	for _, v := range options {
@@ -197,14 +210,17 @@ func (p *Preference[T]) Subscribe(fn func(T)) func() {
 	}
 }
 
+// Scheme names an appearance preference or a resolved system appearance.
 type Scheme string
 
+// Scheme choices select a fixed appearance or follow the system.
 const (
 	SchemeLight  Scheme = "light"
 	SchemeDark   Scheme = "dark"
 	SchemeSystem Scheme = "system"
 )
 
+// ColorScheme combines a saved appearance preference with the current system setting.
 type ColorScheme struct {
 	Preference *Preference[Scheme]
 	System     Scheme
@@ -213,6 +229,7 @@ type ColorScheme struct {
 	resolved   Scheme
 }
 
+// NewColorScheme binds a stored appearance choice to the initial system scheme.
 func NewColorScheme(key string, initial, system Scheme, store PreferenceStore) (*ColorScheme, error) {
 	p, e := NewPreference(key, initial, []Scheme{SchemeLight, SchemeDark, SchemeSystem}, store)
 	if e != nil {
@@ -223,6 +240,8 @@ func NewColorScheme(key string, initial, system Scheme, store PreferenceStore) (
 	p.Subscribe(func(Scheme) { c.notifyResolved() })
 	return c, nil
 }
+
+// SetSystem updates the system appearance used by automatic mode.
 func (c *ColorScheme) SetSystem(v Scheme) {
 	if v == SchemeDark {
 		c.System = v
@@ -231,6 +250,8 @@ func (c *ColorScheme) SetSystem(v Scheme) {
 	}
 	c.notifyResolved()
 }
+
+// Resolved returns the effective appearance after applying the system preference.
 func (c *ColorScheme) Resolved() Scheme {
 	v := c.Preference.Value()
 	if v == SchemeSystem {

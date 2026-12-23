@@ -12,26 +12,45 @@ import (
 	"unsafe"
 )
 
+// PointerEvent waits for a pointer event and returns its kind and coordinates.
 func (n *Window) PointerEvent(timeout int) (kind int, x, y float64) {
-	var cx, cy C.int
-	kind = int(C.wait_pointer(&cx, &cy, C.int(timeout)))
-	return kind, float64(cx), float64(cy)
+	kind, x, y, _ = n.TimedPointerEvent(timeout)
+	return
 }
-func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64, float64)) error {
+
+// TimedPointerEvent also returns the SDL queue timestamp in milliseconds.
+// Subtract timestamps as uint32 before converting to a duration to handle wraparound.
+func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks uint32) {
+	var cx, cy C.int
+	var stamp C.uint32_t
+	kind = int(C.wait_pointer(&cx, &cy, &stamp, C.int(timeout)))
+	return kind, float64(cx), float64(cy), uint32(stamp)
+}
+
+func (n *Window) queuePointer(kind int, x, y float64) error {
 	if C.push_pointer(n.w, C.int(kind), C.int(x), C.int(y)) != 1 {
 		return sdlError("pointer queue")
 	}
+	return nil
+}
+
+// InjectPointer passes a synthetic pointer event through SDL to the supplied handler.
+func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64, float64)) error {
+	if err := n.queuePointer(kind, x, y); err != nil {
+		return err
+	}
 	for until := time.Now().Add(time.Second); time.Now().Before(until); {
-		event, x, y := n.PointerEvent(50)
-		if event == kind {
-			handle(event, x, y)
+		event, px, py := n.PointerEvent(50)
+		// A real mouse move may already be ahead of the scripted sample.
+		if event == kind && px == float64(int(x)) && py == float64(int(y)) {
+			handle(event, px, py)
 			return nil
 		}
 	}
 	return fmt.Errorf("pointer event timed out")
 }
 
-// Resize changes the actual native SDL window and verifies the drawable dimensions.
+// RecreateDrawable resizes the native window and verifies its drawable dimensions.
 // The glyph atlas is a separate texture and remains owned by AtlasRenderer.
 // RecreateDrawable fixes a headless OpenGL resize path where SDL reports the new
 // size but pixel readback still contains the old EGL surface. Rebuild renderer
@@ -52,7 +71,7 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	}
 	*w = *fresh
 	var rw, rh C.int
-	if C.SDL_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
+	if C.voa_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
 		return fmt.Errorf("new drawable size mismatch %dx%d", rw, rh)
 	}
 	next, err := NewAtlasRenderer(w)
@@ -63,6 +82,7 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	return nil
 }
 
+// NativeInput carries an event from the native loop to the renderer for targeting.
 type NativeInput struct {
 	Kind int
 	X, Y float64
@@ -70,12 +90,15 @@ type NativeInput struct {
 	Text string
 }
 
+// PollInput waits up to the specified timeout for native input.
 func (n *Window) PollInput(timeout int) NativeInput {
 	var x, y, key C.int
 	var text [32]C.char
 	kind := C.wait_board(&x, &y, &key, &text[0], C.int(timeout))
 	return NativeInput{int(kind), float64(x), float64(y), int(key), C.GoString(&text[0])}
 }
+
+// InjectInput sends an event through SDL and returns the decoded native input.
 func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
 	var rc C.int
 	switch input.Kind {
@@ -102,12 +125,15 @@ func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
 	return NativeInput{}, fmt.Errorf("input timed out")
 }
 
+// PollControl waits for input in the form consumed by control dispatch.
 func (n *Window) PollControl(timeout int) ControlInput {
 	var x, y, key, mod, repeat C.int
 	var txt [32]C.char
 	k := int(C.wait_control(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout)))
 	return ControlInput{Kind: k, X: float64(x), Y: float64(y), Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
 }
+
+// InjectControl round-trips control input through the native event queue.
 func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 	var rc C.int
 	switch e.Kind {

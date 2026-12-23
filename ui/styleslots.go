@@ -2,10 +2,16 @@ package ui
 
 import "github.com/Maxiviper117/voa/style"
 
+// Classes assigns utility classes to named parts of a component.
 type Classes = style.Classes
+
+// ControlState provides the interaction flags used by conditional utilities.
 type ControlState = style.ControlState
+
+// Styles layers theme, variant and instance overrides for component slots.
 type Styles = style.Styles
 
+// ResolveClasses evaluates state-dependent utilities across ordered class layers.
 func ResolveClasses(state ControlState, layers ...string) (Style, error) {
 	return style.ResolveClasses(state, layers...)
 }

@@ -2,14 +2,15 @@ package scene
 
 import "fmt"
 
-func ExportTree(root *Node, tags map[*Node]Binding) SceneNode {
-	var visit func(*Node, string) SceneNode
-	visit = func(n *Node, path string) SceneNode {
+// ExportTree copies a live subtree into snapshot data with the supplied interaction bindings.
+func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
+	var visit func(*Node, string) SnapshotNode
+	visit = func(n *Node, path string) SnapshotNode {
 		bind := tags[n]
 		if bind.Key != "" {
 			path = bind.Key
 		}
-		v := SceneNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, Binding: bind}
+		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, Binding: bind}
 		for i, c := range n.Children {
 			v.Children = append(v.Children, visit(c, fmt.Sprintf("%s/%d", path, i)))
 		}
@@ -18,17 +19,19 @@ func ExportTree(root *Node, tags map[*Node]Binding) SceneNode {
 	return visit(root, "root")
 }
 
-type SceneTree struct {
+// Tree indexes mounted nodes and their bindings by scene key.
+type Tree struct {
 	Root     *Node
 	Nodes    map[string]*Node
 	Bindings map[string]Binding
 	Rows     []string
 }
 
-func MountScene(data SceneNode, prior *SceneTree) (*SceneTree, error) {
-	tree := &SceneTree{Nodes: map[string]*Node{}, Bindings: map[string]Binding{}}
-	var visit func(SceneNode) (*Node, error)
-	visit = func(v SceneNode) (*Node, error) {
+// MountScene validates snapshot data and reuses compatible nodes from the prior tree.
+func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
+	tree := &Tree{Nodes: map[string]*Node{}, Bindings: map[string]Binding{}}
+	var visit func(SnapshotNode) (*Node, error)
+	visit = func(v SnapshotNode) (*Node, error) {
 		if v.Key == "" || tree.Nodes[v.Key] != nil {
 			return nil, fmt.Errorf("duplicate or empty scene key: %q", v.Key)
 		}

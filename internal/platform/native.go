@@ -3,7 +3,11 @@
 package platform
 
 /*
-#cgo LDFLAGS: -lSDL2 -lcairo -lharfbuzz -lrsvg-2 -lgobject-2.0 -lm
+#cgo !sdl3gpu LDFLAGS: -lSDL2
+#cgo sdl3gpu CFLAGS: -DVOA_SDL3_GPU
+#cgo windows,sdl3gpu LDFLAGS: -lSDL3
+#cgo linux,sdl3gpu pkg-config: sdl3
+#cgo LDFLAGS: -lcairo -lharfbuzz -lrsvg-2 -lgobject-2.0 -lm
 #cgo windows LDFLAGS: -lfontconfig
 #include "native.h"
 */
@@ -14,6 +18,7 @@ import (
 	"unsafe"
 )
 
+// Window owns the SDL window and rendering resources on the calling OS thread.
 type Window struct {
 	w             *C.SDL_Window
 	r             *C.SDL_Renderer
@@ -25,29 +30,32 @@ type Window struct {
 
 const pixelFormat = 372645892
 
+// Open opens a native window using the software rendering path.
 func Open(title string, width, height int) (*Window, error) {
 	return OpenBackend(title, width, height, false)
 }
+
+// OpenBackend locks the calling goroutine to its OS thread and requests the selected renderer.
 func OpenBackend(title string, width, height int, accelerated bool) (*Window, error) {
 	runtime.LockOSThread()
-	if C.SDL_Init(0x20) != 0 {
+	if C.voa_init() != 0 {
 		runtime.UnlockOSThread()
 		return nil, sdlError("init")
 	}
 	n := &Window{Width: width, Height: height}
 	name := C.CString(title)
 	defer C.free(unsafe.Pointer(name))
-	n.w = C.SDL_CreateWindow(name, 0x2fff0000, 0x2fff0000, C.int(width), C.int(height), 4|32)
+	n.w = C.voa_window(name, C.int(width), C.int(height))
 	if n.w == nil {
 		err := sdlError("window")
 		n.Close()
 		return nil, err
 	}
-	flags := C.uint32_t(1)
+	var accel C.int
 	if accelerated {
-		flags = 2
+		accel = 1
 	}
-	n.r = C.SDL_CreateRenderer(n.w, -1, flags)
+	n.r = C.voa_renderer(n.w, accel)
 	if n.r == nil {
 		err := sdlError("renderer")
 		n.Close()
@@ -61,12 +69,14 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 	}
 	n.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
 	n.c = C.cairo_create(n.surface)
-	C.SDL_StartTextInput()
+	C.voa_start_text(n.w)
 	return n, nil
 }
 func sdlError(s string) error { return fmt.Errorf("SDL %s: %s", s, C.GoString(C.SDL_GetError())) }
+
+// Close releases the window and its native drawing resources.
 func (n *Window) Close() {
-	C.SDL_StopTextInput()
+	C.voa_stop_text(n.w)
 	if n.c != nil {
 		C.cairo_destroy(n.c)
 	}
@@ -85,3 +95,6 @@ func (n *Window) Close() {
 	C.SDL_Quit()
 	runtime.UnlockOSThread()
 }
+
+// RefreshRate returns the current display frequency in Hz or zero when unavailable.
+func (n *Window) RefreshRate() int { return int(C.window_refresh(n.w)) }

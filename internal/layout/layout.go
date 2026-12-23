@@ -6,6 +6,7 @@ import (
 	"math"
 )
 
+// Rect specifies the origin and size available to a layout pass.
 type Rect struct{ X, Y, W, H float64 }
 
 // Access adapts a retained tree without making layout depend on its owner.

@@ -39,11 +39,16 @@ type glyphRun struct {
 	glyphs                []glyphItem
 	width, baselineOffset float64
 }
+
+// AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
 	Layout, Prepare, Submit                                                        time.Duration
 }
+
+// AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
+	gpu                           motionGPU
 	solidRanges, texturedRanges   map[*Node]vertexSpan
 	motionSolid, motionText       []C.GPUVertex
 	w                             *Window
@@ -58,19 +63,23 @@ type AtlasRenderer struct {
 	stats                         AtlasStats
 }
 
+// NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	a := &AtlasRenderer{w: w, entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
 	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
 	if a.tex == nil {
 		return nil, sdlError("create atlas")
 	}
-	if C.SDL_SetTextureBlendMode(a.tex, 1) != 0 {
+	if C.voa_SetTextureBlendMode(a.tex, 1) != 0 {
 		C.SDL_DestroyTexture(a.tex)
 		return nil, sdlError("atlas blending")
 	}
 	return a, nil
 }
+
+// Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
+	a.gpu.close()
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
 	}
@@ -78,6 +87,8 @@ func (a *AtlasRenderer) Close() {
 		C.SDL_DestroyTexture(a.tex)
 	}
 }
+
+// Counts returns the number of atlas entries and cached shaped runs, respectively.
 func (a *AtlasRenderer) Counts() (int, int) { return len(a.entries), len(a.runs) }
 func (a *AtlasRenderer) font(k fontKey) *C.cairo_scaled_font_t {
 	if f := a.fonts[k]; f != nil {
@@ -117,6 +128,8 @@ func (a *AtlasRenderer) shape(k fontKey, text string) (glyphRun, error) {
 	a.runs[key] = out
 	return out, nil
 }
+
+// GlyphCount shapes text at the requested size and counts output glyphs.
 func (a *AtlasRenderer) GlyphCount(text string, size int) (int, error) {
 	r, e := a.shape(fontKey{size, false, false}, text)
 	return len(r.glyphs), e
@@ -164,9 +177,10 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	}
 	e.x, e.y = a.x, a.y
 	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
-	if C.SDL_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
+	if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
 		return e, sdlError("atlas upload")
 	}
+	a.gpu.dirty = true
 	a.x += e.w + 2
 	a.row = max(a.row, e.h)
 	a.entries[k] = e
@@ -178,8 +192,15 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	a.stats.UploadBytes += e.w * e.h * 4
 	return e, nil
 }
+
+// SDL2 stores color channels as bytes. SDL3 uses normalized floats.
+func channel(v uint8) C.ColorChannel { return C.ColorChannel(float64(v) * C.channelMax / 255) }
 func vertex(x, y, u, v float64, col Color) C.GPUVertex {
-	return C.GPUVertex{position: C.FPoint{x: C.float(x), y: C.float(y)}, color: C.VertexColor{r: C.uint8_t(col >> 16), g: C.uint8_t(col >> 8), b: C.uint8_t(col), a: 255}, tex_coord: C.FPoint{x: C.float(u), y: C.float(v)}}
+	return C.GPUVertex{
+		position:  C.FPoint{x: C.float(x), y: C.float(y)},
+		color:     C.VertexColor{r: channel(uint8(col >> 16)), g: channel(uint8(col >> 8)), b: channel(uint8(col)), a: C.channelMax},
+		tex_coord: C.FPoint{x: C.float(u), y: C.float(v)},
+	}
 }
 func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
 	if b.W <= 0 || b.H <= 0 {
@@ -330,9 +351,12 @@ func (a *AtlasRenderer) measure(n *Node) error {
 	}
 	return nil
 }
+
+// Frame renders the tree with optional layout and screenshot capture.
 func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats, error) {
 	a.stats = AtlasStats{}
 	if layout || !a.ready {
+		a.gpu.invalidate()
 		t := time.Now()
 		if err := a.measure(root); err != nil {
 			return a.stats, err
@@ -354,14 +378,14 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	}
 	a.stats.Prepare = time.Since(t)
 	t = time.Now()
-	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
+	if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
 		return a.stats, sdlError("clear")
 	}
 	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
 		if len(v) == 0 {
 			return nil
 		}
-		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+		if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
 			return sdlError("geometry")
 		}
 		a.stats.GeometryCalls++
@@ -377,7 +401,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
 		defer C.cairo_surface_destroy(surf)
 		C.cairo_surface_flush(surf)
-		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
 			return a.stats, sdlError("read geometry")
 		}
 		C.cairo_surface_mark_dirty(surf)
@@ -387,11 +411,14 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 			return a.stats, fmt.Errorf("capture failed")
 		}
 	}
-	C.SDL_RenderPresent(a.w.r)
+	if C.voa_present(a.w.r) != 0 {
+		return a.stats, sdlError("present")
+	}
 	a.stats.Submit = time.Since(t)
 	return a.stats, nil
 }
 
+// ValidateAtlas checks the consistency of cached atlas entries.
 func (a *AtlasRenderer) ValidateAtlas() error {
 	type pair struct {
 		k atlasKey

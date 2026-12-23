@@ -1,5 +1,6 @@
 package ui
 
+// Switch binds an on or off setting to a boolean signal.
 func Switch(s *Scope, label string, value *Signal[bool], opts ControlOptions) *Control {
 	knob := Box("")
 	track := Box("", knob)

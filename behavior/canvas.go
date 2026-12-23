@@ -12,6 +12,7 @@ type Viewport struct {
 	Scale, MinScale, MaxScale float64
 }
 
+// CreateViewport creates a canvas transform with bounded zoom.
 func CreateViewport(minScale, maxScale, initial float64) *Viewport {
 	if !canvasFinite(minScale) || minScale <= 0 {
 		minScale = .1
@@ -26,15 +27,21 @@ func CreateViewport(minScale, maxScale, initial float64) *Viewport {
 }
 func canvasFinite(v float64) bool    { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func canvasFinitePoint(v Point) bool { return canvasFinite(v.X) && canvasFinite(v.Y) }
+
+// WorldToScreen applies the current scale and translation to a canvas point.
 func (v *Viewport) WorldToScreen(p Point) Point {
 	return Point{p.X*v.Scale + v.Translation.X, p.Y*v.Scale + v.Translation.Y}
 }
+
+// ScreenToWorld maps a display point back to canvas coordinates.
 func (v *Viewport) ScreenToWorld(p Point) Point {
 	if v.Scale <= 0 || !canvasFinite(v.Scale) {
 		return Point{}
 	}
 	return Point{(p.X - v.Translation.X) / v.Scale, (p.Y - v.Translation.Y) / v.Scale}
 }
+
+// PanBy shifts the viewport by a screen-space delta.
 func (v *Viewport) PanBy(delta Point) bool {
 	if !canvasFinitePoint(delta) {
 		return false
@@ -46,6 +53,8 @@ func (v *Viewport) PanBy(delta Point) bool {
 	v.Translation = next
 	return true
 }
+
+// ZoomAt changes scale while keeping the world point under screen fixed.
 func (v *Viewport) ZoomAt(screen Point, scale float64) bool {
 	if !canvasFinitePoint(screen) || !canvasFinite(scale) || scale <= 0 || !canvasFinite(v.Scale) || v.Scale <= 0 || v.MinScale <= 0 || v.MaxScale < v.MinScale {
 		return false
@@ -59,7 +68,11 @@ func (v *Viewport) ZoomAt(screen Point, scale float64) bool {
 	v.Scale, v.Translation = scale, next
 	return true
 }
+
+// ZoomBy multiplies the current scale about a fixed screen point.
 func (v *Viewport) ZoomBy(screen Point, factor float64) bool { return v.ZoomAt(screen, v.Scale*factor) }
+
+// Fit centers the world rectangle within the padded display bounds.
 func (v *Viewport) Fit(world, screen Rect, padding float64) bool {
 	if !canvasFinite(padding) || padding < 0 || world.W <= 0 || world.H <= 0 || screen.W <= 2*padding || screen.H <= 2*padding || v.MinScale <= 0 || v.MaxScale < v.MinScale {
 		return false
@@ -78,6 +91,8 @@ func (v *Viewport) Fit(world, screen Rect, padding float64) bool {
 	v.Scale, v.Translation = scale, next
 	return true
 }
+
+// VisibleWorld returns the world rectangle covered by the supplied screen bounds.
 func (v *Viewport) VisibleWorld(screen Rect) Rect {
 	return NormalizeRect(v.ScreenToWorld(Point{screen.X, screen.Y}), v.ScreenToWorld(Point{screen.X + screen.W, screen.Y + screen.H}))
 }
@@ -89,14 +104,20 @@ type ConnectPort struct {
 	Position   Point
 	Disabled   bool
 }
+
+// Connection identifies a directed edge between two ports.
 type Connection struct{ From, To string }
+
+// ConnectSource identifies the input method used to start an edge.
 type ConnectSource uint8
 
+// A connection can start with a pointer gesture or a keyboard selection.
 const (
 	ConnectPointer ConnectSource = iota
 	ConnectKeyboard
 )
 
+// Connect tracks a pending edge and the set of committed port pairs.
 type Connect struct {
 	ports        map[string]ConnectPort
 	order        []string
@@ -107,6 +128,7 @@ type Connect struct {
 	Source       ConnectSource
 }
 
+// CreateConnect registers the available ports and the rule for accepting an edge.
 func CreateConnect(ports []ConnectPort, allowed func(Connection) bool) *Connect {
 	c := &Connect{edges: map[Connection]struct{}{}, Allowed: allowed}
 	c.SetPorts(ports)
@@ -143,6 +165,8 @@ func (c *Connect) SetPorts(ports []ConnectPort) bool {
 	}
 	return true
 }
+
+// Active reports whether a source port has been selected.
 func (c *Connect) Active() bool { return c.From != "" }
 func (c *Connect) can(from, to string) bool {
 	a, okA := c.ports[from]
@@ -156,6 +180,8 @@ func (c *Connect) can(from, to string) bool {
 	}
 	return c.Allowed == nil || c.Allowed(e)
 }
+
+// Begin starts an edge at the specified source port.
 func (c *Connect) Begin(key string, source ConnectSource) bool {
 	p, ok := c.ports[key]
 	if !ok || p.Disabled {
@@ -187,6 +213,8 @@ func (c *Connect) Move(point Point, radius float64) bool {
 	}
 	return true
 }
+
+// Highlight selects a candidate destination for the active edge.
 func (c *Connect) Highlight(key string) bool {
 	if !c.Active() || !c.can(c.From, key) {
 		return false
@@ -230,6 +258,8 @@ func (c *Connect) Step(delta int, wrap bool) bool {
 	}
 	return c.Highlight(keys[i])
 }
+
+// Commit adds the pending edge if the selected pair is valid.
 func (c *Connect) Commit() (Connection, bool) {
 	e := Connection{c.From, c.Target}
 	if !c.can(e.From, e.To) {
@@ -239,7 +269,11 @@ func (c *Connect) Commit() (Connection, bool) {
 	c.Cancel()
 	return e, true
 }
+
+// Cancel clears the pending endpoints without removing committed edges.
 func (c *Connect) Cancel() { c.From, c.Target = "", ""; c.Position = Point{} }
+
+// Remove deletes a committed edge and reports whether it existed.
 func (c *Connect) Remove(e Connection) bool {
 	if _, ok := c.edges[e]; !ok {
 		return false
@@ -247,7 +281,11 @@ func (c *Connect) Remove(e Connection) bool {
 	delete(c.edges, e)
 	return true
 }
+
+// Has reports whether the directed edge is already present.
 func (c *Connect) Has(e Connection) bool { _, ok := c.edges[e]; return ok }
+
+// Connections returns the committed port pairs.
 func (c *Connect) Connections() []Connection {
 	out := make([]Connection, 0, len(c.edges))
 	for _, a := range c.order {
@@ -260,6 +298,8 @@ func (c *Connect) Connections() []Connection {
 	}
 	return out
 }
+
+// ConnectMessage formats an announcement for an action between two ports.
 func ConnectMessage(action, from, to string) string {
 	switch action {
 	case "start":

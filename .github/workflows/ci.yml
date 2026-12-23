@@ -36,6 +36,20 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Check Go formatting (gofmt)
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($unformatted) {
+            $unformatted
+            throw 'Run gofmt -w on the files listed above.'
+          }
+
+      - name: Check Go lint (golint)
+        shell: pwsh
+        run: go run golang.org/x/lint/golint@v0.0.0-20241112194109-818c5a804067 -set_exit_status ./...
+
       - name: Install Linux graphics dependencies
         if: runner.os == 'Linux'
         run: |

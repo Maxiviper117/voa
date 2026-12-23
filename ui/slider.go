@@ -6,6 +6,7 @@ import (
 	"math"
 )
 
+// Slider binds an integer signal to a labeled slider with pointer and keyboard input.
 func Slider(s *Scope, label string, value *Signal[int], opts ControlOptions) *Control {
 	fill, empty := Box(""), Box("")
 	rail := Box("", fill, empty)

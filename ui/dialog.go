@@ -1,10 +1,12 @@
 package ui
 
+// Overlay groups a floating subtree with the controls that participate in its focus scope.
 type Overlay struct {
 	Root     *Node
 	Controls []*Control
 }
 
+// Open presents the overlay in f and registers the close callback.
 func (o Overlay) Open(f *FocusScope, onClose func()) {
 	if f == nil || f.OverlayOpen() {
 		return
@@ -12,6 +14,8 @@ func (o Overlay) Open(f *FocusScope, onClose func()) {
 	f.onClose = onClose
 	f.ShowOverlay(o.Root, o.Controls...)
 }
+
+// Dialog builds a dialog overlay with a title, description and action controls.
 func Dialog(title, description string, buttons ...*Control) Overlay {
 	nodes := []*Node{Text(title, "text-xl font-semibold text-zinc-950"), Text(description, "text-sm text-zinc-500")}
 	var actions []*Node

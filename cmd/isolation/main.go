@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Maxiviper117/voa/bridge"
+	"github.com/Maxiviper117/voa/demo/pages"
 	"github.com/Maxiviper117/voa/internal/threadid"
 	"github.com/Maxiviper117/voa/motion"
 	"github.com/Maxiviper117/voa/ui"
@@ -110,35 +111,23 @@ func main() {
 	stop := make(chan struct{})
 	defer close(stop)
 	go application(mail, jobs, results, stop)
-	phaseLabel := ui.Text("READY", "text-3xl font-semibold text-zinc-950")
-	thumb := ui.Box("w-28 h-16 bg-zinc-950 rounded-lg items-center justify-center", ui.Text("Motion", "text-sm font-semibold text-white"))
-	spinner := ui.Box("w-16 h-16 bg-zinc-950 rounded-lg items-center justify-center", ui.Icon("lucide/zap", "w-8 h-8 text-white"))
-	trigger := ui.Button("Block app for 1.2s", "w-48 h-10 bg-zinc-950 rounded-md text-white text-sm font-semibold", func() {
+	page := pages.NewIsolation(func() {
 		select {
 		case jobs <- struct{}{}:
 		default:
 		}
 	})
-	card := func(title string, value *ui.Node, description string) *ui.Node {
-		return ui.Box("flex-1 h-36 border border-zinc-200 bg-white rounded-xl p-5 gap-2", ui.Text(title, "text-sm font-semibold text-zinc-600"), value, ui.Text(description, "text-sm text-zinc-500"))
-	}
-	root := ui.Box("bg-white p-8 gap-5",
-		ui.Box("gap-1", ui.Text("Render thread isolation", "text-3xl font-semibold text-zinc-950"), ui.Text("Application state and rendering run on different OS threads.", "text-sm text-zinc-500")),
-		ui.Box("flex-row gap-4 h-36", card("APPLICATION THREAD", phaseLabel, "Deliberate CPU-bound stall"), card("RENDER THREAD", ui.Text("RUNNING", "text-3xl font-semibold text-zinc-950"), "Independent native frame clock")),
-		ui.Box("border border-zinc-200 rounded-xl p-5 gap-4 h-[304px]", ui.Text("Render-owned animation", "text-xl font-semibold text-zinc-950"), ui.Text("The moving layer and spinner continue when the app thread is blocked.", "text-sm text-zinc-500"), ui.Box("flex-row h-24 items-center px-3 bg-zinc-100 rounded-lg", thumb), ui.Box("flex-row justify-between items-center", trigger, spinner)),
-		ui.Box("border border-zinc-200 p-4 rounded-lg gap-2", ui.Text("One-slot immutable mailbox", "text-lg font-semibold text-zinc-950"), ui.Text("No shared mutable scene. No app-thread lock in the renderer. Stale revisions are rejected.", "text-sm text-zinc-500")),
-		ui.Text("120 HZ TARGET / OPENGL / GLYPH ATLAS", "text-xs font-mono text-zinc-500"))
 	// Warm the glyph atlas for every application badge before timing.
 	for _, p := range []string{"BLOCKED", "RECOVERED", "READY"} {
-		phaseLabel.Label = p
-		_, e = atlas.PrepareMotionScene(root)
+		page.Phase.Label = p
+		_, e = atlas.PrepareMotionScene(page.Root)
 		must(e)
 	}
 	engine := motion.New()
 	x := engine.Track(0)
 	angle := engine.Track(0)
 	poses := func() []ui.LayerPose {
-		return []ui.LayerPose{{Node: thumb, X: x.Value(), Scale: 1, Opacity: 1}, {Node: spinner, Scale: 1, Opacity: 1, Angle: angle.Value()}}
+		return []ui.LayerPose{{Node: page.Thumb, X: x.Value(), Scale: 1, Opacity: 1}, {Node: page.Spinner, Scale: 1, Opacity: 1, Angle: angle.Value()}}
 	}
 	render := func(path string) ui.AtlasStats { v, e := atlas.MotionFrame(poses(), path); must(e); return v }
 	var cur bridge.Cursor
@@ -173,14 +162,14 @@ func main() {
 			if s.Phase != oldPhase {
 				switch s.Phase {
 				case bridge.Busy:
-					phaseLabel.Label = "BLOCKED"
+					page.Phase.Label = "BLOCKED"
 					probeAt = now.Add(160 * time.Millisecond)
 				case bridge.Recovered:
-					phaseLabel.Label = "RECOVERED"
+					page.Phase.Label = "RECOVERED"
 				case bridge.Ready:
-					phaseLabel.Label = "READY"
+					page.Phase.Label = "READY"
 				}
-				st, e := atlas.PrepareMotionScene(root)
+				st, e := atlas.PrepareMotionScene(page.Root)
 				must(e)
 				if st.UploadBytes != 0 {
 					log.Fatalf("prewarm missed %d bytes", st.UploadBytes)
@@ -207,11 +196,11 @@ func main() {
 			return
 		}
 		if kind == 4 {
-			root.Click(px, py)
+			page.Root.Click(px, py)
 		}
 		if *out != "" && !newStart && now.Sub(start) > 200*time.Millisecond {
-			b := trigger.Bounds
-			must(w.InjectPointer(4, b.X+b.W/2, b.Y+b.H/2, func(k int, x, y float64) { root.Click(x, y) }))
+			b := page.Trigger.Bounds
+			must(w.InjectPointer(4, b.X+b.W/2, b.Y+b.H/2, func(k int, x, y float64) { page.Root.Click(x, y) }))
 			newStart = true
 		}
 		t := time.Now()

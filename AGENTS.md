@@ -18,9 +18,15 @@ Keep every `internal/` package independent of `ui/`, including transitive import
 - `internal/render` coordinates presentation using scene, runtime, motion and platform. Keep application state on the app thread and presentation on the render thread. Preserve the public `unified/` entry points.
 - Isolate SDL, cgo, OS-specific integration and native handle lifetimes in `internal/platform` on the locked OS thread. Keep the existing `internal/threadid` helper limited to diagnostics. Store SVGs and notices in `internal/icons/assets`. Only the SVGs are embedded.
 
+## Go formatting and linting
+
+- Keep Go code clean as you write it. Use idiomatic names, consistent method receivers and meaningful Go doc comments that begin with the exported identifier.
+- After every Go change, including new files and tests, run `gofmt -w <files>` only on the files you changed. Verify `gofmt -l <files>` prints nothing.
+- Run `golint ./...` before finishing. If `golint` is missing, use `go run golang.org/x/lint/golint@v0.0.0-20241112194109-818c5a804067 ./...`. Check the output even when the command exits successfully.
+- Aim for zero warnings. Fix all findings introduced by your changes and rerun both checks. Preserve public APIs and avoid suppressing warnings. Report any remaining findings or checks you could not run.
+
 ## Verification
 
-- Format only the Go files you change with `gofmt -w <files>`. Verify `gofmt -l <files>` prints nothing. Run `golint ./...` and address new findings. If `golint` is missing, use `go run golang.org/x/lint/golint@v0.0.0-20241112194109-818c5a804067 ./...`.
 - Add colocated unit and regression tests for changed behavior, including equivalent actions across input sources. Model important state-machine and concurrency invariants in `model/` with TLA-ts. With `tla` on PATH, run the matching scripts, such as `bash model/verify-controls.sh` or `bash model/verify-scene.sh`.
 - Follow [README.md](README.md) for native dependencies and capture commands. Run `go test ./...`, `go test -race ./...`, `go vet ./...` and `go build ./cmd/...`. Preserve Windows and Linux CI.
 - Exercise `kitchen` for controls, `behaviorlab` for interactions and `unified` for rendering, stale input and thread ownership. Run the fixtures relevant to the change and report any checks you could not verify.

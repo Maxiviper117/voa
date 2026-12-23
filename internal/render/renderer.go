@@ -3,43 +3,75 @@ package render
 
 import (
 	"fmt"
+	"math"
+	"strings"
+	"time"
+
 	"github.com/Maxiviper117/voa/internal/platform"
 	"github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/motion"
-	"math"
-	"strings"
-	"time"
 )
 
+// Event carries a targeted action back to the application thread.
 type Event = runtime.Event
 
 type hit struct {
 	rect    scene.Rect
 	binding scene.Binding
 }
+
+// Presented records the hit regions and focus of the frame visible to the user.
 type Presented struct {
 	Revision   uint64
 	Focus      scene.KeyRef
 	FocusToken uint64
 	hits       []hit
 }
-type rowMotion struct{ x, y *motion.Track }
+
+// Layer holds the render-owned tracks of a retained scene element.
+type Layer struct {
+	X, Y, Scale, Opacity *motion.Track
+}
+
+func newLayer(e *motion.Engine) Layer {
+	return Layer{e.Track(0), e.Track(0), e.Track(1), e.Track(1)}
+}
+
+// Layer returns the tracks for a mounted layer key. Removing the key
+// disposes its tracks. An unknown key returns a zero Layer.
+func (r *Renderer) Layer(key string) Layer { return r.motions[key] }
+
+func (m Layer) bounds(rect, root scene.Rect) scene.Rect {
+	scale := m.Scale.Value()
+	cx, cy := root.X+root.W/2, root.Y+root.H/2
+	rect.X = cx + (rect.X-cx)*scale + m.X.Value()
+	rect.Y = cy + (rect.Y-cy)*scale + m.Y.Value()
+	rect.W *= scale
+	rect.H *= scale
+	return rect
+}
+
+// Renderer owns the mounted tree, animation tracks and native resources on the render thread.
 type Renderer struct {
 	Window                    *platform.Window
 	Atlas                     *platform.AtlasRenderer
 	Engine                    *motion.Engine
-	Tree                      *scene.SceneTree
+	Tree                      *scene.Tree
 	Current                   scene.Scene
 	Displayed                 Presented
-	motions                   map[string]rowMotion
+	motions                   map[string]Layer
 	Reused, Skipped, Disposed int
 	DrawableRebuilds          int
+	preparedBytes             int
 }
 
+// NewRenderer binds a window and atlas to a render-thread scene consumer.
 func NewRenderer(w *platform.Window, a *platform.AtlasRenderer) *Renderer {
-	return &Renderer{Window: w, Atlas: a, Engine: motion.New(), motions: map[string]rowMotion{}}
+	return &Renderer{Window: w, Atlas: a, Engine: motion.New(), motions: map[string]Layer{}}
 }
+
+// Apply mounts a scene revision and reconciles retained nodes and motion tracks.
 func (r *Renderer) Apply(s scene.Scene) error {
 	if s.Revision <= r.Current.Revision {
 		return fmt.Errorf("stale scene application")
@@ -57,7 +89,7 @@ func (r *Renderer) Apply(s scene.Scene) error {
 			n := r.Tree.Nodes[key]
 			m := r.motions[key]
 			b := n.Bounds
-			before[key] = old{b, scene.Rect{X: b.X + m.x.Value(), Y: b.Y + m.y.Value(), W: b.W, H: b.H}, m.x.Velocity(), m.y.Velocity()}
+			before[key] = old{b, scene.Rect{X: b.X + m.X.Value(), Y: b.Y + m.Y.Value(), W: b.W, H: b.H}, m.X.Velocity(), m.Y.Velocity()}
 		}
 	}
 	next, e := scene.MountScene(s.Root, r.Tree)
@@ -70,15 +102,17 @@ func (r *Renderer) Apply(s scene.Scene) error {
 		}
 		r.DrawableRebuilds++
 	}
-	if _, e = r.Atlas.PrepareMotionScene(next.Root); e != nil {
+	stats, e := r.Atlas.PrepareMotionScene(next.Root)
+	if e != nil {
 		return e
 	}
+	r.preparedBytes += stats.UploadBytes
 	live := map[string]bool{}
 	for _, key := range next.Rows {
 		live[key] = true
 		m, ok := r.motions[key]
 		if !ok {
-			m = rowMotion{r.Engine.Track(0), r.Engine.Track(0)}
+			m = newLayer(r.Engine)
 			r.motions[key] = m
 		}
 		n := next.Nodes[key]
@@ -88,17 +122,19 @@ func (r *Renderer) Apply(s scene.Scene) error {
 			}
 			r.Reused++
 			if b.base.X != n.Bounds.X || b.base.Y != n.Bounds.Y {
-				m.x.Drag(b.visual.X-n.Bounds.X, b.vx)
-				m.y.Drag(b.visual.Y-n.Bounds.Y, b.vy)
-				m.x.To(0, motion.DefaultSpring)
-				m.y.To(0, motion.DefaultSpring)
+				m.X.Drag(b.visual.X-n.Bounds.X, b.vx)
+				m.Y.Drag(b.visual.Y-n.Bounds.Y, b.vy)
+				m.X.To(0, motion.DefaultSpring)
+				m.Y.To(0, motion.DefaultSpring)
 			}
 		}
 	}
 	for k, m := range r.motions {
 		if !live[k] {
-			m.x.Dispose()
-			m.y.Dispose()
+			m.X.Dispose()
+			m.Y.Dispose()
+			m.Scale.Dispose()
+			m.Opacity.Dispose()
 			delete(r.motions, k)
 			r.Disposed++
 		}
@@ -107,7 +143,14 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	r.Current = s
 	return nil
 }
+
+// PreparationBytes returns cumulative atlas uploads during scene preparation.
+func (r *Renderer) PreparationBytes() int { return r.preparedBytes }
+
+// Advance samples the renderer's animation tracks at the supplied time.
 func (r *Renderer) Advance(at time.Duration) { r.Engine.AdvanceTo(at) }
+
+// Present draws the current scene and optionally writes a screenshot.
 func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	if r.Tree == nil {
 		return platform.AtlasStats{}, fmt.Errorf("no scene")
@@ -115,7 +158,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	var poses []platform.LayerPose
 	for _, key := range r.Tree.Rows {
 		m := r.motions[key]
-		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.x.Value(), Y: m.y.Value(), Scale: 1, Opacity: 1})
+		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: m.Opacity.Value()})
 	}
 	st, e := r.Atlas.MotionFrame(poses, shot)
 	if e != nil {
@@ -141,9 +184,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		m := r.motions[row]
 		for key, b := range r.Tree.Bindings {
 			if b.Action != "" && rowFor(key) == row {
-				rect := r.Tree.Nodes[key].Bounds
-				rect.X += m.x.Value()
-				rect.Y += m.y.Value()
+				rect := m.bounds(r.Tree.Nodes[key].Bounds, r.Tree.Nodes[row].Bounds)
 				p.hits = append(p.hits, hit{rect, b})
 			}
 		}
@@ -151,6 +192,8 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	r.Displayed = p
 	return st, nil
 }
+
+// Event targets native input against the frame that was presented.
 func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 	base := Event{Revision: p.Revision, FocusToken: p.FocusToken}
 	switch e.Kind {
@@ -189,6 +232,8 @@ func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 	}
 	return base, false
 }
+
+// Point returns the center of a presented hit region for an ID and action.
 func (p Presented) Point(id int, action string) (float64, float64, bool) {
 	for _, h := range p.hits {
 		if h.binding.Target.ID == id && h.binding.Action == action {
@@ -197,10 +242,12 @@ func (p Presented) Point(id int, action string) (float64, float64, bool) {
 	}
 	return 0, 0, false
 }
+
+// Position returns the animated vertical position of a mounted row.
 func (r *Renderer) Position(id int) float64 {
 	for _, key := range r.Tree.Rows {
 		if r.Tree.Bindings[key].Target.ID == id {
-			return r.Tree.Nodes[key].Bounds.Y + r.motions[key].y.Value()
+			return r.Tree.Nodes[key].Bounds.Y + r.motions[key].Y.Value()
 		}
 	}
 	return math.NaN()

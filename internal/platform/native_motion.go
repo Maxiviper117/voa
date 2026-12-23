@@ -14,6 +14,7 @@ import (
 	"unsafe"
 )
 
+// LayerPose specifies a layer's transform and opacity relative to its prepared geometry.
 type LayerPose struct {
 	Node                        *Node
 	X, Y, Scale, Angle, Opacity float64
@@ -44,20 +45,28 @@ func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
 		x, y := (float64(v.position.x)-centerX)*p.Scale, (float64(v.position.y)-centerY)*p.Scale
 		v.position.x = C.float(centerX + x*cs - y*sn + p.X)
 		v.position.y = C.float(centerY + x*sn + y*cs + p.Y)
-		v.color.a = C.uint8_t(math.Round(float64(v.color.a) * max(0, min(1, p.Opacity))))
+		alpha := float64(v.color.a) / C.channelMax * max(0, min(1, p.Opacity))
+		v.color.a = channel(uint8(math.Round(255 * alpha)))
 	}
 }
 
-// Animate independent, non-overlapping layer roots from cached base vertices.
+// The Windows wall clock can round a whole preparation interval to zero.
+// Use the same high-resolution SDL clock for both parts of a frame.
+type motionClock uint64
+
+func (start motionClock) elapsed() time.Duration {
+	ticks := uint64(C.SDL_GetPerformanceCounter()) - uint64(start)
+	return time.Duration(float64(ticks) * float64(time.Second) / float64(C.SDL_GetPerformanceFrequency()))
+}
+
+// MotionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
 func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
 	st := AtlasStats{}
 	if !a.ready {
 		return st, fmt.Errorf("prepare a scene first")
 	}
-	start := time.Now()
-	a.motionSolid = append(a.motionSolid[:0], a.solid...)
-	a.motionText = append(a.motionText[:0], a.textured...)
+	start := motionClock(C.SDL_GetPerformanceCounter())
 	var spans, textSpans []vertexSpan
 	for _, p := range poses {
 		if p.Node == nil || p.Scale < 0 {
@@ -73,7 +82,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			}
 		}
 		spans = append(spans, r)
-		applyPose(a.motionSolid, r, p)
+
 		tr := a.texturedRanges[p.Node]
 		for _, other := range textSpans {
 			if tr.start < other.end && other.start < tr.end {
@@ -81,44 +90,55 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			}
 		}
 		textSpans = append(textSpans, tr)
-		applyPose(a.motionText, tr, p)
 	}
-	st.Prepare = time.Since(start)
-	start = time.Now()
-	if C.SDL_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.SDL_RenderClear(a.w.r) != 0 {
-		return st, sdlError("motion clear")
-	}
-	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
-		if len(v) == 0 || len(i) == 0 {
+	if a.gpu.enabled(a.w) {
+		if err := a.drawGPU(poses, spans, textSpans, &st, start); err != nil {
+			return st, err
+		}
+	} else {
+		a.motionSolid = append(a.motionSolid[:0], a.solid...)
+		a.motionText = append(a.motionText[:0], a.textured...)
+		for i, p := range poses {
+			applyPose(a.motionSolid, spans[i], p)
+			applyPose(a.motionText, textSpans[i], p)
+		}
+		st.Prepare = start.elapsed()
+
+		if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
+			return st, sdlError("motion clear")
+		}
+		draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
+			if len(v) == 0 || len(i) == 0 {
+				return nil
+			}
+			if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
+				return sdlError("motion draw")
+			}
+			st.GeometryCalls++
 			return nil
 		}
-		if C.SDL_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
-			return sdlError("motion draw")
-		}
-		st.GeometryCalls++
-		return nil
-	}
-	if err := draw(nil, a.motionSolid, staticIndices(a.solidIndices, spans)); err != nil {
-		return st, err
-	}
-	if err := draw(a.tex, a.motionText, staticIndices(a.texturedIndices, textSpans)); err != nil {
-		return st, err
-	}
-	// Draw each moving sibling layer as shape then glyphs so intersecting cards occlude correctly.
-	for i, r := range spans {
-		if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+		if err := draw(nil, a.motionSolid, staticIndices(a.solidIndices, spans)); err != nil {
 			return st, err
 		}
-		tr := textSpans[i]
-		if err := draw(a.tex, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
+		if err := draw(a.tex, a.motionText, staticIndices(a.texturedIndices, textSpans)); err != nil {
 			return st, err
+		}
+		// Draw each moving sibling layer as shape then glyphs so intersecting cards occlude correctly.
+		for i, r := range spans {
+			if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+				return st, err
+			}
+			tr := textSpans[i]
+			if err := draw(a.tex, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
+				return st, err
+			}
 		}
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
 		defer C.cairo_surface_destroy(surf)
 		C.cairo_surface_flush(surf)
-		if C.SDL_RenderReadPixels(a.w.r, nil, pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
+		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
 			return st, sdlError("motion capture")
 		}
 		C.cairo_surface_mark_dirty(surf)
@@ -128,12 +148,16 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			return st, fmt.Errorf("motion capture failed")
 		}
 	}
-	C.SDL_RenderPresent(a.w.r)
-	st.Submit = time.Since(start)
+	if C.voa_present(a.w.r) != 0 {
+		return st, sdlError("present")
+	}
+	st.Submit = start.elapsed() - st.Prepare
 	return st, nil
 }
 
+// PrepareMotionScene caches the base geometry used by subsequent motion frames.
 func (a *AtlasRenderer) PrepareMotionScene(root *Node) (AtlasStats, error) {
+	a.gpu.invalidate()
 	a.stats = AtlasStats{}
 	t := time.Now()
 	if err := a.measure(root); err != nil {

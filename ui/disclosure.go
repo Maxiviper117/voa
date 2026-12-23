@@ -1,5 +1,6 @@
 package ui
 
+// Disclosure returns a toggle and a content view whose visibility follows opened.
 func Disclosure(s *Scope, label string, opened *Signal[bool], content *Node, opts ControlOptions) (*Control, *Node) {
 	c := ActionButton(s, label, func() { opened.Update(func(v bool) bool { return !v }) }, opts)
 	c.semantics.Role = "disclosure"

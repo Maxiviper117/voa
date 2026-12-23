@@ -5,8 +5,10 @@ import (
 	"github.com/Maxiviper117/voa/style"
 )
 
+// Rect describes a node's bounds in layout coordinates.
 type Rect = layout.Rect
 
+// Node is a retained element with layout, styling, children and optional interaction.
 type Node struct {
 	Label, Class  string
 	Style         style.Style
@@ -20,6 +22,7 @@ type Node struct {
 	Absolute      *Rect // renderer-local anchored overlay geometry
 }
 
+// MakeNode constructs an element and resolves its utility classes.
 func MakeNode(kind, label, class string, children ...*Node) *Node {
 	st, err := style.ParseClasses(class)
 	if err != nil {
@@ -27,13 +30,21 @@ func MakeNode(kind, label, class string, children ...*Node) *Node {
 	}
 	return &Node{Label: label, Class: class, Style: st, Children: children, Kind: kind, Caret: -1}
 }
+
+// Box groups children in a styled layout container.
 func Box(class string, children ...*Node) *Node { return MakeNode("box", "", class, children...) }
-func Text(label, class string) *Node            { return MakeNode("text", label, class) }
+
+// Text creates a styled label node.
+func Text(label, class string) *Node { return MakeNode("text", label, class) }
+
+// Button creates a labeled node that invokes action on a click.
 func Button(label, class string, action func()) *Node {
 	n := MakeNode("button", label, class)
 	n.Action = action
 	return n
 }
+
+// IsButton reports whether the node represents a button.
 func (n *Node) IsButton() bool { return n.Kind == "button" }
 
 var nodeLayout = layout.Access[*Node]{
@@ -46,8 +57,13 @@ var nodeLayout = layout.Access[*Node]{
 	SetBounds:     func(n *Node, r Rect) { n.Bounds = r },
 }
 
+// Preferred returns the width and height requested by the subtree.
 func (n *Node) Preferred() (float64, float64) { return nodeLayout.Preferred(n) }
-func (n *Node) Layout(r Rect)                 { nodeLayout.Layout(n, r) }
+
+// Layout positions the subtree within the supplied bounds.
+func (n *Node) Layout(r Rect) { nodeLayout.Layout(n, r) }
+
+// Click hit-tests the subtree and reports whether the click was handled.
 func (n *Node) Click(x, y float64) bool {
 	b := n.Bounds
 	if x < b.X || y < b.Y || x >= b.X+b.W || y >= b.Y+b.H {
@@ -64,6 +80,8 @@ func (n *Node) Click(x, y float64) bool {
 	}
 	return false
 }
+
+// Find returns the first node with the requested label or nil.
 func (n *Node) Find(label string) *Node {
 	if n.Label == label {
 		return n

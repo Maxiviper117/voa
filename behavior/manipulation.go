@@ -13,6 +13,7 @@ type Preview[T comparable] struct {
 	active          bool
 }
 
+// NewPreview initializes a reversible draft from a committed value.
 func NewPreview[T comparable](value T) *Preview[T] { return &Preview[T]{original: value, draft: value} }
 func (p *Preview[T]) Begin() bool {
 	if p.active {
@@ -53,18 +54,24 @@ func manipSnap(v, step float64) float64 {
 	return v
 }
 
+// MoveOptions defines bounds and increments for moving a rectangle.
 type MoveOptions struct {
 	Bounds       *Rect
 	Step         Point
 	LockX, LockY bool
 }
+
+// Move previews constrained changes to a rectangle's position.
 type Move struct {
 	Preview *Preview[Rect]
 	opts    MoveOptions
 	origin  Rect
 }
 
+// NewMove binds a starting rectangle to its movement constraints.
 func NewMove(rect Rect, opts MoveOptions) *Move { return &Move{Preview: NewPreview(rect), opts: opts} }
+
+// Begin starts a reversible move from the current rectangle.
 func (m *Move) Begin() bool {
 	if !m.Preview.Begin() {
 		return false
@@ -72,6 +79,8 @@ func (m *Move) Begin() bool {
 	m.origin = m.Preview.Value()
 	return true
 }
+
+// MoveBy applies displacement from the start of the gesture within the configured bounds.
 func (m *Move) MoveBy(delta Point) bool {
 	if !m.Preview.Active() || !dragPointFinite(delta) {
 		return false
@@ -89,6 +98,8 @@ func (m *Move) MoveBy(delta Point) bool {
 	}
 	return m.Preview.Try(r)
 }
+
+// Nudge applies a delta relative to the current preview position.
 func (m *Move) Nudge(delta Point) bool {
 	if !m.Preview.Active() {
 		return false
@@ -96,10 +107,14 @@ func (m *Move) Nudge(delta Point) bool {
 	r := m.Preview.Value()
 	return m.MoveBy(Point{r.X - m.origin.X + delta.X, r.Y - m.origin.Y + delta.Y})
 }
+
+// MoveMessage formats a position update for assistive technology.
 func MoveMessage(label string, p Point) string { return fmt.Sprintf("%s at %g, %g", label, p.X, p.Y) }
 
+// ResizeEdge identifies one or more sides of a rectangle to adjust.
 type ResizeEdge uint8
 
+// Resize edges can be combined to move a corner.
 const (
 	ResizeLeft ResizeEdge = 1 << iota
 	ResizeRight
@@ -107,10 +122,13 @@ const (
 	ResizeBottom
 )
 
+// ResizeOptions defines size limits, step sizes and enclosing bounds.
 type ResizeOptions struct {
 	Bounds         *Rect
 	Min, Max, Step Point
 }
+
+// Resize tracks a draft rectangle while selected edges move.
 type Resize struct {
 	Preview *Preview[Rect]
 	opts    ResizeOptions
@@ -118,9 +136,12 @@ type Resize struct {
 	edge    ResizeEdge
 }
 
+// NewResize binds a starting rectangle to its size constraints.
 func NewResize(rect Rect, opts ResizeOptions) *Resize {
 	return &Resize{Preview: NewPreview(rect), opts: opts}
 }
+
+// Begin starts resizing the requested edge or corner.
 func (r *Resize) Begin(edge ResizeEdge) bool {
 	if edge == 0 || edge&^(ResizeLeft|ResizeRight|ResizeTop|ResizeBottom) != 0 || edge&ResizeLeft != 0 && edge&ResizeRight != 0 || edge&ResizeTop != 0 && edge&ResizeBottom != 0 {
 		return false
@@ -132,6 +153,8 @@ func (r *Resize) Begin(edge ResizeEdge) bool {
 	r.origin = r.Preview.Value()
 	return true
 }
+
+// By adjusts the selected edges by a relative displacement.
 func (r *Resize) By(delta Point) bool {
 	if !r.Preview.Active() || !dragPointFinite(delta) {
 		return false
@@ -198,29 +221,38 @@ func (r *Resize) Nudge(delta Point) bool {
 	}
 	return r.By(Point{dx + delta.X, dy + delta.Y})
 }
+
+// ResizeMessage formats a size update for assistive technology.
 func ResizeMessage(label string, r Rect) string {
 	return fmt.Sprintf("%s resized to %g × %g", label, r.W, r.H)
 }
 
-// Swipe actions expose a transient signed offset and explicit outcome on release.
+// SwipeOptions configures the reveal and activation thresholds for a horizontal swipe.
 // Leftward swipes expose trailing actions; rightward swipes expose leading ones.
 type SwipeOptions struct {
 	Leading, Trailing float64
 	FullSwipe         float64
 	AllowFull         bool
 }
+
+// SwipeResult reports the settled offset and whether to reveal or trigger an action.
 type SwipeResult struct {
 	Offset         float64
 	Open, Activate bool
 	Direction      int
 }
+
+// SwipeActions tracks horizontal displacement and resolves the action on release.
 type SwipeActions struct {
 	opts           SwipeOptions
 	offset, origin float64
 	active         bool
 }
 
+// NewSwipeActions creates a swipe controller with the given thresholds.
 func NewSwipeActions(opts SwipeOptions) *SwipeActions { return &SwipeActions{opts: opts} }
+
+// Begin records the offset at the start of the gesture.
 func (s *SwipeActions) Begin() bool {
 	if s.active {
 		return false
@@ -229,7 +261,11 @@ func (s *SwipeActions) Begin() bool {
 	s.active = true
 	return true
 }
+
+// Offset returns the signed horizontal displacement.
 func (s *SwipeActions) Offset() float64 { return s.offset }
+
+// By adjusts the reveal distance by a horizontal delta.
 func (s *SwipeActions) By(dx float64) bool {
 	if !s.active || math.IsNaN(dx) || math.IsInf(dx, 0) {
 		return false
@@ -250,6 +286,8 @@ func (s *SwipeActions) By(dx float64) bool {
 	s.offset = n
 	return changed
 }
+
+// Release settles the swipe and reports the resulting action.
 func (s *SwipeActions) Release() SwipeResult {
 	if !s.active {
 		return SwipeResult{Offset: s.offset, Open: s.offset != 0}
@@ -272,6 +310,8 @@ func (s *SwipeActions) Release() SwipeResult {
 	s.offset = 0
 	return SwipeResult{}
 }
+
+// Cancel restores the offset from the start of the gesture.
 func (s *SwipeActions) Cancel() float64 {
 	if s.active {
 		s.offset = s.origin
@@ -279,6 +319,8 @@ func (s *SwipeActions) Cancel() float64 {
 	s.active = false
 	return s.offset
 }
+
+// Close hides the revealed actions.
 func (s *SwipeActions) Close() { s.active = false; s.offset = 0 }
 
 // Hold and repeat are clock-driven: Tick returns how many actions became due.
@@ -291,9 +333,12 @@ type Hold struct {
 	next          time.Time
 }
 
+// NewHold configures the delay before activation and the repeat interval.
 func NewHold(delay, repeat time.Duration) *Hold {
 	return &Hold{Delay: max(0, delay), Repeat: max(0, repeat), MaxBurst: 32}
 }
+
+// Press starts timing a hold at the supplied instant.
 func (h *Hold) Press(now time.Time) bool {
 	if h.active {
 		return false
@@ -303,6 +348,8 @@ func (h *Hold) Press(now time.Time) bool {
 	h.next = now.Add(h.Delay)
 	return true
 }
+
+// Tick returns the number of hold activations due by now.
 func (h *Hold) Tick(now time.Time) int {
 	if !h.active || h.fired || now.Before(h.next) {
 		return 0
@@ -317,17 +364,25 @@ func (h *Hold) Tick(now time.Time) int {
 	h.next = now.Add(h.Repeat - now.Sub(h.next)%h.Repeat)
 	return int(min(count, int64(burst)))
 }
-func (h *Hold) Release() { h.active = false }
-func (h *Hold) Cancel()  { h.Release() }
 
+// Release ends the hold and stops future activations.
+func (h *Hold) Release() { h.active = false }
+
+// Cancel abandons a pending or repeating hold.
+func (h *Hold) Cancel() { h.Release() }
+
+// Repeat fires immediately on press and then repeats while held.
 type Repeat struct {
 	hold   *Hold
 	active bool
 }
 
+// NewRepeat sets the delay before repetition and the interval between activations.
 func NewRepeat(initial, interval time.Duration) *Repeat {
 	return &Repeat{hold: NewHold(initial, interval)}
 }
+
+// Press starts repetition and returns the immediate activation count.
 func (r *Repeat) Press(now time.Time) int {
 	if r.active {
 		return 0
@@ -336,14 +391,20 @@ func (r *Repeat) Press(now time.Time) int {
 	r.hold.Press(now)
 	return 1
 }
+
+// Tick returns the number of repeat activations due by now.
 func (r *Repeat) Tick(now time.Time) int {
 	if !r.active {
 		return 0
 	}
 	return r.hold.Tick(now)
 }
+
+// Release stops repeating after the input is released.
 func (r *Repeat) Release() { r.active = false; r.hold.Release() }
-func (r *Repeat) Cancel()  { r.Release() }
+
+// Cancel stops repetition when the gesture is interrupted.
+func (r *Repeat) Cancel() { r.Release() }
 
 // Area maps pointer coordinates to a bounded, optionally stepped 2D value.
 type Area struct {
@@ -352,6 +413,7 @@ type Area struct {
 	FlipY          bool
 }
 
+// At maps a pointer position to a value in the configured range.
 func (a Area) At(pointer Point) Point {
 	x, y := 0.0, 0.0
 	if a.Bounds.W > 0 {
@@ -365,6 +427,8 @@ func (a Area) At(pointer Point) Point {
 	}
 	return Point{Clamp(a.Min.X+manipSnap(x*(a.Max.X-a.Min.X), a.Step.X), a.Min.X, a.Max.X), Clamp(a.Min.Y+manipSnap(y*(a.Max.Y-a.Min.Y), a.Step.Y), a.Min.Y, a.Max.Y)}
 }
+
+// Position maps a value back to its position in the area.
 func (a Area) Position(value Point) Point {
 	x, y := 0.0, 0.0
 	if a.Max.X > a.Min.X {
@@ -384,10 +448,14 @@ type Span struct {
 	ID, Track  string
 	Start, End float64
 }
+
+// SpanOptions defines track bounds, snapping, length limits and overlap policy.
 type SpanOptions struct {
 	Min, Max, Step, MinLength, MaxLength float64
 	DisallowOverlap                      bool
 }
+
+// Spans maintains reversible edits to intervals on named tracks.
 type Spans struct {
 	original, draft []Span
 	opts            SpanOptions
@@ -397,6 +465,8 @@ type Spans struct {
 func spanValid(s Span) bool {
 	return s.ID != "" && s.Track != "" && s.End > s.Start && !math.IsNaN(s.Start) && !math.IsNaN(s.End) && !math.IsInf(s.Start, 0) && !math.IsInf(s.End, 0)
 }
+
+// IsSpanFree reports whether the candidate avoids conflicts on its track.
 func IsSpanFree(spans []Span, candidate Span) bool {
 	if !spanValid(candidate) {
 		return false
@@ -408,6 +478,8 @@ func IsSpanFree(spans []Span, candidate Span) bool {
 	}
 	return true
 }
+
+// NewSpans validates the initial intervals against the editing constraints.
 func NewSpans(spans []Span, opts SpanOptions) (*Spans, error) {
 	if math.IsNaN(opts.Min) || math.IsNaN(opts.Max) || opts.Max <= opts.Min || opts.MinLength < 0 || opts.MinLength > opts.Max-opts.Min || (opts.MaxLength > 0 && opts.MaxLength < opts.MinLength) {
 		return nil, fmt.Errorf("invalid span bounds")
@@ -425,12 +497,16 @@ func NewSpans(spans []Span, opts SpanOptions) (*Spans, error) {
 	}
 	return &Spans{original: slices.Clone(spans), opts: opts}, nil
 }
+
+// Rows returns the current intervals including pending edits.
 func (s *Spans) Rows() []Span {
 	if s.active {
 		return slices.Clone(s.draft)
 	}
 	return slices.Clone(s.original)
 }
+
+// Begin opens a draft for interval edits.
 func (s *Spans) Begin() bool {
 	if s.active {
 		return false
@@ -444,6 +520,8 @@ func (s *Spans) allowed(p Span) bool {
 	return spanValid(p) && p.Start >= s.opts.Min && p.End <= s.opts.Max && length >= s.opts.MinLength && (s.opts.MaxLength <= 0 || length <= s.opts.MaxLength) && (!s.opts.DisallowOverlap || IsSpanFree(s.draft, p))
 }
 func (s *Spans) snap(v float64) float64 { return s.opts.Min + manipSnap(v-s.opts.Min, s.opts.Step) }
+
+// Draw adds an interval between the supplied endpoints on a track.
 func (s *Spans) Draw(id, track string, a, b float64) bool {
 	if !s.active || slices.ContainsFunc(s.draft, func(p Span) bool { return p.ID == id }) {
 		return false
@@ -464,6 +542,8 @@ func (s *Spans) Draw(id, track string, a, b float64) bool {
 	s.draft = append(s.draft, p)
 	return true
 }
+
+// Move relocates an interval to a track and starting position.
 func (s *Spans) Move(id, track string, start float64) bool {
 	if !s.active {
 		return false
@@ -482,6 +562,8 @@ func (s *Spans) Move(id, track string, start float64) bool {
 	s.draft[i] = p
 	return true
 }
+
+// Resize changes the selected endpoint subject to the length constraints.
 func (s *Spans) Resize(id string, value float64, startEdge bool) bool {
 	if !s.active {
 		return false
@@ -507,6 +589,8 @@ func (s *Spans) Resize(id string, value float64, startEdge bool) bool {
 	s.draft[i] = p
 	return true
 }
+
+// Delete removes an interval by ID from the draft.
 func (s *Spans) Delete(id string) bool {
 	if !s.active {
 		return false
@@ -518,6 +602,8 @@ func (s *Spans) Delete(id string) bool {
 	s.draft = slices.Delete(s.draft, i, i+1)
 	return true
 }
+
+// Drop commits the intervals and reports whether the draft changed them.
 func (s *Spans) Drop() ([]Span, bool) {
 	if !s.active {
 		return s.Rows(), false
@@ -527,13 +613,17 @@ func (s *Spans) Drop() ([]Span, bool) {
 	s.Cancel()
 	return s.Rows(), changed
 }
+
+// Cancel restores the intervals from before editing began.
 func (s *Spans) Cancel() { s.active = false; s.draft = nil }
 
+// StackedSpan pairs an interval with its display lane.
 type StackedSpan struct {
 	Span
 	Lane int
 }
 
+// StackSpans assigns overlapping intervals to separate lanes.
 func StackSpans(spans []Span) []StackedSpan {
 	sorted := slices.Clone(spans)
 	slices.SortStableFunc(sorted, func(a, b Span) int {
@@ -572,6 +662,8 @@ func StackSpans(spans []Span) []StackedSpan {
 	}
 	return out
 }
+
+// SpansMessage formats an announcement describing an interval edit.
 func SpansMessage(action string, s Span) string {
 	return fmt.Sprintf("%s %s on %s, %g–%g", action, s.ID, s.Track, s.Start, s.End)
 }
