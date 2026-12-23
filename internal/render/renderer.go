@@ -220,6 +220,11 @@ func (p Presented) Event(e platform.NativeInput) (Event, bool) {
 			return base, true
 		}
 	case 5:
+		if e.Key == 9 {
+			base.Kind = "tab"
+			base.Target = p.Focus
+			return base, true
+		}
 		if p.Focus.ID != 0 {
 			switch e.Key {
 			case 8:

@@ -60,3 +60,33 @@ actions or focus stale or display an older revision. TestTemplateInvalidatesStru
 covers the combined change. The script checks both process status and the
 specific property failure. The models abstract away real rendering, storage,
 worker counts and native scheduling. They do not prove the Go implementation.
+
+## Task comparison on Windows amd64
+
+Set VOA_TASK_NATIVE=1, then run the following with the combined native SDK.
+
+```sh
+go test -p 1 -tags=sdl3gpu,blend2d ./demo/fixtures ./cmd/tasks -run 'Latency|Editing' -bench Edit -benchtime 100x -v -count=1
+```
+
+One serial i5-12600K run used Blend2D at 1160 by 820, the same layout, 1,200
+records, 10 visible rows, and 50 insert/backspace pairs on row 3 after focus.
+
+| Metric | Signal fixture | Typed Tasks |
+| --- | ---: | ---: |
+| Live Go heap delta after initial scene and GC | 3,114,416 B | 183,088 B |
+| Edit through scene publication | 193 us | 158 us |
+| Allocations per edit | 253 | 20 |
+| Allocated bytes per edit | 149,702 | 124,992 |
+| Draw p50 / p95 | 2.00 / 3.00 ms | 2.00 / 3.00 ms |
+| Inject to presented revision p50 / p95 | 10.00 / 11.50 ms | 9.50 / 11.00 ms |
+
+Both changed 100 labels. Tasks evaluated two selectors per edit and patched
+one node each time. Mid-string caret changes rebuild the visible template.
+The signal fixture mounts all row scopes. Tasks keeps records and mounts
+only visible editors. Heap deltas exclude native allocations and history.
+Timings include the 8 ms input poll. The signal fixture handles input inline
+before polling. The program actor can overlap polling and uses history during
+playback. Draw excludes scene application. These are indicative samples,
+not hardware input or compositor timings. The Go benchmarks exclude rendering
+and history. Use the Tasks report and Unified commands only for renderer tests.

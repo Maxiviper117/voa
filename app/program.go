@@ -189,6 +189,9 @@ func (a *actor[M, Msg]) resolve(e transport.Event) (Msg, bool) {
 	if e.Revision == 0 || e.Revision > a.revision {
 		return zero, false
 	}
+	if msg, ok := a.view.navigation[e.Kind]; ok {
+		return msg, e.FocusToken == a.view.token && e.Target == a.view.focus
+	}
 	if e.Kind == "text" || e.Kind == "backspace" {
 		if a.view.edit == nil || e.FocusToken != a.view.token || e.Target != a.view.focus {
 			return zero, false

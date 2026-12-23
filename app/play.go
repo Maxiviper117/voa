@@ -13,7 +13,10 @@ import (
 )
 
 // Interaction describes a native action, a visible label barrier or a capture.
-type Interaction struct{ Click, Text, WaitFor, Capture string }
+type Interaction struct {
+	Click, Text, WaitFor, Capture string
+	Key                           int
+}
 
 // Report separates capture-free draws from injection-to-revision intervals.
 type Report struct {
@@ -76,8 +79,11 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue) (bool, error
 			return false, err
 		}
 	}
-	if step.Click != "" || step.Text != "" {
+	if step.Click != "" || step.Text != "" || step.Key != 0 {
 		n := ui.NativeInput{Kind: 4, Text: step.Text}
+		if step.Key != 0 {
+			n = ui.NativeInput{Kind: 5, Key: step.Key}
+		}
 		if step.Click != "" {
 			x, y, ok := r.Displayed.Point(0, step.Click)
 			if !ok {
