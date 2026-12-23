@@ -1,0 +1,66 @@
+Requests-0   No error has been found.
+168684 states generated, 66092 distinct states found, 0 states left on queue.
+Requests-1   Invariant Fresh is violated.
+63 states generated, 55 distinct states found, 38 states left on queue.
+Requests-2   Invariant Fresh is violated.
+1090 states generated, 692 distinct states found, 446 states left on queue.
+Requests-3   Invariant Fresh is violated.
+349 states generated, 241 distinct states found, 161 states left on queue.
+Requests-4   Invariant Fresh is violated.
+106 states generated, 82 distinct states found, 55 states left on queue.
+Requests-5   Invariant CurrentSettles is violated.
+27 states generated, 25 distinct states found, 17 states left on queue.
+Publish-0    No error has been found.
+385 states generated, 160 distinct states found, 0 states left on queue.
+Publish-1    Invariant AtomicPublication is violated.
+4 states generated, 4 distinct states found, 1 states left on queue.
+Publish-2    Invariant MonotonicPresentation is violated.
+55 states generated, 33 distinct states found, 8 states left on queue.
+Publish-3    Invariant SingleAuthority is violated.
+4 states generated, 4 distinct states found, 2 states left on queue.
+Scope-0      No error has been found.
+8957 states generated, 2596 distinct states found, 0 states left on queue.
+Scope-1      Invariant FreshEvents is violated.
+226 states generated, 126 distinct states found, 70 states left on queue.
+Scope-2      Invariant Scoped is violated.
+9 states generated, 9 distinct states found, 6 states left on queue.
+Scope-3      Invariant ReplayPure is violated.
+5 states generated, 5 distinct states found, 3 states left on queue.
+Effects-0    No error has been found.
+979 states generated, 356 distinct states found, 0 states left on queue.
+Effects-1    Invariant IssuedAfterCommit is violated.
+6 states generated, 6 distinct states found, 3 states left on queue.
+Effects-2    Invariant AtMostOnce is violated.
+58 states generated, 38 distinct states found, 17 states left on queue.
+Features-0   No error has been found.
+14318 states generated, 4902 distinct states found, 0 states left on queue.
+Features-1   Invariant CorrectRouting is violated.
+140 states generated, 103 distinct states found, 70 states left on queue.
+Features-2   Invariant CorrectRouting is violated.
+193 states generated, 136 distinct states found, 90 states left on queue.
+Features-3   Invariant CorrectRouting is violated.
+585 states generated, 362 distinct states found, 215 states left on queue.
+Features-4   Invariant CorrectRouting is violated.
+16 states generated, 15 distinct states found, 11 states left on queue.
+Ingress-0    No error has been found.
+101 states generated, 39 distinct states found, 0 states left on queue.
+Ingress-1    Invariant NoLoss is violated.
+20 states generated, 14 distinct states found, 7 states left on queue.
+Ingress-2    Invariant Shutdown is violated.
+13 states generated, 10 distinct states found, 6 states left on queue.
+Ingress-3    Invariant NoDuplicate is violated.
+61 states generated, 30 distinct states found, 11 states left on queue.
+Progress-0   No error has been found.
+97 states generated, 40 distinct states found, 0 states left on queue.
+Progress-1   Temporal property CompletionProgress was violated.
+105 states generated, 40 distinct states found, 0 states left on queue.
+Progress-2   Temporal properties CompletionProgress and InputProgress were violated.
+97 states generated, 40 distinct states found, 0 states left on queue.
+SaveOutcome-0 No error has been found.
+247 states generated, 104 distinct states found, 0 states left on queue.
+SaveOutcome-1 Invariant AtMostOneWrite is violated.
+40 states generated, 29 distinct states found, 13 states left on queue.
+SaveOutcome-2 Invariant HonestSuccess is violated.
+2 states generated, 2 distinct states found, 0 states left on queue.
+SaveOutcome-3 Invariant HonestUnknown is violated.
+5 states generated, 5 distinct states found, 2 states left on queue.
