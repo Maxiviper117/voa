@@ -17,6 +17,12 @@ Run `go run ./cmd/workspace` after setting up native dependencies. Pass
 `-capture dist/workspace-check` for scripted interactions against isolated
 fixture data, including a deliberately lost save acknowledgment.
 
+[Pulse](cmd/saas) is a desktop SaaS layout with sample subscription data.
+Switch between six and twelve months, select a plan to filter subscriptions,
+or search recent customers and open their invoices. Run
+`make run-saas ARGS="-capture dist/saas-check"` for scripted native screenshots.
+The demo runs locally without credentials or network access.
+
 See [program ownership and testing](docs/program.md) for the transition,
 effect, projection and replay contracts. Kitchen and Behavior Lab use controlled primitives. Tasks uses a keyed template.
 
@@ -28,6 +34,7 @@ or [Linux](#linux). Run these commands from the repository root.
 ```sh
 make help                          # Show the detected OS and available demos
 make build                         # Build all demos
+make run-saas                      # Open the Pulse subscription dashboard
 make run-workspace                 # Launch the projects manager
 make build-studio                  # Build just Studio
 make run                           # Build and launch the kitchen sink
