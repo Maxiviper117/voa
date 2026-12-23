@@ -28,6 +28,7 @@ or [Linux](#linux). Run these commands from the repository root.
 ```sh
 make help                          # Show the detected OS and available demos
 make build                         # Build all demos
+make run-workspace                 # Launch the projects manager
 make build-studio                  # Build just Studio
 make run                           # Build and launch the kitchen sink
 make run-behaviorlab               # Build and launch the behavior lab
@@ -273,7 +274,7 @@ atlas uploads and draw timings. Draw timings exclude input and queue latency.
 ## Composing demos
 
 Start with [the kitchen page](demo/pages/kitchen.go) or [the behavior lab](demo/pages/behavior.go).
-Each component is a Go function. The commands in `cmd/` own window setup, flags and capture scripts.
+Each component is a Go function. Commands supply flags and capture scripts. The app runtime owns the window for program-based demos.
 
 - [Atoms](demo/atoms) apply shared text styles to Voa primitives.
 - [Molecules](demo/molecules) combine primitives into headings, rows and cards.
