@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/Maxiviper117/voa/internal/platform"
 	engine "github.com/Maxiviper117/voa/internal/render"
 	transport "github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/ui"
@@ -303,6 +304,13 @@ func Run[M, Msg any](parent context.Context, p Program[M, Msg]) error {
 }
 
 func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) error {
+	return runLoop(parent, p, test, 64, nil)
+}
+
+// frameProbe runs only on the SDL owner thread in native acceptance tests.
+type frameProbe func(*engine.Renderer, bool, bool) error
+
+func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playback, capacity int, probe frameProbe) error {
 	w, atlas, err := ui.OpenRenderer(p.Window.Title, p.Window.Width, p.Window.Height, p.Window.Renderer)
 	if err != nil {
 		return err
@@ -311,7 +319,7 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 	defer atlas.Close()
 	r := engine.NewRenderer(w, atlas)
 	ctx, cancel := context.WithCancel(parent)
-	a := newActor(ctx, p, 64)
+	a := newActor(ctx, p, capacity)
 	started, done := make(chan error, 1), make(chan struct{})
 	go a.serve(ctx, started, done)
 	defer func() { cancel(); <-done }()
@@ -330,6 +338,12 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 		}
 		if pending.Kind != "" && a.input.Offer(pending) {
 			pending = transport.Event{}
+		}
+		if pending.Kind != "" || awaiting || barrier > r.Displayed.Revision {
+			quit, err := platform.PumpLifecycle()
+			if err != nil || quit {
+				return err
+			}
 		}
 		timeout := 8
 		if r.Engine.Active() || r.Current.Revision == 0 {
@@ -376,17 +390,26 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 			return err
 		}
 		if changed {
+			// A native resize can arrive while the actor is blocked. Never resize
+			// the window back to stale startup dimensions on the next commit.
+			scene.Width, scene.Height = w.Width, w.Height
 			if err = r.Apply(scene); err != nil {
 				return err
 			}
 		}
-		if changed || active || w.NeedsRedraw() {
+		presented := changed || active || w.NeedsRedraw()
+		if presented {
 			before := time.Now()
 			if _, err = r.Present(""); err != nil {
 				return err
 			}
 			if test != nil {
 				test.report.Render = append(test.report.Render, time.Since(before))
+			}
+		}
+		if probe != nil {
+			if err := probe(r, pending.Kind != "", presented); err != nil {
+				return err
 			}
 		}
 		if test != nil {

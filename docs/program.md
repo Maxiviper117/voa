@@ -90,3 +90,25 @@ before polling. The program actor can overlap polling and uses history during
 playback. Draw excludes scene application. These are indicative samples,
 not hardware input or compositor timings. The Go benchmarks exclude rendering
 and history. Use the Tasks report and Unified commands only for renderer tests.
+
+## Controlled inputs and shutdown
+
+Use Program.Controls to mount a focus scope once. BindControl turns each
+validated primitive write into a typed message. Use Controls.Send for
+buttons. A visual-only event delivers the zero message, so the reducer
+must preserve its model in that case. The renderer transfers a detached
+copy of presented bounds. Acknowledgment gates the next control event
+until the actor has processed the previous one and the frame is visible.
+The actor owns focus, control state, drag sessions and modal traversal.
+
+Normal subscription return ends that descriptor. A panic on a current
+generation also reaches Program.Fault. Remove and re-add the subscription,
+change its descriptor or remount its owner to restart it. Late terminals
+cannot unregister the replacement.
+
+On native input saturation one extra pending event is retained and later
+events stay in SDL. The render thread continues to pump OS lifecycle events.
+Quit requests shutdown immediately and retires undelivered work. Teardown
+still waits for a running reducer or service to return. With native backends
+enabled, TestRunLoopUnderBackpressure exercises the production loop at
+capacity one, including real text, quit, resize, expose and animation.

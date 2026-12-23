@@ -35,25 +35,26 @@ type job struct {
 	cancel  context.CancelFunc
 }
 type scheduler[Msg any] struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	service    Service[Msg]
-	done       chan result[Msg]
-	active     map[uint64]job
-	waiting    map[slot][]Request
-	listeners  map[slot]listener
-	watchCount int
-	wanted     map[slot]Subscription
-	watch      Watch[Msg]
-	next       uint64
-	tree       Tree
-	workers    sync.WaitGroup
-	running    map[uint64]bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	service   Service[Msg]
+	done      chan result[Msg]
+	active    map[uint64]job
+	waiting   map[slot][]Request
+	listeners map[slot]listener
+	ended     map[slot]Subscription
+	watching  map[uint64]slot
+	wanted    map[slot]Subscription
+	watch     Watch[Msg]
+	next      uint64
+	tree      Tree
+	workers   sync.WaitGroup
+	running   map[uint64]bool
 }
 
 func newScheduler[Msg any](parent context.Context, service Service[Msg], capacity int) *scheduler[Msg] {
 	ctx, cancel := context.WithCancel(parent)
-	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), running: map[uint64]bool{}, active: map[uint64]job{}, waiting: map[slot][]Request{}, listeners: map[slot]listener{}}
+	return &scheduler[Msg]{ctx: ctx, cancel: cancel, service: service, done: make(chan result[Msg], capacity), running: map[uint64]bool{}, active: map[uint64]job{}, waiting: map[slot][]Request{}, listeners: map[slot]listener{}, ended: map[slot]Subscription{}, watching: map[uint64]slot{}}
 }
 
 func (s *scheduler[Msg]) close() {
@@ -176,10 +177,21 @@ func (s *scheduler[Msg]) start(r Request) {
 
 func (s *scheduler[Msg]) accept(out result[Msg]) (Msg, bool) {
 	if out.listenerEnded {
-		s.watchCount--
-		s.startListeners()
 		var zero Msg
-		return zero, false
+		k := out.subscription
+		if tracked, ok := s.watching[out.id]; !ok || tracked != k {
+			return zero, false
+		}
+		delete(s.watching, out.id)
+		l, exists := s.listeners[k]
+		current := exists && l.id == out.id
+		if current {
+			delete(s.listeners, k)
+			l.cancel()
+			s.ended[k] = l.source
+		}
+		s.startListeners()
+		return zero, current && out.fault != nil && s.ctx.Err() == nil
 	}
 	if out.subscription.key != "" {
 		l, live := s.listeners[out.subscription]

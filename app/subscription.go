@@ -13,6 +13,8 @@ type Subscription struct {
 }
 
 // Watch delivers values until the source ends or the scope is retired.
+// Return and panic retire the current descriptor until it changes or is removed.
+// A panic also invokes Program.Fault while the generation remains current.
 // Emit blocks the worker under backpressure and returns false on cancellation.
 type Watch[Msg any] func(ctx context.Context, source Subscription, emit func(Msg) bool)
 
@@ -45,6 +47,11 @@ func (s *scheduler[Msg]) reconcile(tree Tree, wanted map[slot]Subscription, watc
 	for _, cancel := range retire {
 		cancel()
 	}
+	for k, source := range s.ended {
+		if wanted[k] != source {
+			delete(s.ended, k)
+		}
+	}
 	s.wanted, s.watch = wanted, watch
 	s.startListeners()
 }
@@ -54,32 +61,28 @@ const maxSubscriptions = 8
 func (s *scheduler[Msg]) startListeners() {
 	watch := s.watch
 	for k, source := range s.wanted {
-		if s.watchCount >= maxSubscriptions || s.ctx.Err() != nil {
+		if len(s.watching) >= maxSubscriptions || s.ctx.Err() != nil {
 			return
 		}
-		if _, exists := s.listeners[k]; exists {
+		if _, exists := s.listeners[k]; exists || s.ended[k] == source {
 			continue
 		}
 		ctx, cancel := context.WithCancel(s.ctx)
 		s.next++
 		id := s.next
 		s.listeners[k] = listener{source, id, cancel}
-		s.watchCount++
+		s.watching[id] = k
 		s.workers.Add(1)
 		go func() {
 			defer s.workers.Done()
 			defer func() {
-				select {
-				case s.done <- result[Msg]{listenerEnded: true}:
-				case <-s.ctx.Done():
-				}
-			}()
-			defer func() {
+				end := result[Msg]{id: id, subscription: k, listenerEnded: true}
 				if recover() != nil {
-					select {
-					case s.done <- result[Msg]{id: id, subscription: k, fault: fmt.Errorf("subscription %q failed", source.Kind)}:
-					case <-ctx.Done():
-					}
+					end.fault = fmt.Errorf("subscription %q failed", source.Kind)
+				}
+				select {
+				case s.done <- end:
+				case <-s.ctx.Done():
 				}
 			}()
 			watch(ctx, source, func(msg Msg) bool {
