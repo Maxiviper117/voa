@@ -16,6 +16,8 @@ import (
 	"unsafe"
 )
 
+const hasBlend = true
+
 type blendRenderer struct {
 	handle            unsafe.Pointer
 	count             int

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
 	"math"
+	"slices"
 	"time"
 	"unsafe"
 )
@@ -64,6 +65,8 @@ type AtlasRenderer struct {
 	ready                         bool
 	solid, textured               []C.GPUVertex
 	solidIndices, texturedIndices []C.int
+	lastText                      []C.GPUVertex
+	lastIndices                   []C.int
 	stats                         AtlasStats
 }
 
@@ -92,6 +95,9 @@ func (a *AtlasRenderer) Close() {
 		C.SDL_DestroyTexture(a.tex)
 	}
 }
+
+// AdaptiveCPU reports whether the atlas uses the retained Blend2D tile compositor.
+func (a *AtlasRenderer) AdaptiveCPU() bool { return a.blend.tiled() }
 
 // Counts returns the number of atlas entries and cached shaped runs, respectively.
 func (a *AtlasRenderer) Counts() (int, int) { return len(a.entries), len(a.runs) }
@@ -366,6 +372,36 @@ func (a *AtlasRenderer) measure(n *Node) error {
 
 // Frame renders the tree with optional layout and screenshot capture.
 func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats, error) {
+	s := a.w.state
+	if s == nil {
+		return a.frame(root, layout, shot, false)
+	}
+	err := a.checkDrawable()
+	layout = layout || root != s.root
+	same := !layout && s.valid && s.static && shot == ""
+	s.valid = false
+	s.root = root
+	var st AtlasStats
+	if err == nil {
+		st, err = a.frame(root, layout, shot, same)
+	}
+	if a.recoverable(err) {
+		if e := a.rebuild(true, a.w.Width, a.w.Height); e != nil {
+			return st, e
+		}
+		st, err = a.frame(root, true, shot, false)
+	}
+	if err == nil {
+		s.valid = true
+		s.static = true
+		s.poses = nil
+		a.lastText = append(a.lastText[:0], a.textured...)
+		a.lastIndices = append(a.lastIndices[:0], a.texturedIndices...)
+	}
+	return st, err
+}
+
+func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (AtlasStats, error) {
 	a.stats = AtlasStats{}
 	if layout || !a.ready {
 		a.gpu.invalidate()
@@ -387,6 +423,12 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	a.texturedIndices = a.texturedIndices[:0]
 	if err := a.contents(root); err != nil {
 		return a.stats, err
+	}
+	if a.w.state != nil {
+		if same && slices.Equal(a.textured, a.lastText) && slices.Equal(a.texturedIndices, a.lastIndices) {
+			return a.stats, nil
+		}
+		a.gpu.invalidate()
 	}
 	a.stats.Prepare = time.Since(t)
 	t = time.Now()

@@ -60,3 +60,39 @@ func NewMotionLab(a MotionActions) MotionLab {
 func centerText(x string) *ui.Node {
 	return ui.Box("w-24 h-12 bg-zinc-950 rounded-md items-center justify-center", ui.Text(x, "text-sm font-semibold text-white"))
 }
+
+// MotionPreview holds a replay button and three independently animated layers.
+type MotionPreview struct {
+	Title, Caption string
+	Play           *ui.Node
+	Layers         [3]*ui.Node
+}
+
+// MotionGallery builds a compact grid for comparing timelines side by side.
+func MotionGallery(samples []MotionPreview, back, all *ui.Node) *ui.Node {
+	root := ui.Box("bg-white p-8 gap-4",
+		ui.Box("flex-row justify-between items-center h-16",
+			molecules.Heading("Motion lab", "Motion studies   /   Replay any example or run the whole set."),
+			ui.Box("flex-row items-center gap-3", back, all)))
+	var row *ui.Node
+	for i := range samples {
+		if i%4 == 0 {
+			row = ui.Box("flex-row h-48 gap-4")
+			root.Children = append(root.Children, row)
+		}
+		s := &samples[i]
+		stage := ui.Box("flex-row h-20 items-center justify-center gap-4 bg-zinc-100 rounded-lg")
+		for j, color := range []string{"bg-zinc-950", "bg-blue-600", "bg-zinc-500"} {
+			shape := "rounded-full"
+			if i%2 != 0 {
+				shape = "rounded-md"
+			}
+			s.Layers[j] = ui.Box("size-6 " + shape + " " + color)
+			stage.Children = append(stage.Children, s.Layers[j])
+		}
+		row.Children = append(row.Children, ui.Box("flex-1 h-48 border border-zinc-200 rounded-xl p-4 gap-3",
+			ui.Box("h-8 flex-row items-center justify-between", ui.Text(s.Title, "text-base font-semibold text-zinc-950"), s.Play),
+			stage, atoms.Note(s.Caption)))
+	}
+	return root
+}

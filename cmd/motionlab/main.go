@@ -26,16 +26,31 @@ func main() {
 	tiled := flag.Bool("tiled", false, "use experimental retained Blend2D tiles")
 	verify := flag.Bool("verify-tiles", false, "compare each tiled frame with full repaint")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
+	mode := flag.String("renderer", "", "select auto, cpu or gpu")
+	gallery := flag.Bool("gallery", false, "open the motion studies grid")
 	flag.Parse()
 	if *tiled {
 		*blend = true
 	}
-	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, !*software && !*blend)
+	var w *ui.Window
+	var a *ui.AtlasRenderer
+	var err error
+	if *mode != "" {
+		policy, ok := map[string]ui.Renderer{"auto": ui.Auto, "cpu": ui.CPU, "gpu": ui.GPU}[*mode]
+		if !ok || *software || *blend || *verify || *workers != 1 {
+			log.Fatal("use -renderer auto|cpu|gpu without legacy backend flags")
+		}
+		w, a, err = ui.OpenRenderer("Voa / Motion lab", 1160, 780, policy)
+	} else {
+		w, err = ui.OpenBackend("Voa / Motion lab", 1160, 780, !*software && !*blend)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer w.Close()
-	a, err := ui.NewAtlasRenderer(w)
+	if a == nil {
+		a, err = ui.NewAtlasRenderer(w)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -56,7 +71,11 @@ func main() {
 			log.Fatal(e)
 		}
 	}
-	app := startApp(newApp)
+	build := newApp
+	if *out == "" || *gallery {
+		build = newInteractiveApp
+	}
+	app := startApp(build)
 	defer app.close()
 	l := &lab{Renderer: unified.NewRenderer(w, a), app: app}
 	_, err = l.apply(<-app.replies)
@@ -67,6 +86,36 @@ func main() {
 	}
 	draw := func(path string) ui.AtlasStats { st, e := l.Present(path); must(e); return st }
 	draw("")
+	if *gallery {
+		x, y, ok := l.Displayed.Point(0, more)
+		if !ok {
+			log.Fatal("missing gallery button")
+		}
+		must(l.inject(4, x, y))
+		draw("")
+		if *out != "" {
+			must(os.MkdirAll(*out, 0755))
+			for i, at := range []int{180, 450, 900, 3000} {
+				l.Advance(time.Duration(at) * time.Millisecond)
+				draw(filepath.Join(*out, fmt.Sprintf("gallery-%d.png", i)))
+			}
+			for _, sample := range studies {
+				x, y, ok := l.Displayed.Point(0, sample.title)
+				if !ok {
+					log.Fatal(sample.title)
+				}
+				must(l.inject(4, x, y))
+				draw("")
+			}
+			x, y, ok = l.Displayed.Point(0, back)
+			if !ok {
+				log.Fatal("missing back")
+			}
+			must(l.inject(4, x, y))
+			draw(filepath.Join(*out, "basics.png"))
+			return
+		}
+	}
 	if *out == "" {
 		must(l.run())
 		return
@@ -171,6 +220,10 @@ func main() {
 		log.Fatalf("motion end mismatch: bytes=%d revision=%d drag=%v spring=%v active=%v", bytes, l.Current.Revision, drag.Value(), spring.Value(), l.Engine.Active())
 	}
 	backend, device := w.Backend()
+	if *mode != "" && a.AdaptiveCPU() {
+		*blend = true
+		*tiled = true
+	}
 	if *blend {
 		backend, device = "blend2d", "cpu / SDL software presentation"
 	}

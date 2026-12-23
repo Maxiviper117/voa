@@ -60,6 +60,14 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		return fmt.Errorf("invalid size")
 	}
 	w := a.w
+	if w.state != nil {
+		if w.state.failed != nil {
+			return w.state.failed
+		}
+		C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
+		C.SDL_PumpEvents()
+		return a.rebuild(false, width, height)
+	}
 	accelerated := w.accelerated
 	workers := a.blend.workers()
 	tiled, verify := a.blend.tiled(), a.blend.verifyTiles()

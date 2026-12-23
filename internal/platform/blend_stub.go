@@ -12,6 +12,8 @@ import (
 	"unsafe"
 )
 
+const hasBlend = false
+
 type blendRenderer struct{}
 
 func (*blendRenderer) enabled() bool     { return false }

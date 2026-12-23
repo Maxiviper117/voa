@@ -83,7 +83,10 @@ cmake --install build-blend2d
 ./dist/windows-blend2d/bin/motionlab.exe -blend2d -capture "$env:TEMP/voa-blend"
 ```
 
-The Windows packaging path and physical GPU hardware have not been tested.
+The Windows package also supports `-renderer auto`, `-renderer cpu` and
+`-renderer gpu` in Motion Lab. See [renderer selection](../README.md#choose-a-renderer).
+Keep the original benchmark flags for forced per-frame comparisons. The new
+constructor may skip unchanged frames, which changes the measured workload.
 
 ## Measurements and repeatable checks
 

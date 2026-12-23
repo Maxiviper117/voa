@@ -59,9 +59,9 @@ func (start motionClock) elapsed() time.Duration {
 	return time.Duration(float64(ticks) * float64(time.Second) / float64(C.SDL_GetPerformanceFrequency()))
 }
 
-// MotionFrame animates non-overlapping layer roots from cached vertices.
+// motionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
-func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
+func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
 	st := AtlasStats{}
 	if !a.ready {
 		return st, fmt.Errorf("prepare a scene first")
@@ -164,8 +164,8 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 	return st, nil
 }
 
-// PrepareMotionScene caches the base geometry used by subsequent motion frames.
-func (a *AtlasRenderer) PrepareMotionScene(root *Node) (AtlasStats, error) {
+// prepareMotionScene caches the base geometry used by subsequent motion frames.
+func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.gpu.invalidate()
 	a.stats = AtlasStats{}
 	t := time.Now()

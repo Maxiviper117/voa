@@ -76,6 +76,12 @@ func (l *lab) apply(c changes) (bool, error) {
 			slices.Sort(l.Tree.Rows)
 		}
 	}
+	if l.Tree.Nodes[dragKey] == nil {
+		if c.study != "" {
+			l.playStudy(c.study)
+		}
+		return c.layout || c.study != "", nil
+	}
 	if c.retarget {
 		x := l.Layer(springKey).X
 		goal := 0.
@@ -178,14 +184,14 @@ func (l *lab) run() error {
 		time.Sleep(time.Until(next))
 		var events []pointerSample
 		if l.pending < cap(l.app.input) {
-			events = batch.read(l.Window.TimedPointerEvent, l.Engine.Active() || l.pending > 0)
+			events = batch.read(l.Window.TimedPointerEvent, l.Engine.Active() || l.pending > 0 || l.Window.NeedsRedraw())
 		}
 		frame := time.Now()
 		redraw, quit, err := l.update(frame.Sub(start), events)
 		if err != nil || quit {
 			return err
 		}
-		if !redraw {
+		if !redraw && !l.Window.NeedsRedraw() {
 			continue
 		}
 		for _, ev := range events {
