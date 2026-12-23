@@ -49,7 +49,11 @@ func page(v *app.View[message], m model, count string) *ui.Node {
 			if m.Focus == 1 {
 				return message{Kind: "query", Text: change(m.Query, text, back)}
 			}
-			return m.edit(edit{Kind: "change", Text: change(m.Editor.Model.Title, text, back)})
+			kind := "insert"
+			if back {
+				kind = "delete"
+			}
+			return m.edit(edit{Kind: kind, Text: text})
 		})
 	}
 	rows := m.visible()

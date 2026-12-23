@@ -27,6 +27,7 @@ type Window struct {
 // Update run on the app actor. Services run on cancellable worker contexts.
 type Program[M, Msg any] struct {
 	Window        Window
+	History       *History[M, Msg]
 	Initial       M
 	Clone         func(M) M
 	Feature       Feature[M, Msg, None]
@@ -41,62 +42,9 @@ type Program[M, Msg any] struct {
 	Watch         Watch[Msg]
 }
 
-// View associates actions with immutable messages. Callbacks remain on the actor.
-type View[Msg any] struct {
-	bindings map[*ui.Node]ui.Binding
-	actions  map[string]Msg
-	identity map[string]identity
-	focus    ui.KeyRef
-	token    uint64
-	edit     func(string, bool) Msg
-}
-
-// Action binds a stable semantic identifier. Change the identifier when a
-// target is replaced. Native events always carry the displayed revision.
-func (v *View[Msg]) Action(key string, node *ui.Node, msg Msg) *ui.Node {
-	if _, dup := v.actions[key]; dup || key == "" || key == "text" || key == "backspace" {
-		panic("invalid or duplicate action: " + key)
-	}
-	v.actions[key] = msg
-	v.identity[key] = identity{}
-	b := v.bindings[node]
-	b.Action = key
-	b.Key = key
-	v.bindings[node] = b
-	return node
-}
-
-type identity struct {
-	owner Mount
-	since uint64
-}
-
-// ActionAt associates input with an exact feature instance. Reusing a label
-// on a remounted feature never transfers a pending click to the new instance.
-func (v *View[Msg]) ActionAt(owner Mount, key string, node *ui.Node, msg Msg) *ui.Node {
-	v.Action(key, node, msg)
-	v.identity[key] = identity{owner: owner}
-	return node
-}
-
-// Row marks a keyed, independently animated layout root.
-func (v *View[Msg]) Row(key string, node *ui.Node) *ui.Node {
-	b := v.bindings[node]
-	b.Key = key
-	b.Row = true
-	v.bindings[node] = b
-	return node
-}
-
-// Focus maps text and deletion to a typed message for a specific focus session.
-func (v *View[Msg]) Focus(target ui.KeyRef, token uint64, edit func(text string, backspace bool) Msg) {
-	v.focus = target
-	v.token = token
-	v.edit = edit
-}
-
 type actor[M, Msg any] struct {
 	p           Program[M, Msg]
+	scene       ui.Scene
 	model       M
 	revision    uint64
 	view        *View[Msg]
@@ -160,31 +108,44 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 	if len(wanted) > maxSubscriptions {
 		return fmt.Errorf("subscription capacity exceeded")
 	}
-	v := &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg), identity: map[string]identity{}}
 	defer a.projections.clear()
-	commit := a.projections.stage(model)
-	root := a.p.View(v, a.p.Clone(model))
-	for node, b := range v.bindings {
-		if b.Action == "" {
-			continue
+	var commit func()
+	v, scene := a.view, a.scene
+	if next.label != "" {
+		if !sameScopes(a.tree, tree) {
+			return fmt.Errorf("label patch changed mounts")
 		}
-		id := v.identity[b.Action]
-		if !tree.Live(id.owner) {
-			return fmt.Errorf("action on retired scope")
+		scene.Revision++
+		scene.Root, commit, err = a.projections.patch(scene.Root, model, next.label)
+		if err != nil {
+			return err
 		}
-		id.since = a.revision + 1
-		if a.view != nil {
-			if old, ok := a.view.identity[b.Action]; ok && old.owner == id.owner {
-				id = old
+	} else {
+		v = &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg), identity: map[string]identity{}}
+		commit = a.projections.stage(model)
+		root := a.p.View(v, a.p.Clone(model))
+		for node, b := range v.bindings {
+			if b.Action == "" {
+				continue
 			}
+			id := v.identity[b.Action]
+			if !tree.Live(id.owner) {
+				return fmt.Errorf("action on retired scope")
+			}
+			id.since = a.revision + 1
+			if a.view != nil {
+				if old, ok := a.view.identity[b.Action]; ok && old.owner == id.owner {
+					id = old
+				}
+			}
+			v.identity[b.Action] = id
+			b.Target.Epoch = id.since
+			v.bindings[node] = b
 		}
-		v.identity[b.Action] = id
-		b.Target.Epoch = id.since
-		v.bindings[node] = b
-	}
-	scene := ui.Scene{Revision: a.revision + 1, Width: a.p.Window.Width, Height: a.p.Window.Height, Root: ui.ExportTree(root, v.bindings), Focus: v.focus, FocusToken: v.token}
-	if _, err = ui.MountScene(scene.Root, nil); err != nil {
-		return err
+		scene = ui.Scene{Revision: a.revision + 1, Width: a.p.Window.Width, Height: a.p.Window.Height, Root: ui.ExportTree(root, v.bindings), Focus: v.focus, FocusToken: v.token}
+		if _, err = ui.MountScene(scene.Root, nil); err != nil {
+			return err
+		}
 	}
 	if err = a.jobs.ctx.Err(); err != nil {
 		return err
@@ -195,12 +156,17 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 	if err != nil {
 		return err
 	}
+	before := a.model
+	a.scene = scene
 	a.model, a.view, a.revision = model, v, scene.Revision
 	commit()
 	if err := publish(); err != nil {
 		return err
 	}
 	a.tree = tree
+	if !initial && a.p.History != nil {
+		a.p.History.record(before, msg, Entry{a.revision, len(next.commands), a.projections.evaluations, a.projections.invalidations, a.projections.patches})
+	}
 	if !replay {
 		a.jobs.reconcile(tree, wanted, a.p.Watch)
 		a.facts = append(a.facts, next.facts...)

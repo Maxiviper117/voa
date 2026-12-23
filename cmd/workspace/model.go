@@ -155,11 +155,18 @@ func update(m model, e message) step {
 			m.Sequence++
 			e.Edit.Message.Operation = fmt.Sprintf("%s-%d", m.Session, m.Sequence)
 		}
+		old := m.Editor.Model
+		if kind := e.Edit.Message.Kind; kind == "insert" || kind == "delete" {
+			e.Edit.Message = edit{Kind: "change", Text: change(old.Title, e.Edit.Message.Text, kind == "delete")}
+		}
 		result, ok := app.Route(m.Tree, m.List, m.Editor, e.Edit, detail)
 		if !ok {
 			return next(m)
 		}
 		m.Editor.Model = result.Model()
+		if e.Edit.Message.Kind == "change" && old.State == m.Editor.Model.State && old.Title != m.Editor.Model.Title {
+			return next(m).PatchLabel("title")
+		}
 		return app.Lift(next(m), result, func(f saved) message { return message{Kind: "committed", ID: f.ID, Text: f.Title} })
 	case "committed":
 		m.Titles[e.ID] = e.Text

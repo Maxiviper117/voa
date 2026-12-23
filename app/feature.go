@@ -44,6 +44,7 @@ type Service[Msg any] func(context.Context, Request) Msg
 // Step describes a transition. Treat models and outputs as immutable values.
 // Use value types or copy reference fields before changing them.
 type Step[M, Msg, Out any] struct {
+	label          string
 	model          M
 	commands       []Command
 	outputs        []Out
@@ -53,6 +54,10 @@ type Step[M, Msg, Out any] struct {
 
 // Next constructs a transition without starting work.
 func Next[M, Msg, Out any](model M) Step[M, Msg, Out] { return Step[M, Msg, Out]{model: model} }
+
+// PatchLabel limits a text-only change to one SelectLabel key. Use a full
+// transition for any other changes, including actions, structure or focus.
+func (s Step[M, Msg, Out]) PatchLabel(key string) Step[M, Msg, Out] { s.label = key; return s }
 
 // Issue appends descriptors without modifying the original step.
 func (s Step[M, Msg, Out]) Issue(commands ...Command) Step[M, Msg, Out] {
@@ -79,9 +84,3 @@ func (s Step[M, Msg, Out]) Outputs() []Out { return slices.Clone(s.outputs) }
 type Feature[M, Msg, Out any] interface {
 	Update(M, Msg) Step[M, Msg, Out]
 }
-
-// Reduce adapts a pure function to Feature.
-type Reduce[M, Msg, Out any] func(M, Msg) Step[M, Msg, Out]
-
-// Update computes one transition without invoking the service interpreter.
-func (f Reduce[M, Msg, Out]) Update(m M, msg Msg) Step[M, Msg, Out] { return f(m, msg) }

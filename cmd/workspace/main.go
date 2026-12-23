@@ -22,8 +22,10 @@ func workspace(s *store, renderer ui.Renderer) app.Program[model, message] {
 		Initial: initial(rand.Text(), s.data.Titles),
 		Clone:   clone, Feature: app.Reduce[model, message, app.None](update),
 		Project: func(p *app.Projections[model]) func(*app.View[message], model) *ui.Node {
+			title := app.SelectLabel(p, "title", func(m model) string { return m.Editor.Model.Title })
 			selected := app.Select(p, func(m model) int { return len(m.Selected) })
 			return func(v *app.View[message], m model) *ui.Node {
+				m.Editor.Model.Title = title.Preview()
 				return page(v, m, fmt.Sprintf("%d selected", selected.Preview()))
 			}
 		},
