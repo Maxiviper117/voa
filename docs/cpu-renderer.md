@@ -179,3 +179,36 @@ illustrates a general triangle and texture rasterizer with fixed-point edge
 arithmetic. These are design references, not evidence that Voa already
 implements their approaches. Incremental rendering, damage validation and
 comparative measurements remain to be implemented.
+
+A first instrumented baseline on this task's Linux cloud guest (Intel Xeon
+Platinum 8573C, five visible CPUs) used the pinned SDL 3.4.22 headless build,
+Blend2D 0.21.3, SDL `dummy`, 1160×780 and six sequential processes. Each
+process warmed up eight frames and timed 472 scripted frames with PNG capture
+disabled. Times are milliseconds; each number is the range of the three
+per-trial statistics, not a pooled percentile. Peak RSS includes initialization.
+
+| Workers | Frame median | Frame p95 | Raster submission median | Context end median | Texture update median | SDL flush median | Present median | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.493–2.769 | 4.655–5.560 | 1.146–1.269 | 0.002 | 0.301–0.311 | 0.894–0.922 | 0.005–0.006 | 42,276–42,360 |
+| 2 | 2.098–2.693 | 5.308–5.407 | 0.234–0.282 | 0.597–0.694 | 0.289–0.352 | 0.787–1.051 | 0.005–0.006 | 42,596–42,916 |
+
+Submission includes synchronous rasterization with one worker and can overlap
+worker execution with two; it must not be interpreted as queue overhead alone.
+The total is measured independently around the actual entry point. Each frame
+copied 3,619,200 bytes to the SDL texture. This headless baseline cannot be
+compared directly with a physical Windows display or GPU. It does not measure
+incremental rendering or establish a dirty-area crossover.
+
+```sh
+# After installing the pinned dependencies above and setting their environment:
+make build-motionlab BACKEND=blend2d
+mkdir -p dist/baseline
+for workers in 1 2; do
+  for trial in 1 2 3; do
+    SDL_VIDEODRIVER=dummy python3 tools/measure-process.py \
+      "dist/baseline/w${workers}-${trial}-process.json" \
+      dist/linux-blend2d/bin/motionlab -blend2d -blend2d-workers "$workers" \
+      -capture "dist/baseline/w${workers}-${trial}" -no-frame-capture
+  done
+done
+```
