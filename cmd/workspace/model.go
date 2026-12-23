@@ -83,9 +83,17 @@ func (m model) visible() []int {
 	}
 	return rows
 }
+
+type searchProjects string
+type persistProject struct {
+	ID        int
+	Title     string
+	CheckOnly bool
+}
+
 func (m model) find() step {
 	m.Pending = true
-	return next(m).Issue(app.Command{Owner: m.List, Kind: "search", Key: "search", Payload: m.Query, Policy: app.Latest})
+	return next(m).Issue(app.WithInput(app.Command{Owner: m.List, Key: "search", Policy: app.Latest}, searchProjects(m.Query)))
 }
 func update(m model, e message) step {
 	switch e.Kind {
@@ -164,9 +172,6 @@ func update(m model, e message) step {
 			return next(m)
 		}
 		m.Editor.Model = result.Model()
-		if e.Edit.Message.Kind == "change" && old.State == m.Editor.Model.State && old.Title != m.Editor.Model.Title {
-			return next(m).PatchLabel("title")
-		}
 		return app.Lift(next(m), result, func(f saved) message { return message{Kind: "committed", ID: f.ID, Text: f.Title} })
 	case "committed":
 		m.Titles[e.ID] = e.Text
@@ -214,13 +219,13 @@ func detail(id int) app.Feature[editor, edit, saved] {
 			} else if m.State != "Unknown" {
 				return current()
 			}
-			kind := "write"
+
 			m.State = "Saving"
 			if e.Kind == "check" {
-				kind = "read"
+
 				m.State = "Checking"
 			}
-			return current().Issue(app.Command{Kind: kind, Key: "persist", Payload: fmt.Sprintf("%d\n%s", id, m.Title), Operation: m.Operation, Policy: app.SingleFlight})
+			return current().Issue(app.WithInput(app.Command{Key: "persist", Operation: m.Operation, Policy: app.SingleFlight}, persistProject{id, m.Title, e.Kind == "check"}))
 		case "unknown", "saved", "rejected":
 			if e.Operation != m.Operation || (m.State != "Saving" && m.State != "Checking") {
 				return current()

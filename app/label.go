@@ -1,46 +1,40 @@
 package app
 
 import (
-	"fmt"
 	"github.com/Maxiviper117/voa/ui"
 	"maps"
 	"slices"
 	"unicode/utf8"
 )
 
-type labelSelector struct {
-	index int
-	text  ReadOnly[string]
-}
-
-// SelectLabel associates a selector with the stable scene key of a label
-// or end-caret editor. Use its preview to construct the initial view.
-func SelectLabel[M any](p *Projections[M], key string, pick func(M) string) ReadOnly[string] {
+// BindLabel projects text directly onto a keyed node in a Template.
+// For visibility, actions and focus use Select, which invalidates structure.
+func BindLabel[M any](p *Projections[M], key string, pick func(M) string) {
 	if p.labels == nil {
-		p.labels = map[string]labelSelector{}
+		p.labels = map[string]ReadOnly[string]{}
 	}
 	if _, ok := p.labels[key]; ok || key == "" {
 		panic("invalid label key")
 	}
-	v := Select(p, pick)
-	p.labels[key] = labelSelector{len(p.selectors) - 1, v}
-	return v
+	p.labels[key] = selectValue(p, pick, false)
 }
 
 func sameScopes(a, b Tree) bool { return maps.Equal(a.parents, b.parents) }
 
-func (p *Projections[M]) patch(root ui.SceneNode, m M, key string) (ui.SceneNode, func(), error) {
-	l, ok := p.labels[key]
-	if !ok {
-		return root, nil, fmt.Errorf("unknown label %q", key)
+func (p *Projections[M]) patch(root ui.SceneNode, rebuild bool) (ui.SceneNode, uint64) {
+	var count uint64
+	for key, l := range p.labels {
+		if !rebuild && l.Preview() == l.value.Peek() {
+			continue
+		}
+		if n, found := replaceLabel(root, key, l.Preview()); found {
+			root = n
+			if !rebuild {
+				count++
+			}
+		}
 	}
-	p.evaluations++
-	set := p.selectors[l.index](m)
-	n, found := replaceLabel(root, key, l.text.Preview())
-	if !found {
-		return root, nil, fmt.Errorf("missing node %q", key)
-	}
-	return n, func() { p.patches++; p.rt.Batch(set) }, nil
+	return root, count
 }
 
 // Copy only the path to the edited node. Published siblings stay immutable.

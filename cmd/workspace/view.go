@@ -21,7 +21,33 @@ func change(old, text string, back bool) string {
 	return string(r[:min(32, len(r))])
 }
 
-func page(v *app.View[message], m model, count string) *ui.Node {
+type row struct {
+	ID       int
+	Title    string
+	Selected bool
+}
+type pageState struct {
+	List                           app.Mount
+	Editor                         app.Child[int, editor]
+	Query, Filter, Status          string
+	Focus, Offset, Total, Count    int
+	Token                          uint64
+	Compact, Pending, ShowSettings bool
+	Rows                           [pageSize]row
+}
+
+func projectPage(m model) pageState {
+	rows := m.visible()
+	s := pageState{List: m.List, Editor: m.Editor, Query: m.Query, Filter: m.Filter, Status: m.Status, Focus: m.Focus, Offset: m.Offset, Total: len(rows), Count: len(m.Selected), Token: m.Token, Compact: m.Compact, Pending: m.Pending, ShowSettings: m.ShowSettings}
+	s.Editor.Model.Title = ""
+	for i, id := range rows[m.Offset:min(len(rows), m.Offset+pageSize)] {
+		s.Rows[i] = row{id, m.Titles[id], m.Selected[id]}
+	}
+	return s
+}
+func (m pageState) edit(e edit) message { return model{List: m.List, Editor: m.Editor}.edit(e) }
+func page(v *app.View[message], m pageState) *ui.Node {
+	count := fmt.Sprintf("%d selected", m.Count)
 	const light = "w-28 h-10 bg-zinc-100 text-sm font-semibold rounded-lg text-zinc-950"
 	const dark = "w-28 h-10 bg-zinc-950 text-sm font-semibold rounded-lg text-white"
 	const note = "text-sm text-zinc-500"
@@ -56,22 +82,26 @@ func page(v *app.View[message], m model, count string) *ui.Node {
 			return m.edit(edit{Kind: kind, Text: text})
 		})
 	}
-	rows := m.visible()
+
 	list := ui.Box("flex-1 gap-2")
 	label := "Selected"
 	if m.Filter != "" {
 		label = "All projects"
 	}
-	status := fmt.Sprintf("%d–%d of %d", min(m.Offset+1, len(rows)), min(m.Offset+pageSize, len(rows)), len(rows))
+	status := fmt.Sprintf("%d–%d of %d", min(m.Offset+1, m.Total), min(m.Offset+pageSize, m.Total), m.Total)
 	if m.Pending {
 		status = "Searching…"
 	}
 	list.Children = append(list.Children, ui.Text("Find a project", note), input(1, "search", m.Query),
 		ui.Box("flex-row h-10 gap-3 items-center", button("filter", label, light, message{Kind: "filter"}), button("undo", "Undo select", light, message{Kind: "undo"}), ui.Text(count, note)))
-	for _, id := range rows[m.Offset:min(len(rows), m.Offset+pageSize)] {
+	for _, r := range m.Rows {
+		if r.ID == 0 {
+			break
+		}
+		id := r.ID
 		key := strconv.Itoa(id)
 		mark, style := "+", "w-10 h-8 rounded-md bg-zinc-100 text-zinc-950"
-		if m.Selected[id] {
+		if r.Selected {
 			mark = "x"
 			style = "w-10 h-8 rounded-md bg-blue-600 text-white"
 		}
@@ -85,7 +115,7 @@ func page(v *app.View[message], m model, count string) *ui.Node {
 		}
 		row := ui.Box("flex-row gap-2 items-center "+height,
 			button("row"+key+"/select", mark, style, message{Kind: "select", ID: id}),
-			button("row"+key+"/open", m.Titles[id], "flex-1 rounded-md text-sm font-semibold "+height+" "+bg, message{Kind: "open", ID: id}))
+			button("row"+key+"/open", r.Title, "flex-1 rounded-md text-sm font-semibold "+height+" "+bg, message{Kind: "open", ID: id}))
 		list.Children = append(list.Children, v.Row("row"+key, row))
 	}
 	list.Children = append(list.Children, ui.Box("h-10 flex-row gap-3 items-center",

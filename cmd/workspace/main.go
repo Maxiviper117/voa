@@ -21,17 +21,14 @@ func workspace(s *store, renderer ui.Renderer) app.Program[model, message] {
 		Window:  app.Window{Title: "Voa Projects", Width: 1160, Height: 780, Renderer: renderer},
 		Initial: initial(rand.Text(), s.data.Titles),
 		Clone:   clone, Feature: app.Reduce[model, message, app.None](update),
-		Project: func(p *app.Projections[model]) func(*app.View[message], model) *ui.Node {
-			title := app.SelectLabel(p, "title", func(m model) string { return m.Editor.Model.Title })
-			selected := app.Select(p, func(m model) int { return len(m.Selected) })
-			return func(v *app.View[message], m model) *ui.Node {
-				m.Editor.Model.Title = title.Preview()
-				return page(v, m, fmt.Sprintf("%d selected", selected.Preview()))
-			}
+		Template: func(p *app.Projections[model]) func(*app.View[message]) *ui.Node {
+			app.BindLabel(p, "title", func(m model) string { return m.Editor.Model.Title })
+			shape := app.Select(p, projectPage)
+			return func(v *app.View[message]) *ui.Node { return page(v, shape.Preview()) }
 		},
 		Scopes: func(m model) app.Tree { return m.Tree },
 		Failure: func(r app.Request, reason app.Failure) message {
-			if r.Kind == "search" {
+			if _, ok := app.Input[searchProjects](r); ok {
 				return message{Kind: "searchFailed"}
 			}
 			kind := "unknown"

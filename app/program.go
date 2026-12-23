@@ -32,6 +32,7 @@ type Program[M, Msg any] struct {
 	Clone         func(M) M
 	Feature       Feature[M, Msg, None]
 	View          func(*View[Msg], M) *ui.Node
+	Template      func(*Projections[M]) func(*View[Msg]) *ui.Node
 	Project       func(*Projections[M]) func(*View[Msg], M) *ui.Node
 	Service       Service[Msg]
 	Init          []Command
@@ -44,6 +45,7 @@ type Program[M, Msg any] struct {
 
 type actor[M, Msg any] struct {
 	p           Program[M, Msg]
+	template    func(*View[Msg]) *ui.Node
 	scene       ui.Scene
 	model       M
 	revision    uint64
@@ -69,7 +71,9 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 			err = fmt.Errorf("revision %d: %v", a.revision+1, fault)
 		}
 	}()
-	if initial && a.p.Project != nil {
+	if initial && a.p.Template != nil {
+		a.template = a.p.Template(a.projections)
+	} else if initial && a.p.Project != nil {
 		a.p.View = a.p.Project(a.projections)
 	}
 	next := Next[M, Msg, None](a.p.Initial).Issue(a.p.Init...)
@@ -109,21 +113,18 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 		return fmt.Errorf("subscription capacity exceeded")
 	}
 	defer a.projections.clear()
-	var commit func()
+	commit := a.projections.stage(model)
 	v, scene := a.view, a.scene
-	if next.label != "" {
-		if !sameScopes(a.tree, tree) {
-			return fmt.Errorf("label patch changed mounts")
-		}
-		scene.Revision++
-		scene.Root, commit, err = a.projections.patch(scene.Root, model, next.label)
-		if err != nil {
-			return err
-		}
-	} else {
+	rebuild := initial || a.template == nil || a.projections.structural || !sameScopes(a.tree, tree)
+	scene.Revision = a.revision + 1
+	if rebuild {
 		v = &View[Msg]{bindings: make(map[*ui.Node]ui.Binding), actions: make(map[string]Msg), identity: map[string]identity{}}
-		commit = a.projections.stage(model)
-		root := a.p.View(v, a.p.Clone(model))
+		var root *ui.Node
+		if a.template != nil {
+			root = a.template(v)
+		} else {
+			root = a.p.View(v, a.p.Clone(model))
+		}
 		for node, b := range v.bindings {
 			if b.Action == "" {
 				continue
@@ -147,6 +148,8 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 			return err
 		}
 	}
+	root, patches := a.projections.patch(scene.Root, rebuild)
+	scene.Root = root
 	if err = a.jobs.ctx.Err(); err != nil {
 		return err
 	}
@@ -164,6 +167,7 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 		return err
 	}
 	a.tree = tree
+	a.projections.patches += patches
 	if !initial && a.p.History != nil {
 		a.p.History.record(before, msg, Entry{a.revision, len(next.commands), a.projections.evaluations, a.projections.invalidations, a.projections.patches})
 	}

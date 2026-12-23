@@ -40,7 +40,7 @@ func TestLostAckAndIdempotentRetry(t *testing.T) {
 	if m.Editor.Model.State != "Saved" || len(reopened.data.Operations) != 1 || reopened.data.Titles[1] != "Renamed" {
 		t.Fatal("retry lost or duplicated persisted operation")
 	}
-	second.Payload = "1\nConflicting"
+	second.Command = app.WithInput(second.Command, persistProject{ID: 1, Title: "Conflicting"})
 	if reopened.persist(second) {
 		t.Fatal("accepted operation ID collision")
 	}

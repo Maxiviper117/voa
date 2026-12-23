@@ -66,7 +66,7 @@ func (s *scheduler[Msg]) close() {
 
 func (s *scheduler[Msg]) validate(commands []Command) error {
 	for _, c := range commands {
-		if s.service == nil || c.Key == "" || c.Kind == "" || c.Policy > Parallel || c.Policy == Latest && c.Operation != "" || c.Policy == Parallel && c.Limit < 1 {
+		if s.service == nil || c.Key == "" || (c.Kind == "" && c.input == nil) || c.Policy > Parallel || c.Policy == Latest && c.Operation != "" || c.Policy == Parallel && c.Limit < 1 {
 			return fmt.Errorf("invalid command %q", c.Kind)
 		}
 	}

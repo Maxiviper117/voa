@@ -153,10 +153,10 @@ func TestFairUnderSustainedInput(t *testing.T) {
 }
 
 func TestLatestABA(t *testing.T) {
-	s := newScheduler(t.Context(), func(ctx context.Context, r Request) string { return r.Payload }, 3)
+	s := newScheduler(t.Context(), func(ctx context.Context, r Request) string { v, _ := Input[string](r); return v }, 3)
 	defer s.close()
 	for _, q := range []string{"A", "B", "A"} {
-		s.issue(Command{Key: "search", Payload: q, Policy: Latest})
+		s.issue(WithInput(Command{Key: "search", Policy: Latest}, q))
 		s.pump()
 	}
 	for id := uint64(1); id <= 3; id++ {

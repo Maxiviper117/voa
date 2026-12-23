@@ -9,7 +9,8 @@ type Projections[M any] struct {
 	selectors                           []func(M) func()
 	resets                              []func()
 	invalidations, evaluations, patches uint64
-	labels                              map[string]labelSelector
+	labels                              map[string]ReadOnly[string]
+	structural                          bool
 }
 
 func newProjections[M any]() *Projections[M] {
@@ -19,6 +20,9 @@ func newProjections[M any]() *Projections[M] {
 
 // Select subscribes only to changes in the comparable result.
 func Select[M any, T comparable](p *Projections[M], pick func(M) T) ReadOnly[T] {
+	return selectValue(p, pick, true)
+}
+func selectValue[M any, T comparable](p *Projections[M], pick func(M) T, structural bool) ReadOnly[T] {
 	var zero T
 	v := p.scope.State(zero)
 	var candidate *T
@@ -26,6 +30,9 @@ func Select[M any, T comparable](p *Projections[M], pick func(M) T) ReadOnly[T] 
 	p.selectors = append(p.selectors, func(m M) func() {
 		next := pick(m)
 		candidate = &next
+		if structural && next != v.Peek() {
+			p.structural = true
+		}
 		return func() {
 			if next != v.Peek() {
 				p.invalidations++
@@ -44,6 +51,7 @@ func (p *Projections[M]) clear() {
 
 // All fallible selector work precedes Batch. Batch only coalesces notification.
 func (p *Projections[M]) stage(m M) func() {
+	p.structural = false
 	changes := make([]func(), len(p.selectors))
 	for i, pick := range p.selectors {
 		p.evaluations++

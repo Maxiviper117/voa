@@ -8,8 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+
 	"sync"
 	"time"
 
@@ -55,20 +54,21 @@ func load(path string) (*store, error) {
 func (s *store) persist(r app.Request) bool {
 	s.Lock()
 	defer s.Unlock()
+	in, ok := app.Input[persistProject](r)
+	if !ok || r.Operation == "" || s.data.Titles[in.ID] == "" {
+		return false
+	}
+	ledger := fmt.Sprintf("%d\n%s", in.ID, in.Title)
 	if prior, ok := s.data.Operations[r.Operation]; ok {
-		return prior == r.Payload
+		return prior == ledger
 	}
-	if r.Kind != "write" || r.Operation == "" {
+	if in.CheckOnly {
 		return false
 	}
-	key, title, ok := strings.Cut(r.Payload, "\n")
-	id, err := strconv.Atoi(key)
-	if !ok || err != nil || s.data.Titles[id] == "" {
-		return false
-	}
+
 	next := database{maps.Clone(s.data.Titles), maps.Clone(s.data.Operations)}
-	next.Titles[id] = title
-	next.Operations[r.Operation] = r.Payload
+	next.Titles[in.ID] = in.Title
+	next.Operations[r.Operation] = ledger
 	dir := filepath.Dir(s.path)
 	if os.MkdirAll(dir, 0700) != nil {
 		return false
@@ -94,7 +94,7 @@ func (s *store) persist(r app.Request) bool {
 }
 
 func (s *store) service(ctx context.Context, r app.Request) message {
-	if r.Kind == "search" {
+	if query, ok := app.Input[searchProjects](r); ok {
 		select {
 		case <-ctx.Done():
 			return message{}
@@ -103,7 +103,7 @@ func (s *store) service(ctx context.Context, r app.Request) message {
 		s.Lock()
 		titles := s.data.Titles
 		s.Unlock()
-		return message{Kind: "results", Rows: search(titles, r.Payload)}
+		return message{Kind: "results", Rows: search(titles, string(query))}
 	}
 	result := edit{Kind: "unknown", Operation: r.Operation}
 	if ctx.Err() == nil && s.persist(r) {

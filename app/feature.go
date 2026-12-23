@@ -24,11 +24,19 @@ const (
 // Command describes work. Operation identifies a durable service operation
 // independently of the runtime request number. Latest is for reads only.
 type Command struct {
-	Owner                         Mount
-	Key, Kind, Payload, Operation string
-	Policy                        Policy
-	Limit                         int
+	Owner                Mount
+	Key, Kind, Operation string
+	input                any
+	Policy               Policy
+	Limit                int
 }
+
+// WithInput attaches an immutable value to a descriptor. Use a distinct
+// Go type for each operation so services need no string parsing or tags.
+func WithInput[T any](cmd Command, value T) Command { cmd.input = value; return cmd }
+
+// Input extracts a typed service argument. A mismatched type returns false.
+func Input[T any](r Request) (T, bool) { v, ok := r.input.(T); return v, ok }
 
 // Request identifies one invocation, including retries of the same operation.
 type Request struct {
@@ -44,7 +52,6 @@ type Service[Msg any] func(context.Context, Request) Msg
 // Step describes a transition. Treat models and outputs as immutable values.
 // Use value types or copy reference fields before changing them.
 type Step[M, Msg, Out any] struct {
-	label          string
 	model          M
 	commands       []Command
 	outputs        []Out
@@ -54,10 +61,6 @@ type Step[M, Msg, Out any] struct {
 
 // Next constructs a transition without starting work.
 func Next[M, Msg, Out any](model M) Step[M, Msg, Out] { return Step[M, Msg, Out]{model: model} }
-
-// PatchLabel limits a text-only change to one SelectLabel key. Use a full
-// transition for any other changes, including actions, structure or focus.
-func (s Step[M, Msg, Out]) PatchLabel(key string) Step[M, Msg, Out] { s.label = key; return s }
 
 // Issue appends descriptors without modifying the original step.
 func (s Step[M, Msg, Out]) Issue(commands ...Command) Step[M, Msg, Out] {

@@ -21,7 +21,16 @@ func BenchmarkTitle(b *testing.B) {
 			p := workspace(store, 0)
 			p.History = &app.History[model, message]{}
 			if full {
-				p.Feature = app.Reduce[model, message, app.None](func(m model, e message) app.Step[model, message, app.None] { return update(m, e).PatchLabel("") })
+				p.Template = nil
+				p.Project = func(q *app.Projections[model]) func(*app.View[message], model) *ui.Node {
+					title := app.Select(q, func(m model) string { return m.Editor.Model.Title })
+					shape := app.Select(q, projectPage)
+					return func(v *app.View[message], _ model) *ui.Node {
+						state := shape.Preview()
+						state.Editor.Model.Title = title.Preview()
+						return page(v, state)
+					}
+				}
 			}
 			s, err := app.NewStory(p)
 			if err != nil {
