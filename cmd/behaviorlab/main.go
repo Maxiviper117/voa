@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"github.com/Maxiviper117/voa/app"
 	"github.com/Maxiviper117/voa/demo/pages"
 
 	"errors"
@@ -26,10 +28,13 @@ func check(ok bool, detail string) {
 func main() {
 	out := flag.String("capture", "", "capture and exercise")
 	flag.Parse()
-	s := ui.NewRuntime().Scope()
-	defer s.Dispose()
-	page, e := pages.NewBehaviorLab(s)
+	if *out == "" {
+		must(app.Run(context.Background(), pages.NewBehaviorLab()))
+		return
+	}
+	page, story, e := pages.BehaviorStory()
 	must(e)
+	defer story.Close()
 	f := page.Focus
 	w, e := ui.OpenBackend("Voa — Behavior lab", 1320, 1040, true)
 	must(e)
@@ -39,20 +44,9 @@ func main() {
 	defer atlas.Close()
 	frame := func(path string) { _, err := atlas.Frame(f.Root, true, path); must(err) }
 	frame("")
-	if *out == "" {
-		for {
-			event := w.PollControl(100)
-			if event.Kind == 1 {
-				return
-			}
-			if f.Handle(event) {
-				frame("")
-			}
-		}
-	}
 	must(os.MkdirAll(*out, 0755))
 	frame(filepath.Join(*out, "behavior-lab.png"))
-	event := func(v ui.ControlInput) { n, e := w.InjectControl(v); must(e); f.Handle(n); frame("") }
+	event := func(v ui.ControlInput) { n, e := w.InjectControl(v); must(e); must(story.Control(n)); frame("") }
 	click := func(n *ui.Node) { r := n.Bounds; event(ui.ControlInput{Kind: 2, X: r.X + r.W/2, Y: r.Y + r.H/2}) }
 	click(page.Projects.Search.Input.Root)
 	event(ui.ControlInput{Kind: 4, Text: "atl"})
@@ -68,7 +62,7 @@ func main() {
 	click(page.Virtual.Jump.Root)
 	check(page.Virtual.Offset.Peek() > 10000 && len(page.Virtual.List.Children) == 5, "virtual jump")
 	click(page.Actions.Move.Root)
-	check(page.Actions.Reorder.Rows()[2] == "Build", "keyed reorder")
+	check(story.Model().Order[2] == "Build", "keyed reorder")
 	stale, _ := page.Actions.Agent.Query("Notifications")
 	click(page.Actions.Checkbox.Root)
 	check(page.Actions.Notify.Peek() && page.Actions.Origin.Peek() == "pointer: pointer", "native source")

@@ -27,6 +27,7 @@ type Window struct {
 // Update run on the app actor. Services run on cancellable worker contexts.
 type Program[M, Msg any] struct {
 	Window        Window
+	Controls      func(*Controls[M, Msg]) *ui.FocusScope
 	History       *History[M, Msg]
 	Initial       M
 	Clone         func(M) M
@@ -45,6 +46,8 @@ type Program[M, Msg any] struct {
 
 type actor[M, Msg any] struct {
 	p           Program[M, Msg]
+	controls    *Controls[M, Msg]
+	ack         chan uint64
 	template    func(*View[Msg]) *ui.Node
 	scene       ui.Scene
 	model       M
@@ -60,18 +63,36 @@ type actor[M, Msg any] struct {
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
-	return &actor[M, Msg]{fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
+	return &actor[M, Msg]{ack: make(chan uint64, 1), fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
 }
 
-func (a *actor[M, Msg]) close() { a.jobs.close(); a.projections.scope.Dispose() }
+func (a *actor[M, Msg]) close() {
+	if a.controls != nil {
+		a.controls.Scope.Dispose()
+	}
+	a.jobs.close()
+	a.projections.scope.Dispose()
+}
 
 func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
+	if !initial && a.controls != nil {
+		defer func() {
+			if err != nil {
+				a.controls.view(&View[Msg]{bindings: map[*ui.Node]ui.Binding{}}, a.p.Clone(a.model))
+			}
+		}()
+	}
 	defer func() {
 		if fault := recover(); fault != nil {
 			err = fmt.Errorf("revision %d: %v", a.revision+1, fault)
 		}
 	}()
-	if initial && a.p.Template != nil {
+	if initial && a.p.Controls != nil {
+		rt := ui.NewRuntime()
+		a.controls = &Controls[M, Msg]{Scope: rt.Scope(), rt: rt, initial: a.p.Clone(a.p.Initial)}
+		a.controls.focus = a.p.Controls(a.controls)
+		a.p.View = a.controls.view
+	} else if initial && a.p.Template != nil {
 		a.template = a.p.Template(a.projections)
 	} else if initial && a.p.Project != nil {
 		a.p.View = a.p.Project(a.projections)
@@ -237,6 +258,14 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 		}
 		preferResult = !isResult
 		var msg Msg
+		if !isResult && event.Control != nil {
+			err := a.control(event, false)
+			a.ack <- a.revision
+			if err != nil && a.p.Fault != nil {
+				a.p.Fault(err)
+			}
+			continue
+		}
 		if isResult {
 			msg, ok = a.jobs.accept(result)
 			if ok && result.fault != nil {
@@ -291,6 +320,8 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 	}
 	start := time.Now()
 	var pending transport.Event
+	var awaiting bool
+	var barrier uint64
 	for ctx.Err() == nil {
 		select {
 		case err := <-a.fatal:
@@ -304,7 +335,30 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 		if r.Engine.Active() || r.Current.Revision == 0 {
 			timeout = 0
 		}
-		if pending.Kind == "" {
+		if p.Controls != nil {
+			if awaiting {
+				select {
+				case barrier = <-a.ack:
+					awaiting = false
+				default:
+				}
+			}
+			if !awaiting && r.Displayed.Revision >= barrier && r.Displayed.Revision != 0 {
+				input := w.PollControl(timeout)
+				if input.Kind == 1 {
+					return nil
+				}
+				if input.Kind > 1 && input.Kind != 3 {
+					event := controlEvent(r, input)
+					if !a.input.Offer(event) {
+						return fmt.Errorf("control input unexpectedly full")
+					}
+					awaiting = true
+				}
+			} else if !r.Engine.Active() {
+				time.Sleep(time.Millisecond)
+			}
+		} else if pending.Kind == "" {
 			input := w.PollInput(timeout)
 			if input.Kind == 1 {
 				return nil
@@ -336,7 +390,14 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 			}
 		}
 		if test != nil {
-			done, err := test.advance(r, a.input)
+			if awaiting || barrier > r.Displayed.Revision {
+				continue
+			}
+			done, err := test.advance(r, a.input, p.Controls != nil)
+			if test.sentControl {
+				awaiting = true
+				test.sentControl = false
+			}
 			if done || err != nil {
 				return err
 			}

@@ -4,7 +4,7 @@
 
 - Build ordinary apps with `app.Program` and `app.Run`. Keep the window, actor, native input and scene publication inside `app/`. Use Studio for a minimal example and Workspace for nested features.
 - Keep business state in immutable models. Return a new `app.Step` from pure typed updates. Clone reference fields and never mutate shared message values. Restrict signals to committed projections and local visual behavior.
-- Use `app.Select` for template structure, actions and focus. Use `app.BindLabel` only for display text. Test simultaneous structural and text changes. Keep selectors and views deterministic.
+- Use `app.BindControl` for model-backed control values and `Controls.Send` for validated actions. Keep hover, focus and drag local. Use `app.Select` for template structure, actions and focus. Use `app.BindLabel` only for display text. Test simultaneous structural and text changes. Keep selectors and views deterministic.
 - Route child output to its owning parent. Scope commands and subscriptions to live mounts. Use typed command inputs, handle rejection and unknown outcomes, and keep durable operation IDs distinct from requests. Never publish model changes from a worker.
 - Exercise reducers with `app.NewStory`, native paths with `app.Play`, and dispatcher or projection changes with `bash model/verify-program.sh`.
 
@@ -23,7 +23,7 @@ Keep every `internal/` package independent of `ui/`, including transitive import
 
 - `internal/scene` owns renderer-neutral nodes, snapshots, identities and revisions. It uses `internal/layout` for measurement and arrangement. Keep layout independent of the renderer and platform.
 - `internal/runtime` transports scene snapshots and ordered input. Treat published snapshots as immutable. Preserve mailbox serialization, increasing revisions and the event queue’s single producer.
-- `internal/render` coordinates presentation using scene, runtime, motion and platform. Keep application state on the app thread and presentation on the render thread. Preserve the public `unified/` entry points.
+- `internal/render` coordinates presentation using scene, runtime, motion and platform. Keep application state on the app thread and presentation on the render thread. Reserve `unified/` for renderer and transport fixtures. Never expose fixture state as an app API.
 - Isolate SDL, cgo, OS-specific integration and native handle lifetimes in `internal/platform` on the locked OS thread. Keep the existing `internal/threadid` helper limited to diagnostics. Store SVGs and notices in `internal/icons/assets`. Only the SVGs are embedded.
 
 ## Go formatting and linting

@@ -9,30 +9,8 @@ import (
 // Preferences contains the values shared by the form and its reset action.
 type Preferences struct {
 	EmailAlerts, Marketing, Custom, AutoSave *ui.Signal[bool]
-	Name, Email, Mode                        *ui.Signal[string]
+	Name, Email, Mode, Theme                 *ui.Signal[string]
 	Volume                                   *ui.Signal[int]
-}
-
-// NewPreferences creates independent settings for one gallery.
-func NewPreferences(s *ui.Scope) *Preferences {
-	return &Preferences{
-		EmailAlerts: s.State(true), Marketing: s.State(false), Custom: s.State(true), AutoSave: s.State(true),
-		Name: s.State("Alex"), Email: s.State("alex@example.com"), Mode: s.State("System"), Volume: s.State(65),
-	}
-}
-
-// Reset updates every bound panel in one batch.
-func (v *Preferences) Reset(rt *ui.Runtime) {
-	rt.Batch(func() {
-		v.EmailAlerts.Set(true)
-		v.Marketing.Set(false)
-		v.Custom.Set(true)
-		v.AutoSave.Set(true)
-		v.Name.Set("Alex")
-		v.Email.Set("alex@example.com")
-		v.Mode.Set("System")
-		v.Volume.Set(65)
-	})
 }
 
 // Form exposes the controls used by the native interaction fixture.
@@ -49,7 +27,7 @@ func NewForm(s *ui.Scope, v *Preferences, save, reset func()) Form {
 	disabled := ui.ActionButton(s, "Disabled action", nil, ui.ControlOptions{Disabled: s.State(true)})
 	p.Name = ui.TextInput(s, "Name", v.Name, ui.ControlOptions{})
 	email := ui.TextInput(s, "Email", v.Email, ui.ControlOptions{})
-	p.Root = molecules.Card("gap-2.5", "Buttons & inputs", "Forms with signal-controlled values.",
+	p.Root = molecules.Card("gap-2.5", "Buttons & inputs", "Typed edits and preference actions.",
 		atoms.Caption("BUTTONS"), molecules.Row("gap-3", p.add(p.Save), p.add(secondary)), p.add(disabled),
 		atoms.Caption("NAME"), p.add(p.Name), atoms.Caption("EMAIL"), p.add(email))
 	return p
@@ -93,7 +71,7 @@ func NewSelection(s *ui.Scope, v *Preferences, focus func() *ui.FocusScope) Sele
 	light := ui.Radio(s, "Light", v.Mode, "Light", ui.ControlOptions{})
 	p.Dark = ui.Radio(s, "Dark", v.Mode, "Dark", ui.ControlOptions{})
 	p.System = ui.Radio(s, "System", v.Mode, "System", ui.ControlOptions{})
-	p.Value = s.State("System")
+	p.Value = v.Theme
 	p.Theme = ui.Select(s, "Theme", p.Value, []string{"Light", "Dark", "System"}, focus, ui.ControlOptions{})
 	p.Volume = ui.Slider(s, "Volume", v.Volume, ui.ControlOptions{})
 	mode := s.LiveText(s.Format(v.Mode, func(v string) string { return "Mode: " + v }), "text-sm text-zinc-700")

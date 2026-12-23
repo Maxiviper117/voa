@@ -66,6 +66,7 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 
 // Event identifies an input action and the presented revision that produced it.
 type Event struct {
+	Control       *scene.ControlFrame
 	Seq, Revision uint64
 	Kind          string
 	Target        scene.KeyRef

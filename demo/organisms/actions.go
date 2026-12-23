@@ -12,7 +12,7 @@ import (
 // Actions combines a keyed reorder example with a policy-gated activation.
 type Actions struct {
 	Panel
-	Reorder                        *behavior.Reorder
+	Order                          *ui.Signal[[4]string]
 	Agent                          *behavior.Agent
 	Move, Checkbox, Permit, Invoke *ui.Control
 	Notify                         *ui.Signal[bool]
@@ -20,37 +20,21 @@ type Actions struct {
 }
 
 // NewActions builds the controls. Register the agent after composing the page.
-func NewActions(s *ui.Scope) (Actions, error) {
+func NewActions(s *ui.Scope, notify, allow *ui.Signal[bool], order *ui.Signal[[4]string], moveDown func()) (Actions, error) {
 	var p Actions
 	outline := molecules.Outline()
-	reorder, e := behavior.NewReorder([]string{"Design", "Build", "Review", "Ship"})
-	if e != nil {
-		return p, e
-	}
 	orderBox := ui.Box("gap-1")
 	orderStatus := atoms.Mono("Ready")
-	updateOrder := func() {
+	s.Effect(func(r ui.Read) {
 		orderBox.Children = nil
-		for i, v := range reorder.Rows() {
+		for i, v := range order.Get(r) {
 			orderBox.Children = append(orderBox.Children,
 				ui.Box("h-8 bg-zinc-50 px-3 flex-row items-center justify-between rounded-md",
 					ui.Text(v, "text-sm text-zinc-950"),
 					ui.Text(fmt.Sprintf("%d", i+1), "text-xs text-zinc-500")))
 		}
-	}
-	updateOrder()
-
-	move := ui.ActionButton(s, "Move Build down", func() {
-		if reorder.Grab("Build") {
-			reorder.Step(1)
-			reorder.Drop()
-			updateOrder()
-			orderStatus.Label = "Committed stable-key reorder"
-		}
-	}, outline)
-	// Explicit local agent registration; this does not open a listener or run a model.
-	notify := s.State(false)
-	allow := s.State(true)
+	})
+	move := ui.ActionButton(s, "Move Build down", func() { moveDown(); orderStatus.Label = "Committed stable-key reorder" }, outline)
 	origin := s.State("No activation")
 	checkbox := ui.Checkbox(s, "Notifications", notify, ui.ControlOptions{BeforeAction: func(d *behavior.ChangeDetails) { origin.Set(string(d.Source) + ": " + d.Reason) }})
 	permit := ui.Switch(s, "Allow demo toggle", allow, ui.ControlOptions{})
@@ -74,7 +58,7 @@ func NewActions(s *ui.Scope) (Actions, error) {
 	}
 	agentButton := ui.ActionButton(s, "Agent toggle", runAgent, ui.ControlOptions{})
 
-	p.Reorder, p.Agent = reorder, a
+	p.Order, p.Agent = order, a
 	p.Move, p.Checkbox, p.Permit, p.Invoke = move, checkbox, permit, agentButton
 	p.Notify, p.Origin, p.Status = notify, origin, agentStatus
 	p.Root = molecules.Card("gap-3", "Reorder & semantic actions", "Stable keys and approved, typed activation.", orderBox,

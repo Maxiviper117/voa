@@ -19,8 +19,8 @@ type PickerOptions struct {
 }
 
 // NewPicker shares the same selection binding in both search examples.
-func NewPicker(s *ui.Scope, opts PickerOptions) (Picker, error) {
-	selected := s.State("")
+func NewPicker(s *ui.Scope, selected *ui.Signal[string], opts PickerOptions) (Picker, error) {
+
 	picker, err := ui.NewSearchPicker(s, opts.Placeholder, opts.Items, selected, nil)
 	if err != nil {
 		return Picker{}, err

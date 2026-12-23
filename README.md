@@ -18,7 +18,7 @@ Run `go run ./cmd/workspace` after setting up native dependencies. Pass
 fixture data, including a deliberately lost save acknowledgment.
 
 See [program ownership and testing](docs/program.md) for the transition,
-effect, projection and replay contracts. Migration of older demos is ongoing.
+effect, projection and replay contracts. Kitchen and Behavior Lab use controlled primitives. Tasks uses a keyed template.
 
 ## Build and run demos with Make
 
@@ -116,8 +116,7 @@ in `internal/scene`; published snapshots must be treated as immutable. The
 mailbox in `internal/runtime` serializes snapshots to isolate their ownership,
 and its ordered event queue has one producer. `internal/layout` measures and
 arranges retained trees. `internal/render` coordinates scene presentation and
-depends on scene and platform, never on `ui`. `unified` retains its public
-entry points.
+depends on scene and platform. `unified` exposes low-level renderer and transport adapters for instrumentation.
 
 `internal/platform` owns SDL, Cairo, HarfBuzz and cgo handles and the locked OS
 thread. `ui` exposes aliases and thin adapters for the existing window and
@@ -125,14 +124,16 @@ atlas APIs. Windows and Linux use the same implementation and build tags. Icon
 assets and their third-party notices are in `internal/icons/assets`; copies of
 the notices also remain at their former `ui/icons` location.
 
-The legacy `Window.BoardEvent` and `Window.InjectBoard` methods accept a small
-board interface rather than a concrete `*ui.Board` so platform code does not
-import `ui`. Existing direct calls continue to work; code that assigns either
-method to a function value with an exact `*ui.Board` parameter must adapt it.
+The application API is `app.Program`. The former `ui.NewBoard` and
+`unified.NewApp` are retired. The signal comparison and isolation driver
+are private to `demo/fixtures` and run through `tasks -report` and `unified`.
+Interactive Tasks uses the typed program. Motion Lab, isolation and type
+benchmarks exercise renderer mechanics directly.
 
 ## Choose a renderer
 
-Use the paired constructor on the render thread. It owns the OS thread until
+For an application, set `program.Window.Renderer` to `ui.Auto`, `ui.CPU` or `ui.GPU`.
+For low-level renderer fixtures, use the paired constructor on the render thread. It owns the OS thread until
 the window closes. Keep the same window and atlas across scene revisions.
 
 ```go

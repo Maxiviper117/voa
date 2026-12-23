@@ -7,8 +7,11 @@ import (
 )
 
 func TestKitchenPanelFocusAndReset(t *testing.T) {
-	k := NewKitchen()
-	defer k.Scope.Dispose()
+	k, story, err := KitchenStory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer story.Close()
 	k.Focus.Tab(false)
 	if k.Focus.Focused != k.Form.Save {
 		t.Fatal("first tab should focus Save")
@@ -19,24 +22,29 @@ func TestKitchenPanelFocusAndReset(t *testing.T) {
 		}
 	}
 	k.Focus.Tab(false)
-	reset := k.Focus.Focused
-	k.Toggles.Alerts.Activate()
+	resetControl := k.Focus.Focused
+	k.Focus.Focus(k.Toggles.Alerts, true)
+	if err := story.Control(ui.ControlInput{Kind: 5, Key: 32}); err != nil {
+		t.Fatal(err)
+	}
 	if k.Settings.EmailAlerts.Peek() {
 		t.Fatal("toggle did not update preferences")
 	}
-	reset.Activate()
+	k.Focus.Focus(resetControl, true)
+	if err := story.Control(ui.ControlInput{Kind: 5, Key: 13}); err != nil {
+		t.Fatal(err)
+	}
 	if !k.Settings.EmailAlerts.Peek() {
 		t.Fatal("form reset did not reach toggles panel")
 	}
 }
 
 func TestBehaviorLabPanelComposition(t *testing.T) {
-	s := ui.NewRuntime().Scope()
-	defer s.Dispose()
-	p, err := NewBehaviorLab(s)
+	p, story, err := BehaviorStory()
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer story.Close()
 	seen := map[*ui.Control]bool{}
 	for _, c := range p.Focus.Controls {
 		if seen[c] {
@@ -51,7 +59,10 @@ func TestBehaviorLabPanelComposition(t *testing.T) {
 	if p.Commands.Search.Query.Peek() != "" {
 		t.Fatal("picker queries share state")
 	}
-	p.Virtual.Next.Activate()
+	p.Focus.Focus(p.Virtual.Next, true)
+	if err := story.Control(ui.ControlInput{Kind: 5, Key: 13}); err != nil {
+		t.Fatal(err)
+	}
 	if p.Virtual.Offset.Peek() != 160 || len(p.Virtual.List.Children) != 5 {
 		t.Fatal("unexpected virtual window after paging")
 	}

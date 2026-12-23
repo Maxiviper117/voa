@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"github.com/Maxiviper117/voa/app"
 	"github.com/Maxiviper117/voa/demo/pages"
 	"github.com/Maxiviper117/voa/ui"
 	"log"
@@ -13,8 +15,13 @@ import (
 func main() {
 	out := flag.String("capture", "", "capture demo and exercise native events")
 	flag.Parse()
-	page := pages.NewKitchen()
-	defer page.Scope.Dispose()
+	if *out == "" {
+		must(app.Run(context.Background(), pages.NewKitchen()))
+		return
+	}
+	page, story, err := pages.KitchenStory()
+	must(err)
+	defer story.Close()
 	f := page.Focus
 	w, e := ui.OpenBackend("Voa — Component kitchen sink", 1320, 924, true)
 	must(e)
@@ -35,20 +42,9 @@ func main() {
 		}
 	}
 	frame("")
-	if *out == "" {
-		for {
-			e := w.PollControl(100)
-			if e.Kind == 1 {
-				return
-			}
-			if f.Handle(e) {
-				frame("")
-			}
-		}
-	}
 	must(os.MkdirAll(*out, 0755))
 	frame(filepath.Join(*out, "kitchen-sink.png"))
-	native := func(e ui.ControlInput) { v, e2 := w.InjectControl(e); must(e2); f.Handle(v); frame("") }
+	native := func(e ui.ControlInput) { v, e2 := w.InjectControl(e); must(e2); must(story.Control(v)); frame("") }
 	clickNode := func(n *ui.Node) { b := n.Bounds; native(ui.ControlInput{Kind: 2, X: b.X + b.W/2, Y: b.Y + b.H/2}) }
 	key := func(k int) { native(ui.ControlInput{Kind: 5, Key: k}) }
 	clickNode(page.Toggles.Alerts.Root.Children[1])
@@ -57,7 +53,7 @@ func main() {
 	check(page.Settings.EmailAlerts.Peek(), "keyboard activation")
 	native(ui.ControlInput{Kind: 5, Key: 32, Repeat: true})
 	check(page.Settings.EmailAlerts.Peek(), "repeat ignored")
-	page.Settings.Marketing.Set(true)
+	must(story.Send(pages.EnableMarketing()))
 	frame("")
 	check(page.Toggles.Marketing.Semantics().Checked, "external signal")
 	clickNode(page.Toggles.Mixed.Root)

@@ -25,10 +25,11 @@ type Report struct {
 }
 
 type playback struct {
-	steps   []Interaction
-	report  Report
-	waiting uint64
-	started time.Time
+	sentControl bool
+	steps       []Interaction
+	report      Report
+	waiting     uint64
+	started     time.Time
 }
 
 // Play uses the real event queue and presentation loop. Pass a context with
@@ -42,7 +43,7 @@ func Play[M, Msg any](ctx context.Context, p Program[M, Msg], steps ...Interacti
 	return test.report, err
 }
 
-func (t *playback) advance(r *engine.Renderer, in *transport.Queue) (bool, error) {
+func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls bool) (bool, error) {
 	rev := r.Displayed.Revision
 	if rev < t.report.Revision {
 		return false, fmt.Errorf("presentation regressed")
@@ -92,13 +93,24 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue) (bool, error
 			n = ui.NativeInput{Kind: 2, X: x, Y: y}
 		}
 		t.started = time.Now()
-		actual, err := r.Window.InjectInput(n)
-		if err != nil {
-			return false, err
-		}
-		event, ok := r.Displayed.Event(actual)
-		if !ok || step.Click != "" && event.Kind != step.Click || !in.Offer(event) {
-			return false, fmt.Errorf("input %q missed or blocked", step.Click)
+		if controls {
+			actual, err := r.Window.InjectControl(ui.ControlInput{Kind: n.Kind, X: n.X, Y: n.Y, Text: n.Text, Key: n.Key})
+			if err != nil {
+				return false, err
+			}
+			if !in.Offer(controlEvent(r, actual)) {
+				return false, fmt.Errorf("control input blocked")
+			}
+			t.sentControl = true
+		} else {
+			actual, err := r.Window.InjectInput(n)
+			if err != nil {
+				return false, err
+			}
+			event, ok := r.Displayed.Event(actual)
+			if !ok || step.Click != "" && event.Kind != step.Click || !in.Offer(event) {
+				return false, fmt.Errorf("input %q missed or blocked", step.Click)
+			}
 		}
 		t.waiting = rev
 	}

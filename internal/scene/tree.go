@@ -11,6 +11,10 @@ func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
 			path = bind.Key
 		}
 		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, Binding: bind}
+		if n.Absolute != nil {
+			rect := *n.Absolute
+			v.Absolute = &rect
+		}
 		for i, c := range n.Children {
 			v.Children = append(v.Children, visit(c, fmt.Sprintf("%s/%d", path, i)))
 		}
@@ -54,6 +58,11 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Style = v.Style
 		n.Caret = v.Caret
 		n.Action = nil
+		n.Absolute = nil
+		if v.Absolute != nil {
+			rect := *v.Absolute
+			n.Absolute = &rect
+		}
 		n.MeasuredWidth = 0
 		n.Children = n.Children[:0]
 		tree.Nodes[v.Key] = n
