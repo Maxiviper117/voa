@@ -398,3 +398,19 @@ resize and stale-input checks. The separate 1.2-second isolation run rendered
 138 frames with 125 distinct positions, 8.24 ms median and 12.45 ms p95 gaps.
 These are headless observations; earlier unbatched failures remain recorded
 above. The abstract TLA-ts model now also includes full repaint as an action.
+
+For the damage sweep, the median of the three per-process p95 values (ms) was:
+
+| Case | Full | Partial only | Adaptive | Adaptive + direct |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 2.616 | 1.562 | 1.577 | 1.556 |
+| Caret | 2.474 | 1.596 | 1.651 | 1.850 |
+| 256 square | 2.611 | 1.919 | 1.767 | 2.824 |
+| 512 square | 2.624 | 2.536 | 2.646 | 2.731 |
+| 768 square | 2.920 | 3.350 | 4.017 | 5.048 |
+| Full damage | 2.736 | 3.944 | 5.366 | 4.484 |
+| Scroll proxy | 2.876 | 3.040 | 3.184 | 2.935 |
+| Resize | 7.317 | 7.132 | 6.080 | 7.238 |
+
+These p95 values are not pooled across processes; each resize trial has only ten
+samples and the tail estimate is correspondingly weak.
