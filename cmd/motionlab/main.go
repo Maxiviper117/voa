@@ -20,8 +20,11 @@ import (
 func med(v []float64) float64 { sort.Float64s(v); return v[len(v)/2] }
 func main() {
 	out := flag.String("capture", "", "capture frames and report")
+	software := flag.Bool("software", false, "use the SDL software renderer")
+	blend := flag.Bool("blend2d", false, "use the experimental Blend2D CPU renderer")
+	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
 	flag.Parse()
-	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, true)
+	w, err := ui.OpenBackend("Voa / Motion lab", 1160, 780, !*software && !*blend)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -31,6 +34,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer a.Close()
+	if *blend {
+		if err := a.UseBlend2D(*workers); err != nil {
+			log.Fatal(err)
+		}
+	}
 	must := func(e error) {
 		if e != nil {
 			log.Fatal(e)
@@ -71,7 +79,7 @@ func main() {
 		return pos
 	}
 	var times, prepare []float64
-	bytes := 0
+	bytes, presentBytes := 0, 0
 	frames := 0
 	geometry := 0
 	var interruption bool
@@ -121,6 +129,7 @@ func main() {
 			times = append(times, elapsed)
 			prepare = append(prepare, float64(st.Prepare)/float64(time.Microsecond))
 			bytes += st.UploadBytes
+			presentBytes += st.PresentationBytes
 			geometry = max(geometry, st.GeometryCalls)
 		}
 		if i%4 == 0 {
@@ -135,27 +144,32 @@ func main() {
 		log.Fatalf("motion end mismatch: bytes=%d revision=%d drag=%v spring=%v active=%v", bytes, l.Current.Revision, drag.Value(), spring.Value(), l.Engine.Active())
 	}
 	backend, device := w.Backend()
+	if *blend {
+		backend, device = "blend2d", "cpu / SDL software presentation"
+	}
 	report := map[string]any{
-		"renderer":                              backend,
-		"device":                                device,
-		"display_hz":                            w.RefreshRate(),
-		"simulation_hz":                         120,
-		"video_fps":                             30,
-		"timed_frames":                          len(times),
-		"motion_prepare_median_us":              med(prepare),
-		"motion_frame_median_ms":                med(times),
-		"motion_frame_p95_ms":                   times[int(.95*float64(len(times)-1))],
-		"motion_frame_atlas_upload_bytes":       bytes,
-		"scene_builds":                          app.builds,
-		"scene_revisions":                       l.Current.Revision,
-		"retained_layers":                       l.Reused,
-		"app_tid":                               app.appTID,
-		"render_tid":                            renderTID,
-		"geometry_calls_per_frame":              geometry,
-		"initial_and_layout_atlas_upload_bytes": l.PreparationBytes(),
+		"renderer":                                 backend,
+		"device":                                   device,
+		"display_hz":                               w.RefreshRate(),
+		"simulation_hz":                            120,
+		"video_fps":                                30,
+		"timed_frames":                             len(times),
+		"motion_prepare_median_us":                 med(prepare),
+		"motion_frame_median_ms":                   med(times),
+		"motion_frame_p95_ms":                      times[int(.95*float64(len(times)-1))],
+		"motion_frame_atlas_upload_bytes":          bytes,
+		"motion_frame_cpu_presentation_bytes":      presentBytes,
+		"scene_builds":                             app.builds,
+		"scene_revisions":                          l.Current.Revision,
+		"retained_layers":                          l.Reused,
+		"app_tid":                                  app.appTID,
+		"render_tid":                               renderTID,
+		"geometry_calls_per_frame":                 geometry,
+		"initial_and_layout_atlas_upload_bytes":    l.PreparationBytes(),
+		"initial_and_layout_cpu_atlas_bytes":       l.CPUAtlasBytes(),
 		"retarget_preserved_position_and_velocity": interruption,
-		"flip_no_jump": flipChecked,
-		"pointer_snap": drag.Value(),
+		"flip_no_jump":                             flipChecked,
+		"pointer_snap":                             drag.Value(),
 	}
 	b, e := json.MarshalIndent(report, "", "  ")
 	must(e)

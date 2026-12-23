@@ -91,7 +91,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		textSpans = append(textSpans, tr)
 	}
-	if a.gpu.enabled(a.w) {
+	if !a.blend.enabled() && a.gpu.enabled(a.w) {
 		if err := a.drawGPU(poses, spans, textSpans, &st, start); err != nil {
 			return st, err
 		}
@@ -104,15 +104,15 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		st.Prepare = start.elapsed()
 
-		if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
-			return st, sdlError("motion clear")
+		if err := a.beginGeometry(); err != nil {
+			return st, err
 		}
 		draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
 			if len(v) == 0 || len(i) == 0 {
 				return nil
 			}
-			if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
-				return sdlError("motion draw")
+			if err := a.drawGeometry(texture, v, i); err != nil {
+				return err
 			}
 			st.GeometryCalls++
 			return nil
@@ -132,6 +132,12 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 			if err := draw(a.tex, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
 				return st, err
 			}
+		}
+		if err := a.finishGeometry(); err != nil {
+			return st, err
+		}
+		if a.blend.enabled() {
+			st.PresentationBytes = a.w.Width * a.w.Height * 4
 		}
 	}
 	if shot != "" {

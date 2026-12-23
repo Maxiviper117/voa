@@ -19,6 +19,9 @@ if ($keys -contains 'SDL3-3.4.22') {
         [pscustomobject]@{ Package = 'SDL3-3.4.22'; Terms = 'Zlib'; Files = 'SDL3/LICENSE.txt' }
     )
 }
+if ($keys -contains 'local-blend2d') {
+    $rules = @($rules) + @([pscustomobject]@{ Package = 'local-blend2d'; Terms = 'Zlib'; Files = '' })
+}
 $delta = Compare-Object $rules.Package $keys
 if ($delta) { throw "Check notice coverage for $($delta.InputObject -join ', ')" }
 
@@ -26,6 +29,10 @@ $sections = [ordered]@{
     'Go runtime and standard library' = "$goRoot/LICENSE"
     'Heroicons' = "$root/internal/icons/assets/LICENSE-heroicons.txt"
     'Lucide and Feather' = "$root/internal/icons/assets/LICENSE-lucide.txt"
+}
+if ($keys -contains 'local-blend2d') {
+    $sections['Blend2D'] = "$root/third_party/notices/Blend2D.txt"
+    $sections['AsmJit'] = "$root/third_party/notices/AsmJit.txt"
 }
 $lines = @(
     'Voa third-party notices'

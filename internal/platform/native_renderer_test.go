@@ -33,9 +33,9 @@ func TestVertexChannelsAndMotionOpacity(t *testing.T) {
 func TestNativeRenderer(t *testing.T) {
 	backend := os.Getenv("VOA_TEST_RENDERER")
 	if backend == "" {
-		t.Skip("set VOA_TEST_RENDERER to sdl2 or sdl3gpu on a graphics host")
+		t.Skip("set VOA_TEST_RENDERER to sdl2, sdl3gpu, sdl3software or blend2d")
 	}
-	w, err := OpenBackend("Voa renderer regression", 400, 300, true)
+	w, err := OpenBackend("Voa renderer regression", 400, 300, backend != "sdl3software" && backend != "blend2d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +43,10 @@ func TestNativeRenderer(t *testing.T) {
 	name, driver := w.Backend()
 	t.Log(name, driver)
 	switch backend {
+	case "sdl3software", "blend2d":
+		if name != "software" || driver != "software" {
+			t.Fatalf("expected software renderer, got %s/%s", name, driver)
+		}
 	case "sdl3gpu":
 		if name != "gpu" || driver == "" || driver == "software" {
 			t.Fatalf("expected an SDL3 GPU device, got %s/%s", name, driver)
@@ -59,15 +63,32 @@ func TestNativeRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer atlas.Close()
+	if backend == "blend2d" {
+		if err := atlas.UseBlend2D(0); err == nil {
+			t.Fatal("accepted zero workers")
+		}
+		if err := atlas.UseBlend2D(1); err != nil {
+			t.Fatal(err)
+		}
+		if err := atlas.UseBlend2D(1); err == nil {
+			t.Fatal("accepted a second backend selection")
+		}
+	}
 	tile := scene.Box("size-16")
 	tile.Style.BG = 0xe84017
 	label := scene.Text("Atlas", "text-xl text-zinc-950")
 	root := scene.Box("bg-white", tile, label)
 	prep, err := atlas.PrepareMotionScene(root)
-	if err != nil || prep.UploadBytes == 0 {
+	if err != nil || (backend == "blend2d" && (prep.UploadBytes != 0 || prep.CPUAtlasBytes == 0)) || (backend != "blend2d" && prep.UploadBytes == 0) {
 		t.Fatalf("prepare %+v: %v", prep, err)
 	}
-	path := filepath.Join(t.TempDir(), "frame.png")
+	dir := os.Getenv("VOA_TEST_CAPTURE_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	} else if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "frame.png")
 	stats, err := atlas.MotionFrame([]LayerPose{{Node: tile, X: 100, Scale: 1, Opacity: 1}}, path)
 	if err != nil || stats.UploadBytes != 0 {
 		t.Fatalf("motion frame %+v: %v", stats, err)
@@ -135,6 +156,16 @@ func TestNativeRenderer(t *testing.T) {
 	if moved != ink {
 		t.Fatalf("translated glyph pixels = %d, want %d", moved, ink)
 	}
+	poses[1].Angle = math.Pi / 6
+	poses[1].Opacity = .5
+	check("rotated-glyph")
+	poses[1].Angle = 0
+	poses[1].Opacity = 1
+	poses[1].Scale = 0
+	if _, err := atlas.MotionFrame(poses, ""); err != nil {
+		t.Fatalf("zero-scale glyph: %v", err)
+	}
+	poses[1].Scale = 1
 	poses[0].Opacity = 0
 	if got := color.RGBAModel.Convert(check("hidden").At(132, 47)); got != (color.RGBA{255, 255, 255, 255}) {
 		t.Fatalf("opacity update = %v", got)
@@ -192,5 +223,122 @@ func TestNativeRenderer(t *testing.T) {
 		if err != nil || got != e {
 			t.Fatalf("injected %+v, got %+v: %v", e, got, err)
 		}
+	}
+}
+
+// TestBlend2DClippedContent exercises the actual CPU backend's clipped atlas
+// quads, SVG masks and rounded geometry, including after drawable recreation.
+func TestBlend2DClippedContent(t *testing.T) {
+	if os.Getenv("VOA_TEST_RENDERER") != "blend2d" {
+		t.Skip("set VOA_TEST_RENDERER=blend2d with both build tags")
+	}
+	w, err := OpenBackend("Blend2D clipped content", 400, 300, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	a, err := NewAtlasRenderer(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.UseBlend2D(2); err != nil {
+		t.Fatal(err)
+	}
+	label := scene.Text("WWWWWWWWWW", "text-xl text-zinc-950")
+	label.Absolute = &scene.Rect{X: 20.25, Y: 30, W: 29.5, H: 40}
+	icon := scene.MakeNode("icon", "search", "text-zinc-950")
+	icon.Absolute = &scene.Rect{X: 100, Y: 30, W: 32, H: 32}
+	tile := scene.Box("rounded-xl")
+	tile.Style.BG = 0xe84017
+	tile.Absolute = &scene.Rect{X: 180, Y: 30, W: 64, H: 64}
+	root := scene.Box("bg-white", label, icon, tile)
+	path := filepath.Join(t.TempDir(), "content.png")
+	st, err := a.Frame(root, true, path)
+	if err != nil || st.CPUAtlasBytes == 0 || st.UploadBytes != 0 || st.PresentationBytes != 400*300*4 {
+		t.Fatalf("frame %+v: %v", st, err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ink := func(x0, y0, x1, y1 int) int {
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				r, g, b, _ := img.At(x, y).RGBA()
+				if r < 0x8000 && g < 0x8000 && b < 0x8000 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if n := ink(20, 30, 50, 70); n < 10 {
+		t.Fatalf("clipped glyph missing: %d", n)
+	}
+	if n := ink(50, 30, 90, 70); n != 0 {
+		t.Fatalf("glyph escaped its clip: %d", n)
+	}
+	if n := ink(100, 30, 132, 62); n < 10 {
+		t.Fatalf("SVG icon missing: %d", n)
+	}
+	if got := color.RGBAModel.Convert(img.At(180, 30)); got != (color.RGBA{255, 255, 255, 255}) {
+		t.Fatalf("rounded corner: %v", got)
+	}
+	if got := color.RGBAModel.Convert(img.At(212, 62)); got != (color.RGBA{232, 64, 23, 255}) {
+		t.Fatalf("rounded center: %v", got)
+	}
+	if err := a.RecreateDrawable(420, 320); err != nil {
+		t.Fatal(err)
+	}
+	if !a.blend.enabled() || a.blend.workers() != 2 {
+		t.Fatal("resize lost Blend2D backend")
+	}
+	if _, err := a.PrepareMotionScene(root); err != nil {
+		t.Fatal(err)
+	}
+	rotatedPath := filepath.Join(t.TempDir(), "rotated-clip.png")
+	if _, err := a.MotionFrame([]LayerPose{
+		{Node: label, Angle: math.Pi / 6, Scale: 1, Opacity: .5},
+		{Node: icon, Angle: math.Pi / 4, Scale: 1, Opacity: .5},
+	}, rotatedPath); err != nil {
+		t.Fatal(err)
+	}
+	f, err = os.Open(rotatedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := png.Decode(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Undo the layer rotation for dark pixels near the label. Allow a two-pixel
+	// antialiasing fringe but reject content escaping the transformed clip.
+	cx, cy := label.Bounds.X+label.Bounds.W/2, label.Bounds.Y+label.Bounds.H/2
+	sn, cs := math.Sincos(math.Pi / 6)
+	visible := 0
+	for y := 0; y < 110; y++ {
+		for x := 0; x < 90; x++ {
+			r, g, b, _ := rotated.At(x, y).RGBA()
+			if r >= 0xd000 || g >= 0xd000 || b >= 0xd000 {
+				continue
+			}
+			visible++
+			dx, dy := float64(x)+.5-cx, float64(y)+.5-cy
+			px, py := cx+dx*cs+dy*sn, cy-dx*sn+dy*cs
+			if px < label.Bounds.X-2 || px > label.Bounds.X+label.Bounds.W+2 || py < label.Bounds.Y-2 || py > label.Bounds.Y+label.Bounds.H+2 {
+				t.Fatalf("rotated glyph escaped clip at %d,%d", x, y)
+			}
+		}
+	}
+	if visible < 10 {
+		t.Fatalf("rotated translucent glyph missing: %d pixels", visible)
 	}
 }

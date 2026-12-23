@@ -1,0 +1,156 @@
+# Optional Blend2D CPU renderer
+
+The `sdl3gpu,blend2d` build tags add an experimental renderer; SDL2 remains the
+default and the SDL3 GPU selection is unchanged. `AtlasRenderer.UseBlend2D(n)`
+must be called before preparing an atlas, on an SDL **software** window. Motion
+Lab, isolation and unified fixtures expose `-blend2d` and `-blend2d-workers`.
+One worker uses Blend2D's synchronous context; 2–16 uses that total number of
+threads. SDL handles windows, events and software presentation only; it does
+not create a GPU renderer in this mode.
+
+The retained scene, layout, hit testing, animation, shaping, SVG masks and
+atlas packing remain shared. Blend2D reconstructs filled polygons from the
+engine's rectangle/rounded-rectangle mesh and composites tinted atlas images.
+Its edge coverage and image sampling need not match SDL's triangle rasterizer.
+The adapter intentionally accepts only the geometry patterns currently emitted
+by the atlas renderer; unsupported geometry fails rather than silently drawing
+incorrectly. Blend2D 0.21.3 does not implement affine `fill_mask`, so the
+adapter caches premultiplied tinted glyph and icon images for affine blitting.
+It bounds that variant cache at 4,096 entries or 32 MiB and evicts it as a
+whole. The 1024×1024 mask atlas itself uses 1 MiB. The renderer redraws and
+copies a full 4-byte-per-pixel frame to the SDL software texture on each
+motion frame; this is CPU memory traffic, not a GPU upload. The older
+`Window.Frame` dirty-region path remains Cairo-based. This is a prototype,
+not a claim of full renderer parity.
+
+## Linux build
+
+Install the normal dependencies and SDL 3.4.22 as described in the README.
+Install Git, CMake, Ninja and a C++17 compiler. These commands pin both source
+revisions, build with Blend2D's JIT/SIMD enabled, and install outside the
+repository. The zlib license notices for both projects are in
+`third_party/notices/`.
+
+```sh
+prefix="$HOME/.local/voa-blend2d"
+mkdir -p "$HOME/src/voa-cpu-deps"
+cd "$HOME/src/voa-cpu-deps"
+git clone https://github.com/blend2d/blend2d.git
+git -C blend2d checkout --detach 58ca9460b4138af6e793184682e9324e0a8053b2
+git clone https://github.com/asmjit/asmjit.git
+git -C asmjit checkout --detach c5e044a02494a0f01c2399940b7cd50e59880d67
+cmake -G Ninja -S blend2d -B build-blend2d -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+  -DASMJIT_DIR="$PWD/asmjit"
+cmake --build build-blend2d
+cmake --install build-blend2d
+# Return to the Voa checkout, with SDL3's PKG_CONFIG_PATH set as in README.
+export CGO_CXXFLAGS="-I$prefix/include"
+export CGO_LDFLAGS="-L$prefix/lib"
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+make build-motionlab BACKEND=blend2d
+./dist/linux-blend2d/bin/motionlab -blend2d -capture dist/bench-blend2d
+VOA_TEST_RENDERER=blend2d SDL_VIDEODRIVER=dummy \
+  go test -tags=sdl3gpu,blend2d -count=1 -v ./internal/platform
+```
+
+`-software` selects SDL3's own software rasterizer. `-blend2d` explicitly
+selects Blend2D and implies a software SDL window. For a headless Linux test,
+set `SDL_VIDEODRIVER=dummy`; it does not require Vulkan. A normal desktop build
+needs the window system support described in the SDL3 section of the README.
+
+## Windows amd64 build (not yet verified)
+
+Use the README's MSYS2 UCRT64, Go, CMake and Ninja prerequisites. In PowerShell,
+put `C:\msys64\ucrt64\bin` on `PATH`, then build the same pinned sources with
+Ninja and the UCRT64 GCC toolchain:
+
+```powershell
+$env:Path = "C:\msys64\ucrt64\bin;$env:Path"
+$deps = "$env:USERPROFILE\src\voa-cpu-deps"
+$prefix = "$env:USERPROFILE\voa-blend2d"
+New-Item -ItemType Directory -Force $deps | Out-Null
+Set-Location $deps
+git clone https://github.com/blend2d/blend2d.git
+git -C blend2d checkout --detach 58ca9460b4138af6e793184682e9324e0a8053b2
+git clone https://github.com/asmjit/asmjit.git
+git -C asmjit checkout --detach c5e044a02494a0f01c2399940b7cd50e59880d67
+cmake -G Ninja -S blend2d -B build-blend2d -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$prefix" "-DASMJIT_DIR=$deps/asmjit"
+cmake --build build-blend2d
+cmake --install build-blend2d
+# From the Voa checkout:
+./windows/build.ps1 -SDL3GPU -Blend2DPrefix $prefix -Demos "motionlab isolation unified"
+./dist/windows-blend2d/bin/motionlab.exe -blend2d -capture "$env:TEMP/voa-blend"
+```
+
+The Windows packaging path and physical GPU hardware have not been tested.
+
+## Measurements and repeatable checks
+
+A sequential run on a cloud Linux x86-64 guest (AMD EPYC 7763, five visible
+CPUs, no `/dev/dri`) used SDL 3.4.22, Blend2D 0.21.3 and Mesa 25.0.7. Motion
+Lab was 1160×780, 480 scripted steps, 472 timed frames, with 120 matching PNG
+captures. Presentation used SDL's dummy video driver for the two CPU paths and
+the offscreen driver for the GPU-API paths. Therefore timings include the
+different headless presentation implementations and are not physical-device
+results. Process peak RSS and CPU time include initialization and PNG encoding;
+frame times exclude PNG captures.
+
+| Renderer | CPU preparation median | Frame median | Frame p95 | Peak RSS | Process user + system CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SDL2 OpenGL / llvmpipe (software GPU) | 15.44 µs | 0.900 ms | 2.255 ms | 115,492 KiB | 18.98 s |
+| SDL3 software rasterizer | 33.31 µs | 18.455 ms | 27.980 ms | 41,984 KiB | 17.84 s |
+| Blend2D, one worker | 20.05 µs | 1.984 ms | 3.694 ms | 49,232 KiB | 7.40 s |
+| Blend2D, two workers | 18.43 µs | 1.596 ms | 2.780 ms | 49,780 KiB | 6.80 s |
+| SDL3 GPU API / Vulkan lavapipe (software GPU) | 6.80 µs | 10.475 ms | 15.459 ms | 114,016 KiB | 31.50 s |
+
+Each backend reported zero atlas uploads during timed motion. Scene preparation
+copied 25,215 mask bytes into Blend2D's CPU atlas; SDL paths transferred
+100,860 RGBA atlas bytes. Blend2D copied 3,619,200 bytes per timed frame for
+software presentation (1,708,262,400 total); PNG captures add further work not
+included in that count. For the 1,000-logical-row unified fixture, Blend2D
+retained 89 rows over updates, rebuilt the drawable once and passed the queued
+input, stale-hit and resize checks. In the separate 1.2 s application stall,
+it rendered 144 frames with 131 distinct positions, 8.29 ms median and 9.73 ms
+p95 inter-frame gaps, and zero motion atlas uploads. These are observed runs,
+not performance guarantees.
+
+Against Blend2D, the 120 matched Motion Lab frames had RGB mean absolute error
+0.00334/255 for both SDL2/llvmpipe and SDL3/lavapipe, with 0.213% of pixels
+changed and 0.0019% differing by more than 10 in any channel (maximum 21).
+SDL3 software differed by 0.631/255, 4.29% changed, and 2.02% over 10
+(maximum 246). Inspection of the first frame shows a substantial portion on
+one-pixel rounded panel borders: for example, the right and bottom edges of
+panels produce different intermediate gray coverage values. Native regression
+captures also exercise rotated, half-opacity geometry and text: across five
+400×300 captures, Blend2D versus lavapipe has 0.0129/255 mean error, 0.094%
+changed, 0.061% over 10, and maximum 50. The dedicated native test additionally
+checks fractional clipping, a rotated clipped glyph, an SVG mask, rounded
+corners, input and resize. These measurements do not establish universal pixel
+parity or characterize every font and scale.
+
+To repeat, build all three Motion Lab executables and run one process at a
+time. For the Vulkan case install Mesa's Vulkan software driver and set
+`VK_ICD_FILENAMES` to its `lvp_icd.json`; confirm the native test logs
+`gpu vulkan`. Save each report in a separate directory:
+
+```sh
+make build-motionlab BACKEND=sdl2
+make build-motionlab BACKEND=sdl3gpu
+make build-motionlab BACKEND=blend2d
+mkdir -p dist/cpu-bench
+SDL_VIDEODRIVER=offscreen python3 tools/measure-process.py dist/cpu-bench/sdl2-process.json dist/linux/bin/motionlab -capture dist/cpu-bench/sdl2
+SDL_VIDEODRIVER=dummy python3 tools/measure-process.py dist/cpu-bench/sdl3-process.json dist/linux-sdl3gpu/bin/motionlab -software -capture dist/cpu-bench/sdl3software
+SDL_VIDEODRIVER=dummy python3 tools/measure-process.py dist/cpu-bench/blend-process.json dist/linux-blend2d/bin/motionlab -blend2d -capture dist/cpu-bench/blend2d
+SDL_VIDEODRIVER=dummy python3 tools/measure-process.py dist/cpu-bench/blend2-process.json dist/linux-blend2d/bin/motionlab -blend2d -blend2d-workers 2 -capture dist/cpu-bench/blend2d2
+SDL_VIDEODRIVER=offscreen python3 tools/measure-process.py dist/cpu-bench/lvp-process.json dist/linux-sdl3gpu/bin/motionlab -capture dist/cpu-bench/lavapipe
+# tools/compare-frames.py requires Python Pillow and NumPy.
+python3 tools/compare-frames.py dist/cpu-bench/lavapipe/frames dist/cpu-bench/blend2d/frames
+SDL_VIDEODRIVER=dummy make run-isolation BACKEND=blend2d ARGS="-blend2d -out dist/cpu-bench/stall"
+SDL_VIDEODRIVER=dummy make run-unified BACKEND=blend2d ARGS="-blend2d -capture dist/cpu-bench/unified"
+```
+
+Native renderer tests can keep the screenshots by setting
+`VOA_TEST_CAPTURE_DIR` to a different directory per run. Use
+`VOA_TEST_RENDERER=sdl2` without tags, `sdl3software` with `-tags=sdl3gpu`,
+`sdl3gpu` with that tag and lavapipe configured, or `blend2d` with both tags.

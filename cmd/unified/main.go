@@ -84,11 +84,14 @@ func appLoop(mail *unified.Mailbox, events <-chan unified.Event, controls <-chan
 }
 func main() {
 	out := flag.String("capture", "artifacts", "output directory")
+	software := flag.Bool("software", false, "use the SDL software renderer")
+	blend := flag.Bool("blend2d", false, "use the experimental Blend2D renderer")
+	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
 	flag.Parse()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	renderTID := threadid.Current()
-	w, e := ui.OpenBackend("Voa - Unified scene", 1160, 820, true)
+	w, e := ui.OpenBackend("Voa - Unified scene", 1160, 820, !*software && !*blend)
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -98,6 +101,11 @@ func main() {
 		log.Fatal(e)
 	}
 	defer atlas.Close()
+	if *blend {
+		if e := atlas.UseBlend2D(*workers); e != nil {
+			log.Fatal(e)
+		}
+	}
 	r := unified.NewRenderer(w, atlas)
 	mail := &unified.Mailbox{}
 	queue := unified.NewQueue(64)
@@ -292,6 +300,9 @@ func main() {
 	_, e = atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
 	must(e)
 	name, device := w.Backend()
+	if *blend {
+		name, device = "blend2d", "cpu / SDL software presentation"
+	}
 	report := map[string]any{"logical_rows": 1000, "rows_presented": len(r.Tree.Rows), "skipped_scene_revisions": r.Skipped, "retained_row_reuses": r.Reused, "disposed_row_tracks": r.Disposed, "old_scene_click_correct": true, "old_focus_key_rejected": true, "old_incarnation_rejected": true, "queued_text_delivered_after_stall": true, "stall_motion_frames": frames, "stall_distinct_row_positions": len(positions), "stall_glyph_upload_bytes": bytes, "stale_click_revision": oldRevision, "final_revision": final.Revision, "final_title3": final.Title3, "final_title4": final.Title4, "native_size": []int{w.Width, w.Height}, "drawable_rebuilds": r.DrawableRebuilds, "app_tid": initial.AppTID, "render_tid": renderTID, "renderer": name, "device": device}
 	data, e := json.MarshalIndent(report, "", "  ")
 	must(e)

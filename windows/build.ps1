@@ -1,7 +1,8 @@
 param(
     [string]$MSYS2 = 'C:\msys64',
     [string]$Demos = 'kitchen behaviorlab unified',
-    [switch]$SDL3GPU
+    [switch]$SDL3GPU,
+    [string]$Blend2DPrefix = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -16,10 +17,16 @@ $cache = Join-Path $root 'dist\windows-deps'
 $sdk = Join-Path $cache (Get-FileHash "$PSScriptRoot\packages.sha256").Hash.Substring(0, 12)
 $distribution = 'dist/windows'
 $buildFlags = @()
+if ($Blend2DPrefix -and !$SDL3GPU) { throw 'Blend2D requires -SDL3GPU' }
 $archives = Get-Content "$PSScriptRoot\packages.sha256"
 if ($SDL3GPU) {
     $distribution = 'dist/windows-sdl3gpu'
-    $buildFlags += '-tags=sdl3gpu'
+    if ($Blend2DPrefix) {
+        $distribution = 'dist/windows-blend2d'
+        $buildFlags += '-tags=sdl3gpu,blend2d'
+    } else {
+        $buildFlags += '-tags=sdl3gpu'
+    }
     $sdk += '-gpu-' + (Get-FileHash "$PSScriptRoot\sdl3.sha256").Hash.Substring(0, 12)
     $archives = @($archives -notmatch '-SDL2-') + @(Get-Content "$PSScriptRoot\sdl3.sha256")
 }
@@ -78,6 +85,12 @@ $include = "$prefix/include".Replace('\','/')
 $lib = "$prefix/lib".Replace('\','/')
 $env:CGO_CFLAGS = '"-I' + $include + '"'
 $env:CGO_LDFLAGS = '"-L' + $lib + '"'
+if ($Blend2DPrefix) {
+    $blendInclude = (Join-Path $Blend2DPrefix 'include').Replace('\','/')
+    $blendLib = (Join-Path $Blend2DPrefix 'lib').Replace('\','/')
+    $env:CGO_CXXFLAGS = '"-I' + $include + '" "-I' + $blendInclude + '"'
+    $env:CGO_LDFLAGS += ' "-L' + $blendLib + '"'
+}
 
 $env:Path = "$root\$distribution\bin;$env:Path"
 Push-Location $root
@@ -85,6 +98,14 @@ try {
     $runtime = Import-Csv "$PSScriptRoot\runtime.csv"
     if ($SDL3GPU) {
         $runtime = @($runtime | Where-Object File -ne 'SDL2.dll') + @(Import-Csv "$PSScriptRoot\sdl3-runtime.csv")
+    }
+    if ($Blend2DPrefix) {
+        $blendDLL = Join-Path $Blend2DPrefix 'bin\libblend2d.dll'
+        if (!(Test-Path $blendDLL)) { $blendDLL = Join-Path $Blend2DPrefix 'bin\blend2d.dll' }
+        if (!(Test-Path $blendDLL)) { throw "Missing $blendDLL" }
+        $blendName = Split-Path $blendDLL -Leaf
+        Copy-Item $blendDLL "$prefix\bin\$blendName" -Force
+        $runtime += [PSCustomObject]@{File=$blendName; Package='local-blend2d'; SHA256=(Get-FileHash $blendDLL).Hash.ToLowerInvariant()}
     }
     foreach ($item in $runtime) {
         $source = Join-Path "$prefix\bin" $item.File
@@ -117,6 +138,10 @@ try {
     New-Item -Force -ItemType Directory "$distribution/etc/fonts" | Out-Null
     Copy-Item "$PSScriptRoot\fonts.conf" "$distribution/etc/fonts"
     & "$PSScriptRoot\notices.ps1" -Sdk $prefix -TiffSource $tiffSource -Distribution "$root\$distribution"
+    if ($Blend2DPrefix) {
+        New-Item -Force -ItemType Directory "$distribution/licenses" | Out-Null
+        Copy-Item "$root/third_party/notices/Blend2D.txt", "$root/third_party/notices/AsmJit.txt" "$distribution/licenses"
+    }
 } finally {
     Pop-Location
 }

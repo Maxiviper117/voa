@@ -64,6 +64,7 @@ type Renderer struct {
 	Reused, Skipped, Disposed int
 	DrawableRebuilds          int
 	preparedBytes             int
+	cpuAtlasBytes             int
 }
 
 // NewRenderer binds a window and atlas to a render-thread scene consumer.
@@ -107,6 +108,7 @@ func (r *Renderer) Apply(s scene.Scene) error {
 		return e
 	}
 	r.preparedBytes += stats.UploadBytes
+	r.cpuAtlasBytes += stats.CPUAtlasBytes
 	live := map[string]bool{}
 	for _, key := range next.Rows {
 		live[key] = true
@@ -146,6 +148,9 @@ func (r *Renderer) Apply(s scene.Scene) error {
 
 // PreparationBytes returns cumulative atlas uploads during scene preparation.
 func (r *Renderer) PreparationBytes() int { return r.preparedBytes }
+
+// CPUAtlasBytes returns cumulative bytes copied into a CPU atlas during preparation.
+func (r *Renderer) CPUAtlasBytes() int { return r.cpuAtlasBytes }
 
 // Advance samples the renderer's animation tracks at the supplied time.
 func (r *Renderer) Advance(at time.Duration) { r.Engine.AdvanceTo(at) }

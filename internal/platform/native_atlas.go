@@ -43,12 +43,14 @@ type glyphRun struct {
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls int
+	CPUAtlasBytes, PresentationBytes                                               int
 	Layout, Prepare, Submit                                                        time.Duration
 }
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
 	gpu                           motionGPU
+	blend                         blendRenderer
 	solidRanges, texturedRanges   map[*Node]vertexSpan
 	motionSolid, motionText       []C.GPUVertex
 	w                             *Window
@@ -79,6 +81,7 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 
 // Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
+	a.blend.close()
 	a.gpu.close()
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
@@ -177,8 +180,16 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	}
 	e.x, e.y = a.x, a.y
 	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
-	if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
-		return e, sdlError("atlas upload")
+	if a.blend.enabled() {
+		if err := a.blend.upload(e.x, e.y, e.w, e.h, unsafe.Pointer(m.pixels)); err != nil {
+			return e, err
+		}
+		a.stats.CPUAtlasBytes += e.w * e.h
+	} else {
+		if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
+			return e, sdlError("atlas upload")
+		}
+		a.stats.UploadBytes += e.w * e.h * 4
 	}
 	a.gpu.dirty = true
 	a.x += e.w + 2
@@ -189,7 +200,6 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	} else {
 		a.stats.NewGlyphs++
 	}
-	a.stats.UploadBytes += e.w * e.h * 4
 	return e, nil
 }
 
@@ -378,15 +388,15 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	}
 	a.stats.Prepare = time.Since(t)
 	t = time.Now()
-	if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
-		return a.stats, sdlError("clear")
+	if err := a.beginGeometry(); err != nil {
+		return a.stats, err
 	}
 	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
-		if len(v) == 0 {
+		if len(v) == 0 || len(i) == 0 {
 			return nil
 		}
-		if C.voa_RenderGeometry(a.w.r, texture, &v[0], C.int(len(v)), &i[0], C.int(len(i))) != 0 {
-			return sdlError("geometry")
+		if err := a.drawGeometry(texture, v, i); err != nil {
+			return err
 		}
 		a.stats.GeometryCalls++
 		return nil
@@ -396,6 +406,12 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 	}
 	if err := draw(a.tex, a.textured, a.texturedIndices); err != nil {
 		return a.stats, err
+	}
+	if err := a.finishGeometry(); err != nil {
+		return a.stats, err
+	}
+	if a.blend.enabled() {
+		a.stats.PresentationBytes = a.w.Width * a.w.Height * 4
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
