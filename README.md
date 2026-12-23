@@ -4,6 +4,22 @@
 
 Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
 
+## Writing an application
+
+Start with [Studio](demo/pages/studio.go) and its [entry point](cmd/studio/main.go).
+An `app.Program` supplies the initial model, a clone function, a typed feature
+and a view. Call `app.Run(ctx, program)` to own the native window and present
+committed scenes. Choose the renderer once in `program.Window.Renderer`.
+
+[Workspace](cmd/workspace/main.go) demonstrates 1,200 projects, a paged list,
+multi-selection, debounced search, a nested editor, settings and save recovery.
+Run `go run ./cmd/workspace` after setting up native dependencies. Pass
+`-capture dist/workspace-check` for scripted interactions against isolated
+fixture data, including a deliberately lost save acknowledgment.
+
+See [program ownership and testing](docs/program.md) for the transition,
+effect, projection and replay contracts. Migration of older demos is ongoing.
+
 ## Build and run demos with Make
 
 Install GNU Make and the native prerequisites for [Windows](#windows-amd64)
