@@ -220,7 +220,38 @@ func vertex(x, y, u, v float64, col Color) C.GPUVertex {
 		tex_coord: C.FPoint{x: C.float(u), y: C.float(v)},
 	}
 }
+
+// Cache unit normals so increasing contour precision doesn't add trigonometry
+// to each vertex on every layout.
+const maxArcSegments = 24
+
+var arcNormals = func() [maxArcSegments + 1][][2]float64 {
+	var table [maxArcSegments + 1][][2]float64
+	for n := 2; n <= maxArcSegments; n++ {
+		for k := 0; k < 4; k++ {
+			for i := 0; i <= n; i++ {
+				s, c := math.Sincos(float64((k-1)*n+i) * math.Pi / float64(2*n))
+				table[n] = append(table[n], [2]float64{c, s})
+			}
+		}
+	}
+	return table
+}()
+
+// Bound the distance between a circular arc and its chord, subject to a
+// vertex budget for unusually large radii.
+func arcSegments(r, tolerance float64) int {
+	if r < .5 {
+		return 0
+	}
+	return min(maxArcSegments, max(2, int(math.Ceil(math.Pi/(4*math.Acos(1-tolerance/r))))))
+}
+
 func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
+	a.fillContour(b, r, col, min(16, arcSegments(min(r, b.W/2, b.H/2), .25)))
+}
+
+func (a *AtlasRenderer) fillContour(b Rect, r float64, col Color, segments int) {
 	if b.W <= 0 || b.H <= 0 {
 		return
 	}
@@ -236,12 +267,10 @@ func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
 	a.solid = append(a.solid, vertex(b.X+b.W/2, b.Y+b.H/2, 0, 0, col))
 	centers := [][2]float64{{b.X + b.W - r, b.Y + r}, {b.X + b.W - r, b.Y + b.H - r}, {b.X + r, b.Y + b.H - r}, {b.X + r, b.Y + r}}
 	count := 0
-	// Keep sagitta error below ~0.25px without excessive triangles on small controls.
-	segments := max(2, min(16, int(math.Ceil((math.Pi/2)/(2*math.Acos(max(-1, 1-.25/r)))))))
-	for k, c := range centers {
+	for _, c := range centers {
 		for i := 0; i <= segments; i++ {
-			ang := (-.5 + float64(k)*.5 + float64(i)/(2*float64(segments))) * math.Pi
-			sn, cs := math.Sincos(ang)
+			normal := arcNormals[segments][count]
+			cs, sn := normal[0], normal[1]
 			inner := max(0, r-.5)
 			outer := r + .5
 			edge := vertex(c[0]+cs*outer, c[1]+sn*outer, 0, 0, col)
@@ -256,30 +285,88 @@ func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
 		a.solidIndices = append(a.solidIndices, C.int(offset), C.int(curr), C.int(next), C.int(curr), C.int(curr+1), C.int(next), C.int(next), C.int(curr+1), C.int(next+1))
 	}
 }
-func (a *AtlasRenderer) shapes(n *Node, parent Color) {
+
+// border builds three connected strips: outer coverage, stroke and inner
+// coverage. An optional fan fills the interior without covering the stroke.
+// Keep this topology in sync with border_size in blend_bridge.cc.
+func (a *AtlasRenderer) border(b Rect, radius, width float64, stroke, background Color) {
+	r := min(radius, b.W/2, b.H/2)
+	segments := arcSegments(r, .05)
+	if 2*width >= min(b.W, b.H) {
+		a.fillContour(b, r, stroke, segments)
+		return
+	}
+	base := len(a.solid)
+	inner := max(0, r-width)
+	// Matching normals keep the contours concentric even when their
+	// individual tessellation tolerances would give different counts.
+	count := 4 * (segments + 1)
+	fringe := min(.5, width/2)
+	inset := min(fringe, (min(b.W, b.H)-2*width)/2)
+	if inner > 0 {
+		inset = min(inset, inner)
+	}
+	i := 0
+	for _, corner := range [4][4]float64{
+		{b.X + b.W, b.Y, 1, -1}, {b.X + b.W, b.Y + b.H, 1, 1},
+		{b.X, b.Y + b.H, -1, 1}, {b.X, b.Y, -1, -1},
+	} {
+		x, y, sx, sy := corner[0], corner[1], corner[2], corner[3]
+		for j := 0; j <= segments; j++ {
+			nx, ny := sx, sy
+			if segments > 0 {
+				normal := arcNormals[segments][i]
+				nx, ny = normal[0], normal[1]
+			}
+			ox, oy := x+(nx-sx)*r, y+(ny-sy)*r
+			ix, iy := x-sx*width+(nx-sx)*inner, y-sy*width+(ny-sy)*inner
+			out := vertex(ox+nx*fringe, oy+ny*fringe, 0, 0, stroke)
+			out.color.a = 0
+			edge := vertex(ox-nx*fringe, oy-ny*fringe, 0, 0, stroke)
+			if inner == 0 {
+				nx, ny = sx, sy
+			}
+			in := vertex(ix-nx*inset, iy-ny*inset, 0, 0, background)
+			if background == 0 {
+				in.color = out.color
+			}
+			a.solid = append(a.solid, out, edge,
+				vertex(ix+nx*inset, iy+ny*inset, 0, 0, stroke), in)
+			curr := C.int(base + 4*i)
+			next := curr + 4
+			i++
+			if i == count {
+				next = C.int(base)
+			}
+			a.solidIndices = append(a.solidIndices,
+				curr, curr+1, next, next, curr+1, next+1,
+				curr+1, curr+2, next+1, next+1, curr+2, next+2,
+				curr+2, curr+3, next+2, next+2, curr+3, next+3)
+			if background != 0 {
+				a.solidIndices = append(a.solidIndices, curr+3, next+3, C.int(base+4*count))
+			}
+		}
+	}
+	if background != 0 {
+		a.solid = append(a.solid, vertex(b.X+b.W/2, b.Y+b.H/2, 0, 0, background))
+	}
+}
+
+func (a *AtlasRenderer) shapes(n *Node) {
 	start, indexStart := len(a.solid), len(a.solidIndices)
 	defer func() { a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)} }()
 	b, s := n.Bounds, n.Style
-	bg := parent
-	if s.BG != 0 {
-		bg = s.BG
-	}
-	if s.RingWidth > 0 {
-		rw := s.RingWidth
-		a.fill(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, s.RingColor)
-		if !s.Border && s.BG == 0 {
-			a.fill(b, s.Radius, parent)
-		}
+	if rw := s.RingWidth; rw > 0 {
+		a.border(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, rw, s.RingColor, 0)
 	}
 	if s.Border {
-		a.fill(b, s.Radius, s.Stroke)
 		bw := s.BorderWidth
 		if bw <= 0 {
 			bw = 1
 		}
-		a.fill(Rect{X: b.X + bw, Y: b.Y + bw, W: b.W - 2*bw, H: b.H - 2*bw}, max(0, s.Radius-bw), bg)
+		a.border(b, s.Radius, bw, s.Stroke, s.BG)
 	} else if s.BG != 0 {
-		a.fill(b, s.Radius, bg)
+		a.fill(b, s.Radius, s.BG)
 	}
 	if n.Kind == "input" && n.Caret >= 0 {
 		rr := []rune(n.Label)
@@ -292,7 +379,7 @@ func (a *AtlasRenderer) shapes(n *Node, parent Color) {
 	}
 
 	for _, c := range n.Children {
-		a.shapes(c, bg)
+		a.shapes(c)
 	}
 }
 func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
@@ -414,7 +501,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		a.solidRanges = map[*Node]vertexSpan{}
 		a.solid = a.solid[:0]
 		a.solidIndices = a.solidIndices[:0]
-		a.shapes(root, 0x020617)
+		a.shapes(root)
 		a.ready = true
 	}
 	t := time.Now()

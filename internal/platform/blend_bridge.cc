@@ -96,6 +96,45 @@ extern "C" int voa_blend_begin(void *p) {
     if (b->context.clear_all() != BL_SUCCESS || b->context.set_pattern_quality(BL_PATTERN_QUALITY_NEAREST) != BL_SUCCESS) return -1;
     return 0;
 }
+// Three coverage strips per edge and an optional interior triangle.
+// Decode the same primitive boundaries for full and tiled rasterization.
+static int border_size(const int *idx, int count, int &stride) {
+    if (count < 18 || idx[1]!=idx[0]+1 || idx[2]!=idx[0]+4) return 0;
+    stride = count>=21 && idx[18]==idx[0]+3 && idx[19]==idx[2]+3 ? 21 : 18;
+    for (int at=0; at<=count-stride; at+=stride) {
+        const int *p=idx+at;
+        if (p[0]!=idx[0]+4*(at/stride) || p[1]!=p[0]+1 ||
+            p[7]!=p[0]+2 || p[13]!=p[0]+3) return -1;
+        if (p[2]==idx[0]) return at+stride;
+        if (p[2]!=p[0]+4) return -1;
+    }
+    return -1;
+}
+
+static int draw_border(VoaBlend *b, const SDL_Vertex *v, const int *idx, int size, int stride) {
+    std::vector<BLPoint> outer, inner;
+    outer.reserve(size/stride);
+    inner.reserve(size/stride);
+    auto midpoint = [](const SDL_Vertex &a, const SDL_Vertex &b) {
+        return BLPoint((a.position.x+b.position.x)*0.5, (a.position.y+b.position.y)*0.5);
+    };
+    for (int i=0;i<size;i+=stride) {
+        const auto *p=v+idx[i];
+        outer.push_back(midpoint(p[0],p[1]));
+        inner.push_back(midpoint(p[2],p[3]));
+    }
+    auto stroke=color(v[idx[1]]);
+    if (stride==21) {
+        // Composite the shared inner edge once to avoid a translucent seam.
+        if (b->context.fill_polygon(outer.data(),outer.size(),stroke)!=BL_SUCCESS) return -1;
+        return b->context.fill_polygon(inner.data(),inner.size(),color(v[idx[13]]))==BL_SUCCESS ? 0 : -1;
+    }
+    BLPath ring;
+    std::reverse(inner.begin(),inner.end());
+    if (ring.add_polygon(outer.data(),outer.size())!=BL_SUCCESS ||
+        ring.add_polygon(inner.data(),inner.size())!=BL_SUCCESS) return -1;
+    return b->context.fill_path(ring,stroke)==BL_SUCCESS ? 0 : -1;
+}
 static int draw_solids(VoaBlend *b, const SDL_Vertex *v, const int *indices, int count) {
     int pos = 0;
     while (pos < count) {
@@ -115,7 +154,13 @@ static int draw_solids(VoaBlend *b, const SDL_Vertex *v, const int *indices, int
             } while (indices[at-7] != base+1 && at < count);
             if (indices[at-7] != base+1) return -1;
             used = at-pos;
-        } else return -1;
+        } else {
+            int stride=0;
+            used=border_size(indices+pos,count-pos,stride);
+            if (used<=0 || draw_border(b,v,indices+pos,used,stride)) return -1;
+            pos+=used;
+            continue;
+        }
         // Integer, opaque, axis-aligned quads need no polygon edge rasterizer.
         // Everything else keeps the original Blend2D polygon path.
         bool rect = b->tiled && used == 6 && v[base].color.a == 1.0f &&
@@ -225,7 +270,11 @@ extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n,
             while (idx[next-7] != base+1 && next < count);
             if (idx[next-7] != base+1) return -1;
             size=next-at;
-        } else return -1;
+        } else {
+            int stride=0;
+            size=border_size(idx+at,count-at,stride);
+            if (size<=0) return -1;
+        }
         if (at+size>count || record_command(b,textured != 0,v,idx+at,size)) return -1;
         at+=size;
     }

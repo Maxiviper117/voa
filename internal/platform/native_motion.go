@@ -178,7 +178,7 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.solid = a.solid[:0]
 	a.solidIndices = a.solidIndices[:0]
 	a.solidRanges = map[*Node]vertexSpan{}
-	a.shapes(root, 0x020617)
+	a.shapes(root)
 	a.textured = a.textured[:0]
 	a.texturedIndices = a.texturedIndices[:0]
 	a.texturedRanges = map[*Node]vertexSpan{}
