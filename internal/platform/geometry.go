@@ -13,7 +13,7 @@ import "fmt"
 // The window must use SDL's software renderer. Workers is the total render
 // thread count; one selects synchronous rendering.
 func (a *AtlasRenderer) UseBlend2D(workers int) error {
-	if a.ready || len(a.entries) != 0 {
+	if a.ready || len(a.entries) != 0 || a.own != nil {
 		return fmt.Errorf("select Blend2D before preparing a scene")
 	}
 	name, _ := a.w.Backend()
@@ -37,6 +37,10 @@ func (a *AtlasRenderer) UseTiledBlend2D(workers int, verify bool) error {
 }
 
 func (a *AtlasRenderer) beginGeometry() error {
+	if a.own != nil {
+		a.own.canvas.Begin()
+		return nil
+	}
 	if a.blend.enabled() {
 		return a.blend.begin()
 	}
@@ -46,6 +50,9 @@ func (a *AtlasRenderer) beginGeometry() error {
 	return nil
 }
 func (a *AtlasRenderer) drawGeometry(texture *C.SDL_Texture, vertices []C.GPUVertex, indices []C.int) error {
+	if a.own != nil {
+		return a.own.draw(texture != nil, vertices, indices)
+	}
 	if a.blend.enabled() {
 		return a.blend.draw(texture != nil, vertices, indices)
 	}
@@ -55,6 +62,9 @@ func (a *AtlasRenderer) drawGeometry(texture *C.SDL_Texture, vertices []C.GPUVer
 	return nil
 }
 func (a *AtlasRenderer) finishGeometry(st *AtlasStats) error {
+	if a.own != nil {
+		return a.own.finish(a.w, st)
+	}
 	if a.blend.enabled() {
 		return a.blend.finish(a.w, st)
 	}

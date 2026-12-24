@@ -43,7 +43,7 @@ func replaceExperimental(dstV []C.GPUVertex, dstI []C.int, span vertexSpan, v []
 // The caller must prove the parent allocation is content-independent. Changes
 // to metrics/structure or capacity exhaustion require a full preparation.
 func (a *AtlasRenderer) ExperimentalPatchFixedEditor(n *Node, label string, caret int, next style.Style) (AtlasStats, error) {
-	if !a.expFixedPatch || !a.ready || n == nil || n.Kind != "input" || len(n.Children) > 0 || !n.Style.Grow || n.Style.H <= 0 || n.Style.BG == 0 || next.BG == 0 || caret < 0 || caret > len([]rune(label)) {
+	if a.own != nil || !a.expFixedPatch || !a.ready || n == nil || n.Kind != "input" || len(n.Children) > 0 || !n.Style.Grow || n.Style.H <= 0 || n.Style.BG == 0 || next.BG == 0 || caret < 0 || caret > len([]rune(label)) {
 		return AtlasStats{}, fmt.Errorf("unsupported experimental patch")
 	}
 	oldStyle := n.Style

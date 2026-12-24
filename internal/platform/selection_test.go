@@ -26,7 +26,7 @@ func TestHardwareSelection(t *testing.T) {
 
 func TestUnavailableGPU(t *testing.T) {
 	if os.Getenv("VOA_TEST_SELECTION") == "" {
-		t.Skip("requires SDL3 and Blend2D")
+		t.Skip("set VOA_TEST_SELECTION to exercise GPU fallback")
 	}
 	t.Setenv("SDL_GPU_DRIVER", "voa-unavailable")
 	if w, a, err := OpenRenderer("GPU", 400, 300, GPU); err == nil {
@@ -40,14 +40,14 @@ func TestUnavailableGPU(t *testing.T) {
 	}
 	defer w.Close()
 	defer a.Close()
-	if !a.AdaptiveCPU() {
+	if !a.OwnCPU() || !a.AdaptiveCPU() {
 		t.Fatal("Auto failed to select adaptive CPU")
 	}
 }
 
 func TestRendererLifecycle(t *testing.T) {
 	if os.Getenv("VOA_TEST_SELECTION") == "" {
-		t.Skip("requires SDL3 hardware and Blend2D")
+		t.Skip("requires supported SDL3 hardware")
 	}
 	for _, mode := range []Renderer{Auto, CPU, GPU} {
 		func() {
@@ -57,7 +57,7 @@ func TestRendererLifecycle(t *testing.T) {
 			}
 			defer w.Close()
 			defer a.Close()
-			if w.accelerated != (mode != CPU) || a.blend.tiled() != (mode == CPU) {
+			if w.accelerated != (mode != CPU) || a.OwnCPU() != (mode == CPU) {
 				t.Fatal("incorrect renderer", mode)
 			}
 			tile := scene.Box("size-16 bg-zinc-950", scene.Text("Move", "text-xl"))

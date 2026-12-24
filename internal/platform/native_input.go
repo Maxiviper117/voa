@@ -81,6 +81,7 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	}
 	accelerated := w.accelerated
 	logicalInput := w.logicalInput
+	own := a.OwnCPU()
 	workers := a.blend.workers()
 	tiled, verify := a.blend.tiled(), a.blend.verifyTiles()
 	// Ask SDL for the new native size before retiring this drawable.
@@ -102,6 +103,12 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	next, err := NewAtlasRenderer(w)
 	if err != nil {
 		return err
+	}
+	if own {
+		if err := next.UseOwnCPU(); err != nil {
+			next.Close()
+			return err
+		}
 	}
 	if workers != 0 {
 		var err error

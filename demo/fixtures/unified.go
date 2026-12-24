@@ -91,6 +91,8 @@ func RunUnified() {
 	tiled := flag.Bool("tiled", false, "use experimental retained Blend2D tiles")
 	verify := flag.Bool("verify-tiles", false, "compare each tiled frame with full repaint")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
+	mode := flag.String("renderer", "", "select auto (default), cpu or gpu")
+	legacyNative := flag.Bool("legacy-native", false, "use legacy SDL geometry for comparison")
 	flag.Parse()
 	if *tiled {
 		*blend = true
@@ -98,15 +100,28 @@ func RunUnified() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	renderTID := threadid.Current()
-	w, e := ui.OpenBackend("Voa - Unified scene", 1160, 820, !*software && !*blend)
+	var w *ui.Window
+	var atlas *ui.AtlasRenderer
+	var e error
+	if *mode == "" && !*legacyNative && !*software && !*blend && !*verify && *workers == 1 {
+		*mode = "auto"
+	}
+	if *mode != "" {
+		policy, ok := map[string]ui.Renderer{"auto": ui.Auto, "cpu": ui.CPU, "gpu": ui.GPU}[*mode]
+		if !ok || *legacyNative || *software || *blend || *verify || *workers != 1 {
+			log.Fatal("use -renderer auto|cpu|gpu without legacy flags")
+		}
+		w, atlas, e = ui.OpenRenderer("Voa - Unified scene", 1160, 820, policy)
+	} else {
+		w, e = ui.OpenBackend("Voa - Unified scene", 1160, 820, !*software && !*blend)
+		if e == nil {
+			atlas, e = ui.NewAtlasRenderer(w)
+		}
+	}
 	if e != nil {
 		log.Fatal(e)
 	}
 	defer w.Close()
-	atlas, e := ui.NewAtlasRenderer(w)
-	if e != nil {
-		log.Fatal(e)
-	}
 	defer atlas.Close()
 	if *blend {
 		var e error
@@ -313,7 +328,9 @@ func RunUnified() {
 	_, e = atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
 	must(e)
 	name, device := w.Backend()
-	if *blend {
+	if atlas.OwnCPU() {
+		name, device = "voa-cpu", "Voa raster / SDL software presentation"
+	} else if *blend {
 		name, device = "blend2d", "cpu / SDL software presentation"
 	}
 	report := map[string]any{"logical_rows": 1000, "rows_presented": len(r.Tree.Rows), "skipped_scene_revisions": r.Skipped, "retained_row_reuses": r.Reused, "disposed_row_tracks": r.Disposed, "old_scene_click_correct": true, "old_focus_key_rejected": true, "old_incarnation_rejected": true, "queued_text_delivered_after_stall": true, "stall_motion_frames": frames, "stall_distinct_row_positions": len(positions), "stall_glyph_upload_bytes": bytes, "stale_click_revision": oldRevision, "final_revision": final.Revision, "final_title3": final.Title3, "final_title4": final.Title4, "native_size": []int{w.Width, w.Height}, "drawable_rebuilds": r.DrawableRebuilds, "app_tid": initial.AppTID, "render_tid": renderTID, "renderer": name, "device": device}

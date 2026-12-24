@@ -76,7 +76,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 			}
 		}
 	}
-	if a.expDamage.usable(poses) {
+	if a.own == nil && a.expDamage.usable(poses) {
 		return a.experimentalDamageFrame(poses, shot)
 	}
 	a.expDamage.invalidate()
@@ -87,6 +87,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 	}
 	start := motionClock(C.SDL_GetPerformanceCounter())
 	var spans, textSpans []vertexSpan
+	var preciseMotion bool
 	for _, p := range poses {
 		if p.Node == nil || p.Scale < 0 {
 			return st, fmt.Errorf("invalid pose")
@@ -101,6 +102,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 			}
 		}
 		spans = append(spans, r)
+		preciseMotion = preciseMotion || a.rerasterShapePose(p)
 
 		tr := a.texturedRanges[p.Node]
 		for _, other := range textSpans {
@@ -110,7 +112,11 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		textSpans = append(textSpans, tr)
 	}
-	if !a.blend.enabled() && a.gpu.enabled(a.w) {
+	if a.own != nil {
+		if err := a.drawOwnMotion(poses, spans, textSpans, &st, start); err != nil {
+			return st, err
+		}
+	} else if !preciseMotion && !a.blend.enabled() && a.gpu.enabled(a.w) {
 		if err := a.drawGPU(poses, spans, textSpans, &st, start); err != nil {
 			return st, err
 		}
@@ -118,7 +124,9 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		a.motionSolid = append(a.motionSolid[:0], a.solid...)
 		a.motionText = append(a.motionText[:0], a.textured...)
 		for i, p := range poses {
-			applyPose(a.motionSolid, spans[i], p)
+			if !a.rerasterShapePose(p) {
+				applyPose(a.motionSolid, spans[i], p)
+			}
 			applyPose(a.motionText, textSpans[i], p)
 		}
 		st.Prepare = start.elapsed()
@@ -145,7 +153,12 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		// Draw each moving sibling layer as shape then glyphs so intersecting cards occlude correctly.
 		for i, r := range spans {
-			if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+			if a.rerasterShapePose(poses[i]) {
+				v, indices := a.coveragePose(poses[i])
+				if err := draw(nil, v, indices); err != nil {
+					return st, err
+				}
+			} else if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
 				return st, err
 			}
 			tr := textSpans[i]
@@ -189,6 +202,9 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.expDamage.prepare(root)
 
 	a.gpu.invalidate()
+	if a.own != nil {
+		a.own.invalidateStatic()
+	}
 	a.stats = AtlasStats{}
 	t := time.Now()
 	if err := a.measure(root); err != nil {
@@ -200,10 +216,15 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.solid = a.solid[:0]
 	a.solidIndices = a.solidIndices[:0]
 	a.solidRanges = map[*Node]vertexSpan{}
+	a.shapeCoverage.clipped = false
+	a.shapeCoverage.group = 0
 	a.shapes(root)
 	a.textured = a.textured[:0]
 	a.texturedIndices = a.texturedIndices[:0]
 	a.texturedRanges = map[*Node]vertexSpan{}
+	if a.own != nil {
+		a.own.resetRefs()
+	}
 	if err := a.contents(root); err != nil {
 		return a.stats, err
 	}
