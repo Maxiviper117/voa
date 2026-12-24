@@ -44,4 +44,15 @@ fail both runs.
 For another native probe, put its Markdown page in the Go package's `Specs/`
 directory, register the package, test, output variable and answer count in
 `PAGES`, and add a typed Slim adapter in `voa_fixture.py`. Keep measurement
-and platform ownership in Go. The current negative control is specific to Borders.
+and platform ownership in Go. Each page defines its own negative control.
+
+## CPU presentation
+
+`python tools/acceptance/run.py CPUPresentation` works with SDL2 in a headless
+cloud environment. The readback target is an in-process oracle; it exercises
+the actual Voa rasterizer and native-surface boundary, not an OS compositor.
+Expect seven correct answers, or six correct and exactly one rejected full-
+frame byte count with `--negative-control`. `CPUDesktop` uses the same seven
+checks against an actual X11 MIT-SHM or Win32 DIB surface and must run on an
+unobscured desktop; it fails if the native target cannot open. See
+[the native CPU presenter docs](../../docs/native-cpu-presentation.md).

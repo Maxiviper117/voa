@@ -14,25 +14,28 @@ package platform
 import "C"
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"unsafe"
 )
 
 // Window owns the SDL window and rendering resources on the calling OS thread.
 type Window struct {
-	state         *presentation
-	frameWake     *FrameWake
-	metrics       DisplayMetrics
-	metricsDirty  bool
-	fixtureScale  float64
-	logicalInput  bool
-	w             *C.SDL_Window
-	r             *C.SDL_Renderer
-	t             *C.SDL_Texture
-	surface       *C.cairo_surface_t
-	c             *C.cairo_t
-	Width, Height int
-	accelerated   bool
+	state             *presentation
+	frameWake         *FrameWake
+	cpuPresent        *cpuPresentation
+	nativeCPUFallback bool
+	metrics           DisplayMetrics
+	metricsDirty      bool
+	fixtureScale      float64
+	logicalInput      bool
+	w                 *C.SDL_Window
+	r                 *C.SDL_Renderer
+	t                 *C.SDL_Texture
+	surface           *C.cairo_surface_t
+	c                 *C.cairo_t
+	Width, Height     int
+	accelerated       bool
 }
 
 const pixelFormat = 372645892
@@ -44,6 +47,11 @@ func Open(title string, width, height int) (*Window, error) {
 
 // OpenBackend locks the calling goroutine to its OS thread and requests the selected renderer.
 func OpenBackend(title string, width, height int, accelerated bool) (*Window, error) {
+	return openBackend(title, width, height, accelerated, nil)
+}
+
+// Only the production own-CPU renderer may open without an SDL renderer.
+func openBackend(title string, width, height int, accelerated bool, openNative func(unsafe.Pointer) cpuSurface) (*Window, error) {
 	runtime.LockOSThread()
 	if C.voa_init() != 0 {
 		runtime.UnlockOSThread()
@@ -58,15 +66,36 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 		n.Close()
 		return nil, err
 	}
-	var accel C.int
-	if accelerated {
-		accel = 1
+	if openNative != nil && !accelerated {
+		mode := os.Getenv("VOA_CPU_PRESENT")
+		if mode != "" && mode != "auto" && mode != "sdl" && mode != "native" {
+			n.Close()
+			return nil, fmt.Errorf("invalid VOA_CPU_PRESENT %q", mode)
+		}
+		// Both native backends are selectable; keep the existing default
+		// until real desktop acceptance. Auto probes with SDL fallback.
+		tryNative := mode == "native" || mode == "auto"
+		if tryNative {
+			if target := openNative(unsafe.Pointer(n.w)); target != nil {
+				n.cpuPresent = &cpuPresentation{target: target}
+				n.nativeCPUFallback = mode == "auto"
+			} else if mode == "native" {
+				n.Close()
+				return nil, fmt.Errorf("native CPU presentation unavailable")
+			}
+		}
 	}
-	n.r = C.voa_renderer(n.w, accel)
-	if n.r == nil {
-		err := sdlError("renderer")
-		n.Close()
-		return nil, err
+	if n.cpuPresent == nil {
+		var accel C.int
+		if accelerated {
+			accel = 1
+		}
+		n.r = C.voa_renderer(n.w, accel)
+		if n.r == nil {
+			err := sdlError("renderer")
+			n.Close()
+			return nil, err
+		}
 	}
 	// Allocate the framebuffer at actual drawable size, never native event
 	// units. Honor the requested logical startup size once, then let the
@@ -84,11 +113,17 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 		n.setMetrics(NewDisplayMetrics(width, height, width, height, 1))
 	}
 	width, height = n.Width, n.Height
-	n.t = C.SDL_CreateTexture(n.r, pixelFormat, 1, C.int(width), C.int(height))
-	if n.t == nil {
-		err := sdlError("texture")
-		n.Close()
-		return nil, err
+	if n.cpuPresent == nil {
+		n.t = C.SDL_CreateTexture(n.r, pixelFormat, 1, C.int(width), C.int(height))
+		if n.t == nil {
+			err := sdlError("texture")
+			n.Close()
+			return nil, err
+		}
+	}
+	// Native presentation uses Cairo only as a font context. No second full framebuffer.
+	if n.cpuPresent != nil {
+		width, height = 1, 1
 	}
 	n.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
 	n.c = C.cairo_create(n.surface)
@@ -102,6 +137,10 @@ func sdlError(s string) error {
 // Close releases the window and its native drawing resources.
 func (n *Window) Close() {
 	n.stopWatch()
+	if n.cpuPresent != nil {
+		n.cpuPresent.target.close()
+		n.cpuPresent = nil
+	}
 	C.voa_stop_text(n.w)
 	if n.c != nil {
 		C.cairo_destroy(n.c)

@@ -199,6 +199,10 @@ defer atlas.Close()
   renderer on SDL2 or SDL3.
 - `ui.CPU` selects Voa's production software rasterizer without requiring the
   SDL3 or Blend2D build tags. See [own CPU renderer](docs/own-cpu-renderer.md).
+  Opt into direct X11 shared-memory or Win32 DIB presentation with
+  `VOA_CPU_PRESENT=auto` (SDL fallback) or `VOA_CPU_PRESENT=native` (required).
+  See [native CPU presentation](docs/native-cpu-presentation.md). Linux needs
+  `libx11-dev libxcb1-dev libxcb-shm0-dev` as well as SDL development headers.
 - `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
   Low-level constructors and explicit legacy benchmark flags remain available
   for comparisons; ordinary application and demo selection uses `ui.Auto`.

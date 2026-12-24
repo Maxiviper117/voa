@@ -291,7 +291,7 @@ func (d *experimentalDamage) drawCommand(a *AtlasRenderer, c expDrawCommand) err
 	for _, k := range i[s.indexStart:s.indexEnd] {
 		d.indices = append(d.indices, k-C.int(s.start))
 	}
-	return a.drawGeometry(tex, v[s.start:s.end], d.indices)
+	return a.drawGeometry(tex != nil, v[s.start:s.end], d.indices)
 }
 func (d *experimentalDamage) drawFull(a *AtlasRenderer, poses []LayerPose, st *AtlasStats) error {
 	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, indices []C.int) error {
@@ -299,7 +299,7 @@ func (d *experimentalDamage) drawFull(a *AtlasRenderer, poses []LayerPose, st *A
 			return nil
 		}
 		st.GeometryCalls++
-		return a.drawGeometry(texture, v, indices)
+		return a.drawGeometry(texture != nil, v, indices)
 	}
 	if len(poses) == 0 {
 		if e := draw(nil, a.solid, a.solidIndices); e != nil {

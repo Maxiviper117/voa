@@ -107,6 +107,9 @@ func draw(c *C.cairo_t, node *Node) {
 
 // Present lays out and paints the tree and optionally saves a screenshot.
 func (n *Window) Present(root *Node, screenshot string) error {
+	if n.cpuPresent != nil {
+		return fmt.Errorf("native CPU surface requires the paired AtlasRenderer")
+	}
 	defer withScaledStyles(root, n.Metrics().Scale)()
 	root.Layout(Rect{X: 0, Y: 0, W: float64(n.Width), H: float64(n.Height)})
 	C.color(n.c, 0x020617)
@@ -186,6 +189,9 @@ type FrameStats struct {
 
 // Backend returns the renderer and graphics device names.
 func (n *Window) Backend() (string, string) {
+	if n.cpuPresent != nil {
+		return n.cpuPresent.target.name(), "native CPU"
+	}
 	return C.GoString(C.renderer_name(n.r)), C.GoString(C.device_name(n.r))
 }
 func countNodes(x *Node) int {
@@ -198,6 +204,9 @@ func countNodes(x *Node) int {
 
 // Frame paints a full frame or the supplied dirty nodes and optionally captures it.
 func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (FrameStats, error) {
+	if n.cpuPresent != nil {
+		return FrameStats{}, fmt.Errorf("native CPU surface requires the paired AtlasRenderer")
+	}
 	defer withScaledStyles(root, n.Metrics().Scale)()
 	if n.state != nil {
 		n.state.valid = false
