@@ -25,6 +25,14 @@ int SDL_PushEvent(SDL_Event*);
 uint32_t SDL_RegisterEvents(int);
 int SDL_WaitEventTimeout(SDL_Event*,int);
 uint32_t SDL_GetWindowID(SDL_Window*);
+typedef struct { uint8_t major,minor,patch; } NativeSDLVersion;
+void SDL_GetVersion(NativeSDLVersion*);
+uint32_t SDL_GetMouseState(int*,int*);
+void SDL_WarpMouseInWindow(SDL_Window*,int,int);
+static int sdl2_version_at_least(int minor,int patch){
+ NativeSDLVersion v;SDL_GetVersion(&v);
+ return v.major>2 || (v.major==2 && (v.minor>minor || (v.minor==minor && v.patch>=patch)));
+}
 typedef struct { uint32_t format; int w,h,refresh_rate; void*driverdata; } SDL_DisplayMode;
 int SDL_GetWindowDisplayIndex(SDL_Window*);
 int SDL_GetCurrentDisplayMode(int,SDL_DisplayMode*);
@@ -68,19 +76,46 @@ static int push_key(SDL_Window*w,int key){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
 #include "control_motion.h"
-static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake, int latest){
+static int wait_control_wake(double*x,double*y,double*wheel,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake, int latest){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
  if(wake && e.type==wake)return 9;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x400){if(latest)latest_control_motion(&e);int a,b;memcpy(&a,e.padding+20,4);memcpy(&b,e.padding+24,4);*x=a;*y=b;return 6;}
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
+ if(e.type==0x403){
+  int32_t steps; uint32_t direction; float precise=0;
+  memcpy(&steps,e.padding+20,4); memcpy(&direction,e.padding+24,4);
+  // These fields were appended to SDL_MouseWheelEvent in different
+  // runtime releases. Older libraries leave the tail unspecified.
+  if(sdl2_version_at_least(0,18))memcpy(&precise,e.padding+32,4);
+  if(sdl2_version_at_least(26,0)){
+   int32_t mx,my;memcpy(&mx,e.padding+36,4);memcpy(&my,e.padding+40,4);*x=mx;*y=my;
+  }else{
+   int mx=0,my=0;SDL_GetMouseState(&mx,&my);*x=mx;*y=my;
+  }
+  *wheel=-64.0*(precise!=0?precise:steps)*(direction==1?-1:1);return 10;
+ }
  if(e.type==0x200 && e.padding[12]==13)return 8;
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
  if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;*mod=b.mod;*repeat=b.repeat;return 5;}
  return 3;
 }
 static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
- double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0,0); *x=(int)px;*y=(int)py;return kind;
+ double px=0,py=0,wheel=0;int kind=wait_control_wake(&px,&py,&wheel,key,mod,repeat,text,timeout,0,0); *x=(int)px;*y=(int)py;return kind;
+}
+static int push_control_wheel(SDL_Window*w,double x,double y,double delta){
+ SDL_Event e;memset(&e,0,sizeof(e));e.type=0x403;uint32_t id=SDL_GetWindowID(w);
+ int32_t mx=(int32_t)x,my=(int32_t)y,steps=(int32_t)(-delta/64);float precise=(float)(-delta/64);
+ memcpy(e.padding+8,&id,4);memcpy(e.padding+20,&steps,4);
+ if(sdl2_version_at_least(0,18))memcpy(e.padding+32,&precise,4);
+ if(sdl2_version_at_least(26,0)){
+  memcpy(e.padding+36,&mx,4);memcpy(e.padding+40,&my,4);
+ }else{
+  // Legacy wheel events have no event-local pointer position. Move the
+  // actual pointer in the fixture before injecting the wheel event.
+  SDL_WarpMouseInWindow(w,mx,my);
+ }
+ return SDL_PushEvent(&e);
 }
 static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;b.mod=mod;b.repeat=repeat;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);

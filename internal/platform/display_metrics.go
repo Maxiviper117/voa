@@ -147,9 +147,10 @@ func scaleStyle(s style.Style, f float64) style.Style {
 }
 
 type styleRestore struct {
-	n   *Node
-	st  style.Style
-	abs *Rect
+	n      *Node
+	st     style.Style
+	abs    *Rect
+	scroll float64
 }
 
 // Scale the render-local style/absolute geometry while laying out and
@@ -162,8 +163,9 @@ func withScaledStyles(root *Node, scale float64) func() {
 	var restore []styleRestore
 	var visit func(*Node)
 	visit = func(n *Node) {
-		restore = append(restore, styleRestore{n, n.Style, n.Absolute})
+		restore = append(restore, styleRestore{n, n.Style, n.Absolute, n.ScrollY})
 		n.Style = scaleStyle(n.Style, scale)
+		n.ScrollY *= scale
 		n.MeasuredWidth *= scale
 		n.MeasuredHeight *= scale
 		if n.Absolute != nil {
@@ -179,6 +181,7 @@ func withScaledStyles(root *Node, scale float64) func() {
 		for _, r := range restore {
 			r.n.Style = r.st
 			r.n.Absolute = r.abs
+			r.n.ScrollY = r.scroll
 			r.n.MeasuredWidth /= scale
 			r.n.MeasuredHeight /= scale
 		}

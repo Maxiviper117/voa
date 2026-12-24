@@ -187,6 +187,14 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	// positions resolve using the same transforms and z-order as the last frame.
 	metrics := r.Window.Metrics()
 	p := Presented{Revision: r.Current.Revision, Focus: r.Current.Focus, FocusToken: r.Current.FocusToken}
+	addHit := func(n *scene.Node, rect scene.Rect, b scene.Binding) {
+		if n.Clip != nil {
+			rect = scene.Intersect(rect, metrics.LogicalRect(*n.Clip))
+		}
+		if rect.W > 0 && rect.H > 0 {
+			p.hits = append(p.hits, hit{rect, b})
+		}
+	}
 	rowFor := func(key string) string {
 		for _, row := range r.Tree.Rows {
 			if key == row || strings.HasPrefix(key, row+"/") {
@@ -197,7 +205,8 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	}
 	for key, b := range r.Tree.Bindings {
 		if b.Action != "" && rowFor(key) == "" {
-			p.hits = append(p.hits, hit{metrics.LogicalRect(r.Tree.Nodes[key].Bounds), b})
+			n := r.Tree.Nodes[key]
+			addHit(n, metrics.LogicalRect(n.Bounds), b)
 		}
 	}
 	for _, row := range r.Tree.Rows {
@@ -205,7 +214,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		for key, b := range r.Tree.Bindings {
 			if b.Action != "" && rowFor(key) == row {
 				rect := m.bounds(metrics.LogicalRect(r.Tree.Nodes[key].Bounds), metrics.LogicalRect(r.Tree.Nodes[row].Bounds))
-				p.hits = append(p.hits, hit{rect, b})
+				addHit(r.Tree.Nodes[key], rect, b)
 			}
 		}
 	}

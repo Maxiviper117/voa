@@ -19,6 +19,7 @@ type Access[N any] struct {
 	Children       func(N) []N
 	Absolute       func(N) *Rect
 	SetBounds      func(N, Rect)
+	ScrollY        func(N) (float64, bool)
 }
 
 func (a Access[N]) Preferred(n N) (w, h float64) {
@@ -34,6 +35,11 @@ func (a Access[N]) Preferred(n N) (w, h float64) {
 		}
 	} else {
 		for i, c := range a.Children(n) {
+			if i > 0 && a.ScrollY != nil {
+				if _, ok := a.ScrollY(n); ok {
+					break
+				}
+			}
 			cw, ch := a.Preferred(c)
 			if s.Stack {
 				w = math.Max(w, cw)
@@ -71,6 +77,30 @@ func (a Access[N]) Layout(n N, rect Rect) {
 	s := a.Style(n)
 	if len(a.Children(n)) == 0 {
 		return
+	}
+	if a.ScrollY != nil {
+		if offset, ok := a.ScrollY(n); ok && len(a.Children(n)) >= 1 {
+			child := a.Children(n)[0]
+			_, natural := a.Preferred(child)
+			w, h := math.Max(0, rect.W-2*s.PX), math.Max(0, rect.H-2*s.PY)
+			content := math.Max(h, natural)
+			offset = math.Max(0, math.Min(offset, content-h))
+			x, y := rect.X+s.PX, rect.Y+s.PY
+			if len(a.Children(n)) > 1 {
+				thumb := a.Children(n)[1]
+				barW := min(w, a.Style(thumb).W)
+				if content > h && h > 0 && barW > 0 {
+					thumbH := min(h, max(3*barW, h*h/content))
+					thumbY := y + (h-thumbH)*offset/(content-h)
+					a.Layout(thumb, Rect{x + w - barW, thumbY, barW, thumbH})
+					w = max(0, w-2*barW)
+				} else {
+					a.Layout(thumb, Rect{x + w, y, 0, 0})
+				}
+			}
+			a.Layout(child, Rect{x, y - offset, w, content})
+			return
+		}
 	}
 	if s.Stack {
 		for _, c := range a.Children(n) {

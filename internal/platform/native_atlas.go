@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/style"
 	"math"
 	"slices"
@@ -434,6 +435,8 @@ func (a *AtlasRenderer) shapes(n *Node) {
 }
 
 func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
+	a.shapeCoverage.clip = n.Clip
+	defer func() { a.shapeCoverage.clip = nil }()
 	b := n.Bounds
 	if rw := s.RingWidth; rw > 0 {
 		a.border(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, rw, s.RingColor, 0)
@@ -487,6 +490,10 @@ func (a *AtlasRenderer) contents(n *Node) error {
 		a.texturedRanges[n] = vertexSpan{start, len(a.textured), indexStart, len(a.texturedIndices)}
 	}()
 	s, b := n.Style, n.Bounds
+	paintClip := b
+	if n.Clip != nil {
+		paintClip = scene.Intersect(b, *n.Clip)
+	}
 	if n.Kind == "icon" {
 		size := int(min(b.W, b.H))
 		if size > 0 {
@@ -494,7 +501,7 @@ func (a *AtlasRenderer) contents(n *Node) error {
 			if err != nil {
 				return err
 			}
-			a.quad(e, b.X+(b.W-float64(size))/2, b.Y+(b.H-float64(size))/2, s.FG, b)
+			a.quad(e, b.X+(b.W-float64(size))/2, b.Y+(b.H-float64(size))/2, s.FG, paintClip)
 		}
 	} else if n.Kind != "box" && n.Label != "" {
 		k := fontKeyFor(s)
@@ -507,7 +514,7 @@ func (a *AtlasRenderer) contents(n *Node) error {
 			x = b.X + (b.W-run.width)/2
 		}
 		base := b.Y + b.H/2 + run.baselineOffset
-		clip := textPixelClip(b)
+		clip := textPixelClip(paintClip)
 		textClip := Rect{X: float64(clip.Min.X), Y: float64(clip.Min.Y), W: float64(clip.Dx()), H: float64(clip.Dy())}
 		for _, g := range run.glyphs {
 			key, gx, gy := glyphPosition(k, g, x, base)

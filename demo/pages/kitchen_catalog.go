@@ -38,11 +38,12 @@ func (k *Kitchen) mountCatalog(lab *BehaviorLab) {
 	pages := k.catalog(lab)
 	menu := sidebar.New(s, pages, k.Current, k.Compact)
 	k.Collapse, k.Menu = menu.Toggle, menu.Links
-	body := ui.Box("flex-1 gap-4")
+	body := ui.Box("gap-4")
+	viewport := ui.ScrollView("flex-1", body)
 	footer := ui.Box("h-11 flex-row justify-between items-center border border-zinc-200 rounded-lg bg-white px-4",
 		molecules.Row("gap-3", ui.Box("size-2 bg-indigo-600 rounded-full"), s.LiveText(k.Status, "text-sm text-zinc-700")),
 		atoms.Caption("TAB    /    SPACE    /    ESC"))
-	root := ui.Box("flex-row bg-zinc-50", menu.Root, ui.Box("flex-1 p-5 gap-4", body, footer))
+	root := ui.Box("flex-row bg-zinc-50", menu.Root, ui.Box("flex-1 p-5 gap-4", viewport, footer))
 	k.Focus = ui.NewFocusScope(root)
 	var previous string
 	s.Effect(func(r ui.Read) {
@@ -53,6 +54,9 @@ func (k *Kitchen) mountCatalog(lab *BehaviorLab) {
 			}
 			if previous != "" && previous != selected && k.Focus.Focused != menu.Links[i] {
 				k.Focus.Focus(menu.Links[i], false)
+			}
+			if previous != selected {
+				viewport.ScrollY = 0
 			}
 			previous = selected
 			title := page.Title

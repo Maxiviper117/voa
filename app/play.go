@@ -16,6 +16,7 @@ import (
 type Interaction struct {
 	Click, Text, WaitFor, Capture string
 	Key                           int
+	X, Y, ScrollY                 float64 // wheel input; logical pointer coordinates and delta
 }
 
 // Report separates capture-free draws from injection-to-acknowledged-frame intervals.
@@ -92,7 +93,7 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 			return false, err
 		}
 	}
-	if step.Click != "" || step.Text != "" || step.Key != 0 {
+	if step.Click != "" || step.Text != "" || step.Key != 0 || step.ScrollY != 0 {
 		n := ui.NativeInput{Kind: 4, Text: step.Text}
 		if step.Key != 0 {
 			n = ui.NativeInput{Kind: 5, Key: step.Key}
@@ -107,12 +108,19 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 		var event transport.Event
 		t.started = time.Now()
 		if controls {
-			actual, err := r.Window.InjectControl(ui.ControlInput{Kind: n.Kind, X: n.X, Y: n.Y, Text: n.Text, Key: n.Key})
+			input := ui.ControlInput{Kind: n.Kind, X: n.X, Y: n.Y, Text: n.Text, Key: n.Key}
+			if step.ScrollY != 0 {
+				input = ui.ControlInput{Kind: 10, X: step.X, Y: step.Y, ScrollY: step.ScrollY}
+			}
+			actual, err := r.Window.InjectControl(input)
 			if err != nil {
 				return false, err
 			}
 			event = controlEvent(r, actual)
 		} else {
+			if step.ScrollY != 0 {
+				return false, fmt.Errorf("scroll playback requires controls")
+			}
 			actual, err := r.Window.InjectInput(n)
 			if err != nil {
 				return false, err

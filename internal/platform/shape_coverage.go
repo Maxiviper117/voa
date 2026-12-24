@@ -28,6 +28,7 @@ type shapeCoverageState struct {
 	cache           map[coverageCacheKey][]ownraster.CoverageRect
 	cachedRects     int
 	clipped         bool
+	clip            *Rect
 	pose            *LayerPose
 	motionV         []C.GPUVertex
 	motionI         []C.int
@@ -106,6 +107,9 @@ func (a *AtlasRenderer) coveredShape(b Rect, r, width float64, stroke, bg Color)
 	st := &a.shapeCoverage
 	st.group++
 	clip := image.Rect(0, 0, a.w.Width, a.w.Height)
+	if st.clip != nil {
+		clip = clip.Intersect(textPixelClip(*st.clip))
+	}
 	opacity := 1.0
 	var offset image.Point
 	var runs []ownraster.CoverageRect
