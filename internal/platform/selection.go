@@ -4,9 +4,16 @@ package platform
 
 /*
 #include "native.h"
+extern void voaLiveFrame(uintptr_t handle);
 #ifdef VOA_SDL3_GPU
 enum {hasGPU=1};
-typedef struct {SDL_WindowID id; SDL_AtomicInt redraw, lost;} WindowWatch;
+typedef struct {SDL_WindowID id; SDL_AtomicInt redraw, lost; uint64_t owner; uintptr_t live; int armed, running;} WindowWatch;
+static void live_expose(WindowWatch *s) {
+    // The SDL watch can run on posting threads: only the owner can read
+    // or invoke the live handle or change its non-atomic guard.
+    if (SDL_GetCurrentThreadID()!=s->owner || !s->armed || !s->live || s->running) return;
+    s->running=1; voaLiveFrame(s->live); s->running=0;
+}
 static bool SDLCALL window_change(void *data, SDL_Event *e) {
     WindowWatch *s = data;
     switch (e->type) {
@@ -17,7 +24,10 @@ static bool SDLCALL window_change(void *data, SDL_Event *e) {
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-        if (e->window.windowID == s->id) SDL_SetAtomicInt(&s->redraw, 1);
+        if (e->window.windowID == s->id) {
+            SDL_SetAtomicInt(&s->redraw, 1);
+            if (e->type==SDL_EVENT_WINDOW_EXPOSED) live_expose(s);
+        }
         break;
     case SDL_EVENT_RENDER_DEVICE_LOST:
     case SDL_EVENT_RENDER_DEVICE_RESET:
@@ -43,6 +53,7 @@ static WindowWatch *watch_window(SDL_Window *w) {
     WindowWatch *s = SDL_calloc(1,sizeof(*s));
     if (!s) return NULL;
     s->id = SDL_GetWindowID(w);
+    s->owner=SDL_GetCurrentThreadID();
     if (SDL_AddEventWatch(window_change,s)) return s;
     SDL_free(s);
     return NULL;
@@ -51,7 +62,7 @@ static void unwatch(WindowWatch *s) {
     if (s) { SDL_RemoveEventWatch(window_change,s); SDL_free(s); }
 }
 static int changes(WindowWatch *s,int consume) {
-    if (consume) SDL_PumpEvents();
+    if (consume==1) SDL_PumpEvents();
     int redraw = consume ? SDL_SetAtomicInt(&s->redraw,0) : SDL_GetAtomicInt(&s->redraw);
     int lost = consume ? SDL_SetAtomicInt(&s->lost,0) : SDL_GetAtomicInt(&s->lost);
     return lost ? 2 : redraw;
@@ -71,7 +82,12 @@ int SDL_AtomicSet(WindowFlag*,int);
 typedef int (*WindowFilter)(void*,SDL_Event*);
 void SDL_AddEventWatch(WindowFilter,void*);
 void SDL_DelEventWatch(WindowFilter,void*);
-typedef struct {uint32_t id;WindowFlag redraw,close;} WindowWatch;
+typedef struct {uint32_t id;WindowFlag redraw,close; uint64_t owner; uintptr_t live; int armed,running;} WindowWatch;
+unsigned long SDL_ThreadID(void);
+static void live_expose(WindowWatch *s){
+    if ((uint64_t)SDL_ThreadID()!=s->owner || !s->armed || !s->live || s->running) return;
+    s->running=1; voaLiveFrame(s->live); s->running=0;
+}
 enum {WindowEvent=0x200,Shown=1,Exposed=3,Moved=4,Resized=5,SizeChanged=6,Restored=9,CloseRequested=14,DisplayChanged=18};
 static int window_change(void *data, SDL_Event *e){
     if(e->type!=WindowEvent)return 1;
@@ -82,6 +98,7 @@ static int window_change(void *data, SDL_Event *e){
     switch(e->padding[12]){
     case Shown: case Exposed: case Moved: case Resized: case SizeChanged: case Restored: case DisplayChanged:
         SDL_AtomicSet(&s->redraw,1);
+        if(e->padding[12]==Exposed)live_expose(s);
         break;
     case CloseRequested:
         SDL_AtomicSet(&s->close,1);
@@ -102,6 +119,7 @@ static WindowWatch *watch_window(SDL_Window *w){
     WindowWatch *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
     s->id=SDL_GetWindowID(w);
+    s->owner=(uint64_t)SDL_ThreadID();
     SDL_AddEventWatch(window_change,s);
     return s;
 }
@@ -109,18 +127,21 @@ static void unwatch(WindowWatch *s){
     if(s){SDL_DelEventWatch(window_change,s);free(s);}
 }
 static int changes(WindowWatch *s,int consume){
-    if(consume){SDL_PumpEvents();return SDL_AtomicSet(&s->redraw,0);}
+    if(consume){if(consume==1)SDL_PumpEvents();return SDL_AtomicSet(&s->redraw,0);}
     return SDL_AtomicGet(&s->redraw);
 }
 static int closing(WindowWatch *s){return SDL_AtomicGet(&s->close);}
 static const char *adapter(SDL_Renderer *r){return "";}
 #endif
+static void set_live(WindowWatch *s,uintptr_t handle){s->live=handle;}
+static void arm_live(WindowWatch *s,int armed){s->armed=armed;}
 */
 import "C"
 
 import (
 	"errors"
 	"fmt"
+	"runtime/cgo"
 	"slices"
 	"strings"
 )
@@ -145,6 +166,7 @@ type presentation struct {
 	poses  []LayerPose
 	static bool
 	failed error
+	live   cgo.Handle
 }
 
 // Used by native lifecycle tests to drive the same SDL watch as OS events.
@@ -232,6 +254,7 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 
 func (w *Window) stopWatch() {
 	if w.state != nil {
+		w.clearLiveFrame()
 		C.unwatch(w.state.watch)
 		w.state = nil
 	}
@@ -242,6 +265,48 @@ func (w *Window) closeRequested() bool { return w.state != nil && C.closing(w.st
 // NeedsRedraw reports pending drawable damage without consuming queued input.
 func (w *Window) NeedsRedraw() bool {
 	return w.state != nil && (!w.state.valid || w.metricsDirty || C.changes(w.state.watch, 0) != 0)
+}
+
+// SetLiveFrame registers a render-only callback on the window owner. It is
+// invoked only from an armed SDL pump during native exposure. It must not poll
+// events, close the window or block on application state.
+func (w *Window) SetLiveFrame(fn func()) func() {
+	if w.state == nil || fn == nil {
+		return func() {}
+	}
+	w.clearLiveFrame()
+	handle := cgo.NewHandle(fn)
+	w.state.live = handle
+	C.set_live(w.state.watch, C.uintptr_t(handle))
+	return func() {
+		if w.state != nil && w.state.live == handle {
+			w.clearLiveFrame()
+		}
+	}
+}
+
+func (w *Window) clearLiveFrame() {
+	if w.state != nil && w.state.live != 0 {
+		C.arm_live(w.state.watch, 0)
+		C.set_live(w.state.watch, 0)
+		w.state.live.Delete()
+		w.state.live = 0
+	}
+}
+
+func (w *Window) armLivePump() func() {
+	if w.state == nil || w.state.live == 0 {
+		return func() {}
+	}
+	C.arm_live(w.state.watch, 1)
+	return func() { C.arm_live(w.state.watch, 0) }
+}
+
+// LiveExposeFixture injects an expose while the native pump is armed. The
+// callback must finish before this returns, just as during a modal resize.
+func LiveExposeFixture(w *Window) bool {
+	defer w.armLivePump()()
+	return w.injectChange(false)
 }
 
 // Replace only renderer-owned resources. Preserve the native window, input
@@ -267,6 +332,9 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 			s.failed = err
 		}
 	}()
+	if !lost && m.Scale == w.Metrics().Scale && (a.own != nil || a.gpu.enabled(w)) {
+		return a.resizeSameScale(m)
+	}
 	if lost && w.accelerated && s.policy == GPU {
 		return errors.New("GPU device lost; explicit GPU selection prevents software fallback")
 	}
@@ -306,11 +374,49 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 		if err = a.UseOwnCPU(); err != nil {
 			return err
 		}
+	} else {
+		if err = a.gpu.open(w); err != nil {
+			return err
+		}
 	}
 	if s.root != nil {
 		_, err = a.prepareMotionScene(s.root)
 	}
 	return err
+}
+
+// A same-DPI resize only replaces resolution-dependent drawables. The
+// immutable glyph masks, shaped runs, fonts, atlas and pipeline stay live.
+func (a *AtlasRenderer) resizeSameScale(m DisplayMetrics) error {
+	w := a.w
+	width, height := m.PixelWidth, m.PixelHeight
+	if width != w.Width || height != w.Height {
+		if a.own != nil {
+			if e := a.own.resize(width, height); e != nil {
+				return e
+			}
+		} else if e := a.gpu.resize(w, width, height); e != nil {
+			return e
+		}
+		texture := C.SDL_CreateTexture(w.r, pixelFormat, 1, C.int(width), C.int(height))
+		if texture == nil {
+			return sdlError("resize presentation texture")
+		}
+		C.SDL_DestroyTexture(w.t)
+		w.t = texture
+		C.cairo_destroy(w.c)
+		C.cairo_surface_destroy(w.surface)
+		w.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
+		w.c = C.cairo_create(w.surface)
+	}
+	w.setMetrics(m)
+	a.ready = false
+	a.gpu.invalidate()
+	if w.state.root != nil {
+		_, e := a.prepareMotionScene(w.state.root)
+		return e
+	}
+	return nil
 }
 
 func (a *AtlasRenderer) checkDrawable() error {
@@ -319,7 +425,13 @@ func (a *AtlasRenderer) checkDrawable() error {
 	if s.failed != nil {
 		return s.failed
 	}
-	change := C.changes(s.watch, 1)
+	// The application owns all pumping while a live callback is registered.
+	// A reentrant render must never call SDL_PumpEvents inside an expose watch.
+	consume := C.int(1)
+	if s.live != 0 {
+		consume = 2
+	}
+	change := C.changes(s.watch, consume)
 	if change == 2 {
 		return a.rebuild(true, w.Width, w.Height)
 	}

@@ -54,6 +54,7 @@ import "C"
 // PumpLifecycle processes OS events without consuming ordered user input.
 // Window watches flag exposure and resize. SDL3 also reports device changes.
 func PumpLifecycle(w *Window) (bool, error) {
+	defer w.armLivePump()()
 	n := C.pump_lifecycle()
 	if n < 0 {
 		return false, sdlError("lifecycle pump")

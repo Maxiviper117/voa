@@ -92,6 +92,15 @@ func (a *AtlasRenderer) storeCPUMask(k atlasKey, e atlasEntry, pixels *C.uint32_
 	}
 	return e, nil
 }
+func (o *ownCPU) resize(w, h int) error {
+	canvas, e := ownraster.NewRetainedCanvas(w, h)
+	if e != nil {
+		return e
+	}
+	o.canvas = canvas
+	o.invalidateStatic()
+	return nil
+}
 func (o *ownCPU) resetRefs() { clear(o.refs); o.refs = o.refs[:0] }
 func (o *ownCPU) register(base int, entry *cpuMaskEntry, src ownraster.Rect) {
 	i := base / 4

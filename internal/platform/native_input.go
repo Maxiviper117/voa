@@ -136,6 +136,7 @@ type NativeInput struct {
 
 // PollInput waits up to the specified timeout for native input.
 func (n *Window) PollInput(timeout int) NativeInput {
+	defer n.armLivePump()()
 	var x, y C.double
 	var key C.int
 	var text [32]C.char
@@ -192,6 +193,7 @@ func (n *Window) PollLatestControl(timeout int) ControlInput {
 }
 
 func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
+	defer n.armLivePump()()
 	var x, y, wheel C.double
 	var key, mod, repeat C.int
 	var txt [32]C.char

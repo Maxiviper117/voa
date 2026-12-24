@@ -38,6 +38,16 @@ type motionGPU struct {
 func (g *motionGPU) enabled(w *Window) bool {
 	return g.handle != nil || C.SDL_GetGPURendererDevice(w.r) != nil
 }
+func (g *motionGPU) resize(w *Window, width, height int) error {
+	if g.handle == nil {
+		return fmt.Errorf("missing GPU motion pipeline")
+	}
+	if !C.motion_resize(w.r, g.handle, C.int(width), C.int(height)) {
+		return sdlError("resize GPU motion target")
+	}
+	g.invalidate()
+	return nil
+}
 func (g *motionGPU) invalidate() { g.valid = false; g.nodes = nil }
 func (g *motionGPU) close()      { C.motion_close(g.handle); *g = motionGPU{} }
 func (g *motionGPU) matches(poses []LayerPose) bool {
