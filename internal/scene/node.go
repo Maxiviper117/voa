@@ -21,6 +21,9 @@ type Node struct {
 	MeasuredWidth  float64
 	MeasuredHeight float64
 	Absolute       *Rect // renderer-local anchored overlay geometry
+	Scrollable     bool
+	ScrollY        float64 // requested logical offset, clamped during layout
+	Clip           *Rect   // derived ancestor viewport, never exported
 }
 
 // MakeNode constructs an element and resolves its utility classes.
@@ -57,13 +60,43 @@ var nodeLayout = layout.Access[*Node]{
 	Children:       func(n *Node) []*Node { return n.Children },
 	Absolute:       func(n *Node) *Rect { return n.Absolute },
 	SetBounds:      func(n *Node, r Rect) { n.Bounds = r },
+	ScrollY:        func(n *Node) (float64, bool) { return n.ScrollY, n.Scrollable },
 }
 
 // Preferred returns the width and height requested by the subtree.
 func (n *Node) Preferred() (float64, float64) { return nodeLayout.Preferred(n) }
 
 // Layout positions the subtree within the supplied bounds.
-func (n *Node) Layout(r Rect) { nodeLayout.Layout(n, r) }
+func (n *Node) Layout(r Rect) {
+	nodeLayout.Layout(n, r)
+	n.assignClip(nil)
+}
+
+// InnerBounds is the padded viewport of a node.
+func (n *Node) InnerBounds() Rect {
+	b, s := n.Bounds, n.Style
+	return Rect{X: b.X + s.PX, Y: b.Y + s.PY, W: max(0, b.W-2*s.PX), H: max(0, b.H-2*s.PY)}
+}
+
+// Intersect returns the intersection of two rectangles.
+func Intersect(a, b Rect) Rect {
+	x, y := max(a.X, b.X), max(a.Y, b.Y)
+	return Rect{X: x, Y: y, W: max(0, min(a.X+a.W, b.X+b.W)-x), H: max(0, min(a.Y+a.H, b.Y+b.H)-y)}
+}
+
+func (n *Node) assignClip(clip *Rect) {
+	n.Clip = clip
+	if n.Scrollable {
+		b := n.InnerBounds()
+		if clip != nil {
+			b = Intersect(b, *clip)
+		}
+		clip = &b
+	}
+	for _, c := range n.Children {
+		c.assignClip(clip)
+	}
+}
 
 // Click hit-tests the subtree and reports whether the click was handled.
 func (n *Node) Click(x, y float64) bool {

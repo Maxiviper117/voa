@@ -192,20 +192,20 @@ func (n *Window) PollLatestControl(timeout int) ControlInput {
 }
 
 func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
-	var x, y C.double
+	var x, y, wheel C.double
 	var key, mod, repeat C.int
 	var txt [32]C.char
 	var wake C.uint32_t
 	if n.frameWake != nil {
 		wake = n.frameWake.kind
 	}
-	k := int(C.wait_control_wake(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout), wake, latest))
+	k := int(C.wait_control_wake(&x, &y, &wheel, &key, &mod, &repeat, &txt[0], C.int(timeout), wake, latest))
 	if k == 9 {
 		n.frameWake.queued.Store(false)
 		k = 3
 	}
 	lx, ly := n.inputMetrics().NativeToLogical(float64(x), float64(y))
-	return ControlInput{Kind: k, X: lx, Y: ly, Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
+	return ControlInput{Kind: k, X: lx, Y: ly, ScrollY: float64(wheel), Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
 }
 
 // InjectControl round-trips control input through the native event queue.
@@ -232,6 +232,8 @@ func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 		rc = C.push_pointer(n.w, 3, C.int(x), C.int(y))
 	case 7:
 		rc = C.push_pointer(n.w, 2, C.int(x), C.int(y))
+	case 10:
+		rc = C.push_control_wheel(n.w, C.double(x), C.double(y), C.double(e.ScrollY))
 	default:
 		return ControlInput{}, fmt.Errorf("unsupported synthetic event")
 	}

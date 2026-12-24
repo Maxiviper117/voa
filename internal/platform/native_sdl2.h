@@ -68,19 +68,31 @@ static int push_key(SDL_Window*w,int key){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
 #include "control_motion.h"
-static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake, int latest){
+static int wait_control_wake(double*x,double*y,double*wheel,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake, int latest){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
  if(wake && e.type==wake)return 9;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x400){if(latest)latest_control_motion(&e);int a,b;memcpy(&a,e.padding+20,4);memcpy(&b,e.padding+24,4);*x=a;*y=b;return 6;}
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
+ if(e.type==0x403){
+  int32_t steps, mx, my; uint32_t direction; float precise;
+  memcpy(&steps,e.padding+20,4); memcpy(&direction,e.padding+24,4);
+  memcpy(&precise,e.padding+32,4); memcpy(&mx,e.padding+36,4); memcpy(&my,e.padding+40,4);
+  *x=mx; *y=my; *wheel=-64.0*(precise!=0?precise:steps)*(direction==1?-1:1); return 10;
+ }
  if(e.type==0x200 && e.padding[12]==13)return 8;
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
  if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;*mod=b.mod;*repeat=b.repeat;return 5;}
  return 3;
 }
 static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
- double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0,0); *x=(int)px;*y=(int)py;return kind;
+ double px=0,py=0,wheel=0;int kind=wait_control_wake(&px,&py,&wheel,key,mod,repeat,text,timeout,0,0); *x=(int)px;*y=(int)py;return kind;
+}
+static int push_control_wheel(SDL_Window*w,double x,double y,double delta){
+ SDL_Event e;memset(&e,0,sizeof(e));e.type=0x403;uint32_t id=SDL_GetWindowID(w);
+ int32_t mx=(int32_t)x,my=(int32_t)y,steps=(int32_t)(-delta/64);float precise=(float)(-delta/64);
+ memcpy(e.padding+8,&id,4);memcpy(e.padding+20,&steps,4);memcpy(e.padding+32,&precise,4);
+ memcpy(e.padding+36,&mx,4);memcpy(e.padding+40,&my,4);return SDL_PushEvent(&e);
 }
 static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;b.mod=mod;b.repeat=repeat;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);

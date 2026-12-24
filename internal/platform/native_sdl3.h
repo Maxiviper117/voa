@@ -100,7 +100,7 @@ static int wait_pointer(int *x, int *y, uint32_t *ticks, int timeout) {
     }
 }
 #include "control_motion.h"
-static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repeat, char *text, int timeout, uint32_t wake, int latest) {
+static int wait_control_wake(double *x, double *y, double *wheel, int *key, int *mod, int *repeat, char *text, int timeout, uint32_t wake, int latest) {
     SDL_Event e;
     if (!SDL_WaitEventTimeout(&e, timeout)) return 0;
     if (wake && e.type == wake) return 9;
@@ -119,6 +119,10 @@ static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repe
         *x = e.motion.x;
         *y = e.motion.y;
         return 6;
+    case SDL_EVENT_MOUSE_WHEEL:
+        *x = e.wheel.mouse_x; *y = e.wheel.mouse_y;
+        *wheel = -64.0 * e.wheel.y * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1);
+        return 10;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         return 8;
     case SDL_EVENT_TEXT_INPUT:
@@ -134,11 +138,12 @@ static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repe
     }
 }
 static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *text, int timeout) {
-    double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0,0);*x=(int)px;*y=(int)py;return kind;
+    double px=0,py=0,wheel=0;int kind=wait_control_wake(&px,&py,&wheel,key,mod,repeat,text,timeout,0,0);*x=(int)px;*y=(int)py;return kind;
 }
 static int wait_board_wake(double *x, double *y, int *key, char *text, int timeout, uint32_t wake) {
     int mod, repeat;
-    int kind = wait_control_wake(x, y, key, &mod, &repeat, text, timeout, wake, 0);
+    double wheel=0;
+    int kind = wait_control_wake(x, y, &wheel, key, &mod, &repeat, text, timeout, wake, 0);
     return kind == 9 ? 9 : kind > 5 ? 3 : kind;
 }
 static int wait_board(int *x, int *y, int *key, char *text, int timeout) {
@@ -170,6 +175,11 @@ static int push_pointer(SDL_Window *w, int kind, int x, int y) {
     return SDL_PushEvent(&e);
 }
 static int push_click(SDL_Window *w, int x, int y) { return push_pointer(w, 4, x, y); }
+static int push_control_wheel(SDL_Window *w, double x, double y, double delta) {
+    SDL_Event e; SDL_zero(e); e.type=SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID=SDL_GetWindowID(w); e.wheel.mouse_x=(float)x; e.wheel.mouse_y=(float)y;
+    e.wheel.y=(float)(-delta/64); return SDL_PushEvent(&e);
+}
 static int push_control_key(SDL_Window *w, int key, int mod, int repeat) {
     SDL_Event e;
     SDL_zero(e);

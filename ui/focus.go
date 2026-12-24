@@ -20,6 +20,7 @@ type FocusScope struct {
 	popover                 bool
 	anchor                  *Node
 	dragging                *Control
+	scrollDrag              *scrollDrag
 	revision                uint64
 }
 
@@ -71,6 +72,9 @@ func (f *FocusScope) visibleControls() []*Control {
 
 // Focus sets the active control and whether to show its focus indicator.
 func (f *FocusScope) Focus(c *Control, visible bool) {
+	if visible && c != nil {
+		f.Reveal(c.Root)
+	}
 	if f.Focused == c && f.focusVisible == visible {
 		return
 	}
@@ -293,14 +297,17 @@ func (f *FocusScope) hit(x, y float64) *Control {
 	root, cs := f.active()
 	for i := len(cs) - 1; i >= 0; i-- {
 		c := cs[i]
-		b := c.Root.Bounds
-		if contains(root, c.Root) && x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+		if clippedHit(root, c.Root, x, y) {
 			return c
 		}
 	}
 	return nil
 }
 func (f *FocusScope) cancelDrag() {
+	if f.scrollDrag != nil {
+		f.scrollDrag = nil
+		f.revision++
+	}
 	if c := f.dragging; c != nil {
 		c.drag.Cancel()
 		if c.dragCancel != nil {
@@ -320,11 +327,39 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		f.Focus(nil, false)
 	}
 	switch e.Kind {
+	case 10: // native scroll delta in logical pixels
+		if f.modal != nil || f.dragging != nil || f.scrollDrag != nil {
+			return false
+		}
+		if wheelScroll(root, e.X, e.Y, e.ScrollY) {
+			f.revision++
+			if f.hover != nil {
+				f.hover.state.Hover = false
+				f.hover.refresh()
+				f.hover = nil
+			}
+			return true
+		}
+		return false
 	case 8:
 		f.cancelDrag()
 		f.Focus(nil, false)
 		return true
 	case 7: // native primary button down; slider opts in to drag capture
+		if f.modal == nil {
+			if n := scrollTrack(root, e.X, e.Y); n != nil {
+				f.cancelDrag()
+				t := n.Children[1].Bounds
+				grab := t.H / 2
+				if e.Y >= t.Y && e.Y < t.Y+t.H {
+					grab = e.Y - t.Y
+				}
+				f.scrollDrag = &scrollDrag{node: n, grab: grab}
+				f.scrollDrag.move(e.Y)
+				f.revision++
+				return true
+			}
+		}
 		c := f.hit(e.X, e.Y)
 		if c == nil || c.state.Disabled || c.drag == nil {
 			return false
@@ -340,6 +375,17 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		}
 		return false
 	case 6:
+		if d := f.scrollDrag; d != nil {
+			if !contains(root, d.node) {
+				f.cancelDrag()
+				return true
+			}
+			if d.move(e.Y) {
+				f.revision++
+				return true
+			}
+			return false
+		}
 		if c := f.dragging; c != nil {
 			if ev, ok := c.drag.Move(1, behavior.Point{X: e.X, Y: e.Y}); ok && ev.Moved {
 				c.activateAt(e.X, e.Y, behavior.WithSource(behavior.SourcePointer, "pointer"))
@@ -362,6 +408,13 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		}
 		return true
 	case 2:
+		if d := f.scrollDrag; d != nil {
+			if contains(root, d.node) {
+				d.move(e.Y)
+			}
+			f.cancelDrag()
+			return true
+		}
 		if c := f.dragging; c != nil {
 			_, ok := c.drag.End(1, behavior.Point{X: e.X, Y: e.Y})
 			f.dragging = nil
@@ -393,7 +446,7 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		}
 		return f.groupNavigate(e)
 	case 5:
-		if e.Key == 27 && f.dragging != nil {
+		if e.Key == 27 && (f.dragging != nil || f.scrollDrag != nil) {
 			f.cancelDrag()
 			return true
 		}

@@ -15,6 +15,15 @@ import (
 
 func draw(c *C.cairo_t, node *Node) {
 	s, b := node.Style, node.Bounds
+	if clip := node.Clip; clip != nil {
+		if clip.W <= 0 || clip.H <= 0 {
+			return
+		}
+		C.cairo_save(c)
+		defer C.cairo_restore(c)
+		C.cairo_rectangle(c, C.double(clip.X), C.double(clip.Y), C.double(clip.W), C.double(clip.H))
+		C.cairo_clip(c)
+	}
 	if b.W <= 0 || b.H <= 0 {
 		return
 	}

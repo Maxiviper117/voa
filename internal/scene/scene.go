@@ -25,7 +25,9 @@ type SnapshotNode struct {
 	Style                   style.Style
 	Caret                   int
 	Binding                 Binding
-	Absolute                *Rect `json:",omitempty"`
+	Absolute                *Rect   `json:",omitempty"`
+	Scrollable              bool    `json:",omitempty"`
+	ScrollY                 float64 `json:",omitempty"`
 	Children                []SnapshotNode
 }
 
