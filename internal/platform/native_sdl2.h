@@ -67,11 +67,12 @@ static int push_text(SDL_Window*w,const char*text){
 static int push_key(SDL_Window*w,int key){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
-static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake){
+#include "control_motion.h"
+static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake, int latest){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
  if(wake && e.type==wake)return 9;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
- if(e.type==0x400){int a,b;memcpy(&a,e.padding+20,4);memcpy(&b,e.padding+24,4);*x=a;*y=b;return 6;}
+ if(e.type==0x400){if(latest)latest_control_motion(&e);int a,b;memcpy(&a,e.padding+20,4);memcpy(&b,e.padding+24,4);*x=a;*y=b;return 6;}
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
  if(e.type==0x200 && e.padding[12]==13)return 8;
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
@@ -79,7 +80,7 @@ static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*t
  return 3;
 }
 static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
- double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0); *x=(int)px;*y=(int)py;return kind;
+ double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0,0); *x=(int)px;*y=(int)py;return kind;
 }
 static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;b.mod=mod;b.repeat=repeat;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
@@ -104,7 +105,6 @@ typedef struct {FPoint position;VertexColor color;FPoint tex_coord;} GPUVertex;
 int SDL_SetTextureBlendMode(SDL_Texture*,int);
 int SDL_SetRenderDrawBlendMode(SDL_Renderer*,int);
 int SDL_RenderGeometry(SDL_Renderer*,SDL_Texture*,const GPUVertex*,int,const int*,int);
-typedef struct {uint32_t type,timestamp,windowID,which,state;int32_t x,y,xrel,yrel;} MotionMouse;
 static int wait_pointer(int*x,int*y,uint32_t*ticks,int timeout){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;

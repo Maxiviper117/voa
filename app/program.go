@@ -428,7 +428,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				timer.Stop()
 			}
 		} else if p.Controls != nil {
-			input := w.PollControl(engine.PollMilliseconds(wait))
+			input := w.PollLatestControl(engine.PollMilliseconds(wait))
 			if input.Kind == 1 {
 				return nil
 			}
@@ -450,7 +450,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		// Always reconsider the latest publication after the native wait.
 		// One poll per pass limits ingress work before a due frame. Decode
 		// and mount only at presentation time, coalescing intermediate
-		// revisions but never coalescing ordered native input.
+		// revisions. PollLatestControl combines only adjacent compatible moves.
 		now = time.Since(start)
 		active, _ = r.Engine.FrameDemand(now)
 		work = a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
