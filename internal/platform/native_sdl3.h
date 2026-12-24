@@ -99,7 +99,8 @@ static int wait_pointer(int *x, int *y, uint32_t *ticks, int timeout) {
         return 5;
     }
 }
-static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repeat, char *text, int timeout, uint32_t wake) {
+#include "control_motion.h"
+static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repeat, char *text, int timeout, uint32_t wake, int latest) {
     SDL_Event e;
     if (!SDL_WaitEventTimeout(&e, timeout)) return 0;
     if (wake && e.type == wake) return 9;
@@ -114,6 +115,7 @@ static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repe
         *y = e.button.y;
         return e.button.down ? 7 : 2;
     case SDL_EVENT_MOUSE_MOTION:
+        if (latest) latest_control_motion(&e);
         *x = e.motion.x;
         *y = e.motion.y;
         return 6;
@@ -132,11 +134,11 @@ static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repe
     }
 }
 static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *text, int timeout) {
-    double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0);*x=(int)px;*y=(int)py;return kind;
+    double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0,0);*x=(int)px;*y=(int)py;return kind;
 }
 static int wait_board_wake(double *x, double *y, int *key, char *text, int timeout, uint32_t wake) {
     int mod, repeat;
-    int kind = wait_control_wake(x, y, key, &mod, &repeat, text, timeout, wake);
+    int kind = wait_control_wake(x, y, key, &mod, &repeat, text, timeout, wake, 0);
     return kind == 9 ? 9 : kind > 5 ? 3 : kind;
 }
 static int wait_board(int *x, int *y, int *key, char *text, int timeout) {

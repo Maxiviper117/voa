@@ -175,6 +175,16 @@ func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
 
 // PollControl waits for input in the form consumed by control dispatch.
 func (n *Window) PollControl(timeout int) ControlInput {
+	return n.pollControl(timeout, 0)
+}
+
+// PollLatestControl samples queued absolute motion for the app's frame-paced
+// controls. Raw pointer consumers and exact fixture round trips keep every event.
+func (n *Window) PollLatestControl(timeout int) ControlInput {
+	return n.pollControl(timeout, 1)
+}
+
+func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
 	var x, y C.double
 	var key, mod, repeat C.int
 	var txt [32]C.char
@@ -182,7 +192,7 @@ func (n *Window) PollControl(timeout int) ControlInput {
 	if n.frameWake != nil {
 		wake = n.frameWake.kind
 	}
-	k := int(C.wait_control_wake(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout), wake))
+	k := int(C.wait_control_wake(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout), wake, latest))
 	if k == 9 {
 		n.frameWake.queued.Store(false)
 		k = 3
@@ -229,3 +239,6 @@ func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 	}
 	return ControlInput{}, fmt.Errorf("control event timeout")
 }
+
+// QueuePointerFixture leaves a press (2), move (3) or release (4) for the native event pump.
+func QueuePointerFixture(w *Window, kind int, x, y float64) error { return w.queuePointer(kind, x, y) }
