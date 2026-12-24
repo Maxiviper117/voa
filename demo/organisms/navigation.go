@@ -28,7 +28,7 @@ func NewTabs(s *ui.Scope) Tabs {
 	}), "text-sm text-zinc-600")
 
 	p.Selected = selected
-	p.Root = molecules.Card("gap-2.5", "Tabs", "Controlled by one signal.",
+	p.Root = molecules.Card("gap-2.5", "Tabs", "Use the arrow keys to switch views.",
 		ui.Box("flex-row bg-zinc-100 rounded-lg p-1 gap-1", p.add(tab1), p.add(p.Details)),
 		ui.Box("bg-zinc-50 border border-zinc-200 rounded-md p-4 gap-2",
 			s.LiveText(selected, "text-base text-zinc-950 font-semibold"), tabContent))

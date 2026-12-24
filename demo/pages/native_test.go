@@ -19,7 +19,14 @@ func TestNativeGalleries(t *testing.T) {
 	defer cancel()
 	k := NewKitchen()
 	k.Window.Renderer = backend
-	_, err := app.Play(ctx, k, app.Interaction{Click: "Name"}, app.Interaction{Text: " Q"}, app.Interaction{Click: "Save changes"}, app.Interaction{WaitFor: "Saved preferences for Alex Q"}, app.Interaction{Click: "Reset"}, app.Interaction{WaitFor: "Preferences reset"})
+	_, err := app.Play(ctx, k, app.Interaction{Click: "Name"}, app.Interaction{Text: " Q"}, app.Interaction{Click: "Save changes"}, app.Interaction{WaitFor: "Saved preferences for Alex Q"}, app.Interaction{Click: "Reset"}, app.Interaction{WaitFor: "Preferences reset"},
+		app.Interaction{Click: "Toggle sidebar"}, app.Interaction{WaitFor: "»"},
+		app.Interaction{Click: "Feature index"}, app.Interaction{Click: "Find a behavior"},
+		app.Interaction{Text: "createVirtualizer"}, app.Interaction{WaitFor: "createVirtualizer"},
+		app.Interaction{Click: "Open example"}, app.Interaction{Click: "Next 5"}, app.Interaction{WaitFor: "item-0006"},
+		app.Interaction{Click: "Agent actions"}, app.Interaction{Click: "Agent toggle"}, app.Interaction{WaitFor: "Applied through shared control"},
+		app.Interaction{Click: "Toggle sidebar"}, app.Interaction{WaitFor: "Collapse sidebar"},
+		app.Interaction{Click: "Gallery"}, app.Interaction{WaitFor: "Component kitchen sink"})
 	if err != nil {
 		t.Fatal(err)
 	}

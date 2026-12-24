@@ -12,6 +12,7 @@ import (
 // Actions combines a keyed reorder example with a policy-gated activation.
 type Actions struct {
 	Panel
+	Reorder, Activation            Panel
 	Order                          *ui.Signal[[4]string]
 	Agent                          *behavior.Agent
 	Move, Checkbox, Permit, Invoke *ui.Control
@@ -61,9 +62,10 @@ func NewActions(s *ui.Scope, notify, allow *ui.Signal[bool], order *ui.Signal[[4
 	p.Order, p.Agent = order, a
 	p.Move, p.Checkbox, p.Permit, p.Invoke = move, checkbox, permit, agentButton
 	p.Notify, p.Origin, p.Status = notify, origin, agentStatus
-	p.Root = molecules.Card("gap-3", "Reorder & semantic actions", "Stable keys and approved, typed activation.", orderBox,
-		molecules.Row("gap-2", p.add(move), orderStatus), p.add(checkbox), p.add(permit),
-		molecules.Row("gap-2", p.add(agentButton), s.LiveText(origin, "text-xs font-mono text-zinc-600")),
-		s.LiveText(agentStatus, "text-xs text-zinc-500"))
+	orderRow := molecules.Row("gap-2", p.add(move), orderStatus)
+	activation := []*ui.Node{p.add(checkbox), p.add(permit), molecules.Row("gap-2", p.add(agentButton), s.LiveText(origin, "text-xs font-mono text-zinc-600")), s.LiveText(agentStatus, "text-xs text-zinc-500")}
+	p.Reorder = Panel{Root: molecules.Card("gap-3", "Build pipeline", "Stable keys survive a move.", orderBox, orderRow), Controls: []*ui.Control{move}}
+	p.Activation = Panel{Root: molecules.Card("gap-3", "Permission policy", "The agent uses the same checkbox as the pointer.", activation...), Controls: []*ui.Control{checkbox, permit, agentButton}}
+	p.Root = molecules.Card("gap-3", "Reorder & semantic actions", "Stable keys and approved, typed activation.", append([]*ui.Node{orderBox, orderRow}, activation...)...)
 	return p, nil
 }

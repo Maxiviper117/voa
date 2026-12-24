@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func main() {
@@ -114,6 +115,20 @@ func main() {
 	clickNode(page.Form.Save.Root)
 	check(page.Status.Peek() == "Saved preferences for Alex ", "button action")
 	frame(filepath.Join(*out, "kitchen-interacted.png"))
+	for i, link := range page.Menu {
+		label := link.Semantics().Name
+		clickNode(link.Root)
+		check(story.Model().Page == label && link.Semantics().Checked, "navigate to "+label)
+		slug := strings.NewReplacer(" ", "-", "&", "and").Replace(strings.ToLower(label))
+		frame(filepath.Join(*out, fmt.Sprintf("%02d-%s.png", i+1, slug)))
+	}
+	clickNode(page.Collapse.Root)
+	check(story.Model().Collapsed, "collapse sidebar")
+	frame(filepath.Join(*out, "collapsed.png"))
+	clickNode(page.Menu[0].Root)
+	check(story.Model().Page == "Gallery" && page.Settings.Name.Peek() == "Alex ", "return with edits")
+	clickNode(page.Collapse.Root)
+	check(!story.Model().Collapsed, "expand sidebar")
 	must(atlas.ValidateAtlas())
 	renderer, device := w.Backend()
 	fmt.Printf("native checks passed / %s / %s\n", renderer, device)
