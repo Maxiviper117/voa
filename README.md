@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
+Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping with Pango complex-script itemization, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
 
 ## Writing an application
 
@@ -71,6 +71,38 @@ From the repository root in PowerShell, run the following. Close each window to 
 
 For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -o dist/windows/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
 
+### Native text
+
+The atlas and experimental own CPU painter share the font service: fast
+HarfBuzz runs for simple text, Pango itemization (HarfBuzz/FriBidi/Fontconfig)
+for mixed-direction and fallback scripts, and Cairo/FreeType grayscale
+coverage. Each glyph cache entry includes its font identity and quarter-pixel
+horizontal phase; the vertical baseline remains pixel-aligned. Optional
+installed variable faces and fractional sizes use the itemized path:
+
+```go
+s, err := style.Style{Size: 13.5}.WithVariableFont("Installed Variable Family",
+    style.FontAxis{Tag: "wght", Value: 550},
+    style.FontAxis{Tag: "wdth", Value: 95},
+)
+```
+
+Axes are canonicalized, actual support depends on the installed font, and the
+legacy Cairo-only `Window.Present` fixture is not a variable-font path. Color
+emoji rendering, multi-line editing/wrapping, accessibility navigation, and
+native per-monitor DPI policy are outside this experimental feature. The default single-texture SDL/GPU path keeps its explicit cache
+limits (it rejects exhaustion rather than evicting entries referenced by
+retained draw commands). The experimental own CPU hybrid renderer uses
+a separate generation-safe bounded paged R8 cache, linear-light glyph
+coverage, optional small-size outline darkening, and safe opt-in RGB/BGR
+masks only for device-matched opaque final composition. The native window
+path now differentiates logical UI coordinates and physical drawable size
+and invalidates font resources when display scale changes. A headless GPU
+outline-glyph probe supports actual transformed quadratic paths and
+linear-light composition; SDL device texture/fence integration remains
+a separate production step. Physical monitor stripe order and native
+multi-monitor Windows measurements remain unverified.
+
 ### Dependencies and deployment
 
 The build checks the local pacman cache first and downloads missing UCRT64 archives from repo.msys2.org. [packages.sha256](windows/packages.sha256) pins the graphics packages and their dependencies. Keep the archives in `dist/windows-deps` for offline builds if the upstream versions become unavailable. Go, GCC, CMake (3.20+) and Ninja are separate build prerequisites.
@@ -80,7 +112,7 @@ The build compiles [libtiff 4.7.1](https://download.osgeo.org/libtiff/tiff-4.7.1
 For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries). Keep these paths together.
 
 - `bin/` contains the executables and all 43 required non-system DLLs. [runtime.csv](windows/runtime.csv) pins the prebuilt DLLs and identifies the source archive for libtiff. Its DLL hash is blank until compilation.
-- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libharfbuzz-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libfreetype-6.dll, libharfbuzz-0.dll, libpango-1.0-0.dll, libpangocairo-1.0-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
 - `LICENSE` and `THIRD_PARTY_NOTICES.txt` contain Voa’s MIT license and the notices generated for this build.
 - `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
 
@@ -102,7 +134,7 @@ go vet ./...
 On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
-sudo apt install build-essential libsdl2-dev libcairo2-dev libharfbuzz-dev librsvg2-dev libglib2.0-dev
+sudo apt install build-essential libsdl2-dev libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
 go run ./cmd/kitchen
 go run ./cmd/behaviorlab
 SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
