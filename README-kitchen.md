@@ -19,6 +19,9 @@ When the window is shortened, the sidebar list and gallery scroll independently
 with the mouse wheel or draggable scrollbar. The sidebar brand/toggle and
 status footer stay fixed. Keyboard focus reveals offscreen controls; switching
 pages resets the gallery scroll, and expanding the window clamps the offset.
+SDL2 2.26+ carries the pointer position on each wheel event. Earlier SDL2
+releases use the current mouse position when the wheel event is dequeued,
+so rapid cross-pane motion is best on 2.26+.
 
 Run `VOA_ACTOR_NATIVE=cpu go test ./demo/pages -run 'TestNativeKitchenScroll'`
 to exercise native wheel events, scrollbar drag, clipping, resize, navigation
