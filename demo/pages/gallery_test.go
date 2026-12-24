@@ -13,8 +13,16 @@ func TestKitchenPanelFocusAndReset(t *testing.T) {
 	}
 	defer story.Close()
 	k.Focus.Tab(false)
+	if k.Focus.Focused != k.Collapse {
+		t.Fatal("expected sidebar toggle")
+	}
+	k.Focus.Tab(false)
+	if k.Focus.Focused != k.Menu[0] {
+		t.Fatal("expected active page")
+	}
+	k.Focus.Tab(false)
 	if k.Focus.Focused != k.Form.Save {
-		t.Fatal("first tab should focus Save")
+		t.Fatal("first gallery tab stop should focus Save")
 	}
 	for _, c := range k.Focus.Controls {
 		if c == k.Dialog.Cancel || c == k.Dialog.Confirm {

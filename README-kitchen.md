@@ -8,12 +8,37 @@ go test -race ./...
 go vet ./...
 bash model/verify-controls.sh
 ```
-Uses same SDL/OpenGL renderer, HarfBuzz glyph atlas and signal runtime as unified v6. The gallery runs on one owning thread while we stabilize the reusable controls; it does not yet export their entire input/focus protocol through unified's separate renderer-thread mailbox.
+## Explore the Kitchen Sink
+
+The gallery opens on the original six panels. Collapse the left sidebar to
+a narrow rail with two-letter shortcuts. Tab moves from the collapse button
+to the selected page, then into its controls. Use the arrow keys, Home, End
+or type a page name while the menu has focus. Switching pages preserves
+edits. Reset restores preferences without resetting the menu or Behavior Lab.
+
+- **Explore** includes the gallery and a searchable [feature index](behavior/catalogue.json).
+  Search for `createVirtualizer` and choose **Open example**. Each entry
+  gives the Go equivalent, guide and support status. Headless controllers
+  and platform contracts have reference pages.
+- **Foundations** covers signals, typography, icons, colors, layout, style
+  overrides and a scrubber for comparing motion curves.
+- **Controls** includes buttons, text inputs, checkboxes, switches, radios,
+  selects and slider drag cancellation.
+- **Navigation** covers tabs, disclosure, modal dialogs and keyboard focus.
+- **Behavior** includes a search picker, command palette, virtual list,
+  reorder controls and permission-gated agent actions.
+
+The [program](demo/pages/kitchen.go) owns navigation and preferences. The
+[catalog](demo/pages/kitchen_catalog.go) composes [feature panels](demo/kitchen/)
+with shared controls from [organisms](demo/organisms/). Only the active page
+participates in the focus order. The native capture command exercises the
+gallery, visits every destination and captures the collapsed rail.
 
 ## API
 
 ```go
-checked := scope.State(false)
+// Read the model-backed value from the mounted preference bindings.
+checked := settings.EmailAlerts
 c := ui.Checkbox(scope, "Notifications", checked, ui.ControlOptions{
     Styles: ui.Styles{
         Theme: ui.Classes{"control": "rounded-md"},
@@ -25,7 +50,7 @@ root := ui.Box("bg-white", c.Root)
 focus := ui.NewFocusScope(root, c)
 ```
 
-Controls own signal bindings and roles; a focus scope routes native input by visible node identity and manages a single modal overlay. Controls include ActionButton, checkbox with optional indeterminate signal, switch, radio, text input, slider, ChoiceButton (tab), Disclosure, Select (modal choice popup), Dialog/Overlay. A select accepts arbitrary string choices, and is not yet an anchored non-modal combobox. Radio exclusivity uses a shared string signal. Radio group arrow navigation, slider dragging, full Unicode grapheme/caret editing, selection/IME, nested popovers, platform accessibility bridges and motion integration are future work. Current radio and tab controls support Tab and Space/Enter; slider supports pointer click and arrows. The application-level semantics are exposed in Go; no screen reader bridge tested. Complex components (data grid, virtual list, menus, tooltip, etc.) are not complete.
+Controls own signal bindings and roles; a focus scope routes native input by visible node identity and manages a single modal overlay. Controls include ActionButton, checkbox with optional indeterminate signal, switch, radio, text input, slider, ChoiceButton (tab), Disclosure, Select (modal choice popup), Dialog/Overlay. Select uses an anchored popup. Radio and tab groups support arrow navigation. The slider accepts pointer drag, Escape cancellation and arrow keys. These examples exercise application-level semantics. They do not verify a platform screen reader bridge or IME support.
 
 Styles resolve supported utilities by property and active semantic state. Precedence: structural baseline, visual defaults, theme, variant, instance. Within a layer, active variants are applied after base (more conditions first in precedence, equal specificity by source order). Higher layers can deliberately override lower-layer properties; use `focus-visible:ring-0` only with another visible focus treatment. Unstyled skips visual defaults but retains structural layout. Supported states: checked, indeterminate, disabled, hover, focus-visible, open; no complete Tailwind engine claim.
 

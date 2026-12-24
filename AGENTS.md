@@ -52,6 +52,10 @@ python tools/acceptance/run.py Borders --negative-control
 - Expect 24 correct answers normally. The Borders negative control must reject only the deliberately tightened 100% CPU corner threshold, with 23 correct answers. Report exceptions, missing backends or unexpected results. Inspect captures and `results.json` in the printed directory under `artifacts/agnesse/`.
 - For a new page, follow [Borders.md](demo/pages/Specs/Borders.md). Place the Markdown decision table in the Go fixture's `Specs/` directory. Measure fresh native output in Go, expose it through a thin adapter in `tools/acceptance/voa_fixture.py`, and register the package, test, output variable and expected answer count in `PAGES` in `tools/acceptance/run.py`. Give each negative control its own expected failure.
 
+## Commit signing
+
+Always use the GitHub CLI (`gh`) to create GitHub-signed commits. Follow the `gh-sign-commit` skill when available. Review the staged diff and target branch first. GitHub signing publishes directly to the remote branch, so confirm publication is authorized. Verify the signature and branch head afterward. If signing fails, preserve staged changes and report the blocker. Never fall back to local signing or unsigned commits.
+
 ## Pull requests
 
 Always open pull requests as drafts. Leave them in draft until the user explicitly asks to mark them ready for review.
