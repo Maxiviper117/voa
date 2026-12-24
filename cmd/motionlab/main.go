@@ -135,7 +135,7 @@ func main() {
 		for i := range pos {
 			key := tileKey(i)
 			x := l.Layer(key).X
-			pos[i] = l.Tree.Nodes[key].Bounds.X + x.Value()
+			pos[i] = l.Window.Metrics().LogicalRect(l.Tree.Nodes[key].Bounds).X + x.Value()
 		}
 		return pos
 	}
@@ -174,13 +174,13 @@ func main() {
 				}
 			}
 		case 155:
-			b := l.Tree.Nodes[dragKey].Bounds
+			b := l.Window.Metrics().LogicalRect(l.Tree.Nodes[dragKey].Bounds)
 			must(l.inject(2, b.X+30, b.Y+20))
 		case 162, 169, 176:
-			b := l.Tree.Nodes[dragKey].Bounds
+			b := l.Window.Metrics().LogicalRect(l.Tree.Nodes[dragKey].Bounds)
 			must(l.inject(3, b.X+30+float64(i-155)*9, b.Y+20))
 		case 181:
-			b := l.Tree.Nodes[dragKey].Bounds
+			b := l.Window.Metrics().LogicalRect(l.Tree.Nodes[dragKey].Bounds)
 			must(l.inject(4, b.X+30+190, b.Y+20))
 		}
 

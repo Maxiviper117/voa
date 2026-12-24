@@ -11,13 +11,14 @@ type Rect struct{ X, Y, W, H float64 }
 
 // Access adapts a retained tree without making layout depend on its owner.
 type Access[N any] struct {
-	Style         func(N) style.Style
-	Kind          func(N) string
-	Label         func(N) string
-	MeasuredWidth func(N) float64
-	Children      func(N) []N
-	Absolute      func(N) *Rect
-	SetBounds     func(N, Rect)
+	Style          func(N) style.Style
+	Kind           func(N) string
+	Label          func(N) string
+	MeasuredWidth  func(N) float64
+	MeasuredHeight func(N) float64
+	Children       func(N) []N
+	Absolute       func(N) *Rect
+	SetBounds      func(N, Rect)
 }
 
 func (a Access[N]) Preferred(n N) (w, h float64) {
@@ -28,6 +29,9 @@ func (a Access[N]) Preferred(n N) (w, h float64) {
 			w = a.MeasuredWidth(n) + 2*s.PX
 		}
 		h = s.Size*1.35 + 2*s.PY
+		if a.MeasuredHeight != nil {
+			h = math.Max(h, a.MeasuredHeight(n)+2*s.PY)
+		}
 	} else {
 		for i, c := range a.Children(n) {
 			cw, ch := a.Preferred(c)

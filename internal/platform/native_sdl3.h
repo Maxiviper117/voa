@@ -14,7 +14,7 @@ enum { channelMax = 1 };
 
 static int voa_init(void) { return !SDL_Init(SDL_INIT_VIDEO); }
 static SDL_Window *voa_window(const char *title, int w, int h) {
-    return SDL_CreateWindow(title, w, h, SDL_WINDOW_RESIZABLE);
+    return SDL_CreateWindow(title, w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 }
 static SDL_Renderer *voa_renderer(SDL_Window *w, int accel) {
     if (!accel) return SDL_CreateRenderer(w, "software");
@@ -35,6 +35,7 @@ static const char *device_name(SDL_Renderer *r) {
     SDL_GPUDevice *device = SDL_GetGPURendererDevice(r);
     return SDL_GetGPUDeviceDriver(device);
 }
+static double voa_display_scale(SDL_Window *w){return SDL_GetWindowDisplayScale(w);}
 static int window_refresh(SDL_Window *w) {
     const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(w));
     return mode ? (int)(mode->refresh_rate + 0.5f) : 0;
@@ -98,9 +99,10 @@ static int wait_pointer(int *x, int *y, uint32_t *ticks, int timeout) {
         return 5;
     }
 }
-static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *text, int timeout) {
+static int wait_control_wake(double *x, double *y, int *key, int *mod, int *repeat, char *text, int timeout, uint32_t wake) {
     SDL_Event e;
     if (!SDL_WaitEventTimeout(&e, timeout)) return 0;
+    if (wake && e.type == wake) return 9;
     switch (e.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -108,12 +110,12 @@ static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *t
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return 3;
-        *x = (int)e.button.x;
-        *y = (int)e.button.y;
+        *x = e.button.x;
+        *y = e.button.y;
         return e.button.down ? 7 : 2;
     case SDL_EVENT_MOUSE_MOTION:
-        *x = (int)e.motion.x;
-        *y = (int)e.motion.y;
+        *x = e.motion.x;
+        *y = e.motion.y;
         return 6;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         return 8;
@@ -129,10 +131,16 @@ static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *t
         return 3;
     }
 }
-static int wait_board(int *x, int *y, int *key, char *text, int timeout) {
+static int wait_control(int *x, int *y, int *key, int *mod, int *repeat, char *text, int timeout) {
+    double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0);*x=(int)px;*y=(int)py;return kind;
+}
+static int wait_board_wake(double *x, double *y, int *key, char *text, int timeout, uint32_t wake) {
     int mod, repeat;
-    int kind = wait_control(x, y, key, &mod, &repeat, text, timeout);
-    return kind > 5 ? 3 : kind;
+    int kind = wait_control_wake(x, y, key, &mod, &repeat, text, timeout, wake);
+    return kind == 9 ? 9 : kind > 5 ? 3 : kind;
+}
+static int wait_board(int *x, int *y, int *key, char *text, int timeout) {
+    double px=0,py=0;int kind=wait_board_wake(&px,&py,key,text,timeout,0);*x=(int)px;*y=(int)py;return kind;
 }
 static int wait_event(int *x, int *y, int timeout) {
     uint32_t ticks;

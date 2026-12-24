@@ -11,34 +11,45 @@ import (
 	"github.com/Maxiviper117/voa/internal/icons"
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
 
 const atlasSize = 1024
 
+var fontGeneration atomic.Uint64
+
 type atlasKey struct {
 	kind, name string
-	size       int
+	size       float64
 	bold, mono bool
 	glyph      uint32
+	face       uint32
+	phase      uint8
 }
 type atlasEntry struct{ x, y, w, h, left, top int }
 type fontKey struct {
-	size       int
-	bold, mono bool
+	size               float64
+	bold, mono         bool
+	family, variations string
 }
 type fontRunKey struct {
 	font fontKey
 	text string
 }
 type glyphItem struct {
-	id   uint32
-	x, y float64
+	id      uint32
+	x, y    float64
+	face    uint32
+	cluster int
+	advance float64
 }
 type glyphRun struct {
-	glyphs                []glyphItem
-	width, baselineOffset float64
+	glyphs                        []glyphItem
+	width, baselineOffset, height float64
+	complex                       bool
+	resolvedFont                  fontKey
 }
 
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
@@ -52,27 +63,33 @@ type AtlasStats struct {
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
-	gpu                           motionGPU
-	blend                         blendRenderer
-	solidRanges, texturedRanges   map[*Node]vertexSpan
-	motionSolid, motionText       []C.GPUVertex
-	w                             *Window
-	tex                           *C.SDL_Texture
-	entries                       map[atlasKey]atlasEntry
-	fonts                         map[fontKey]*C.cairo_scaled_font_t
-	runs                          map[fontRunKey]glyphRun
-	x, y, row                     int
-	ready                         bool
-	solid, textured               []C.GPUVertex
-	solidIndices, texturedIndices []C.int
-	lastText                      []C.GPUVertex
-	lastIndices                   []C.int
-	stats                         AtlasStats
+	fontEpoch                                 uint64
+	expDamage                                 experimentalDamage
+	expFixedPatch                             bool
+	expSolidScratch, expTextScratch           []C.GPUVertex
+	expSolidIndexScratch, expTextIndexScratch []C.int
+	gpu                                       motionGPU
+	blend                                     blendRenderer
+	solidRanges, texturedRanges               map[*Node]vertexSpan
+	motionSolid, motionText                   []C.GPUVertex
+	w                                         *Window
+	tex                                       *C.SDL_Texture
+	entries                                   map[atlasKey]atlasEntry
+	fonts                                     map[fontKey]*C.cairo_scaled_font_t
+	runs                                      map[fontRunKey]glyphRun
+	complexText                               complexTextShaper
+	x, y, row                                 int
+	ready                                     bool
+	solid, textured                           []C.GPUVertex
+	solidIndices, texturedIndices             []C.int
+	lastText                                  []C.GPUVertex
+	lastIndices                               []C.int
+	stats                                     AtlasStats
 }
 
 // NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
-	a := &AtlasRenderer{w: w, entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
+	a := &AtlasRenderer{w: w, fontEpoch: fontGeneration.Add(1), entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
 	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
 	if a.tex == nil {
 		return nil, sdlError("create atlas")
@@ -86,8 +103,11 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 
 // Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
+	a.fontEpoch = 0
+	a.expDamage.close()
 	a.blend.close()
 	a.gpu.close()
+	a.complexText.close()
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
 	}
@@ -106,17 +126,31 @@ func (a *AtlasRenderer) font(k fontKey) *C.cairo_scaled_font_t {
 		return f
 	}
 	C.select_font(a.w.c, C.bool(k.mono), C.bool(k.bold))
+	C.set_text_font_options(a.w.c)
 	C.cairo_set_font_size(a.w.c, C.double(k.size))
 	f := C.cairo_scaled_font_reference(C.cairo_get_scaled_font(a.w.c))
 	a.fonts[k] = f
 	return f
 }
 func (a *AtlasRenderer) shape(k fontKey, text string) (glyphRun, error) {
+	var err error
+	k, err = a.opticalFontKey(k)
+	if err != nil {
+		return glyphRun{}, err
+	}
 	key := fontRunKey{k, text}
 	if run, ok := a.runs[key]; ok {
 		return run, nil
 	}
 	a.stats.ShapeMisses++
+	if k.complexFont() || needsComplexText(text) {
+		out, err := a.shapeComplex(k, text)
+		if err != nil {
+			return glyphRun{}, err
+		}
+		a.cacheRun(key, out)
+		return out, nil
+	}
 	f := a.font(k)
 	str := C.CString(text)
 	defer C.free(unsafe.Pointer(str))
@@ -129,20 +163,38 @@ func (a *AtlasRenderer) shape(k fontKey, text string) (glyphRun, error) {
 	defer C.free(unsafe.Pointer(result))
 	var ext C.FontExtents
 	C.cairo_scaled_font_extents(f, &ext)
-	out := glyphRun{width: float64(width), baselineOffset: float64(ext.ascent-ext.descent) / 2}
+	out := glyphRun{width: float64(width), baselineOffset: float64(ext.ascent-ext.descent) / 2, height: float64(ext.ascent + ext.descent)}
 	for _, g := range unsafe.Slice(result, int(n)) {
-		out.glyphs = append(out.glyphs, glyphItem{uint32(g.glyph), float64(g.x), float64(g.y)})
+		if g.glyph == 0 {
+			// Fall back by itemizing rather than painting misleading missing glyph boxes.
+			out, err := a.shapeComplex(k, text)
+			if err != nil {
+				return glyphRun{}, err
+			}
+			a.cacheRun(key, out)
+			return out, nil
+		}
+		out.glyphs = append(out.glyphs, glyphItem{id: uint32(g.glyph), x: float64(g.x), y: float64(g.y), cluster: int(g.cluster), advance: float64(g.advance)})
+	}
+	a.cacheRun(key, out)
+	return out, nil
+}
+
+const maxCachedRunBytes = 4096
+
+func (a *AtlasRenderer) cacheRun(key fontRunKey, out glyphRun) {
+	if len(key.text) > maxCachedRunBytes {
+		return
 	}
 	if len(a.runs) >= 512 {
 		a.runs = map[fontRunKey]glyphRun{}
 	}
 	a.runs[key] = out
-	return out, nil
 }
 
 // GlyphCount shapes text at the requested size and counts output glyphs.
 func (a *AtlasRenderer) GlyphCount(text string, size int) (int, error) {
-	r, e := a.shape(fontKey{size, false, false}, text)
+	r, e := a.shape(fontKey{size: float64(size)}, text)
 	return len(r.glyphs), e
 }
 func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
@@ -165,7 +217,7 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 			return atlasEntry{}, fmt.Errorf("icon rasterization failed: %s", k.name)
 		}
 	} else {
-		m = C.raster_glyph(a.font(fontKey{k.size, k.bold, k.mono}), C.ulong(k.glyph))
+		m = C.raster_glyph_phase(a.fontForGlyph(fontKey{size: float64(k.size), bold: k.bold, mono: k.mono}, k.face), C.ulong(k.glyph), C.int(k.phase))
 	}
 	if m.pixels != nil {
 		defer C.free(unsafe.Pointer(m.pixels))
@@ -354,7 +406,12 @@ func (a *AtlasRenderer) border(b Rect, radius, width float64, stroke, background
 
 func (a *AtlasRenderer) shapes(n *Node) {
 	start, indexStart := len(a.solid), len(a.solidIndices)
-	defer func() { a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)} }()
+	defer func() {
+		if a.expFixedPatch && n.Kind == "input" && n.Caret >= 0 && len(a.solid) > start {
+			a.solid, a.solidIndices = experimentReserve(a.solid, a.solidIndices, start, 16, 48)
+		}
+		a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)}
+	}()
 	b, s := n.Bounds, n.Style
 	if rw := s.RingWidth; rw > 0 {
 		a.border(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, rw, s.RingColor, 0)
@@ -369,12 +426,11 @@ func (a *AtlasRenderer) shapes(n *Node) {
 		a.fill(b, s.Radius, s.BG)
 	}
 	if n.Kind == "input" && n.Caret >= 0 {
-		rr := []rune(n.Label)
-		end := min(n.Caret, len(rr))
-		run, err := a.shape(fontKey{int(s.Size), s.Bold, s.Mono}, string(rr[:end]))
+		run, err := a.shape(fontKeyFor(s), n.Label)
 		if err == nil {
-			cx := min(b.X+b.W-3, b.X+s.PX+run.width+1)
-			a.fill(Rect{X: cx, Y: b.Y + 9, W: 1.5, H: max(0, b.H-18)}, 0, namedColor("indigo-300"))
+			f := a.w.Metrics().Scale
+			cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.Caret)+f)
+			a.fill(Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
 		}
 	}
 
@@ -403,19 +459,24 @@ func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 }
 func (a *AtlasRenderer) contents(n *Node) error {
 	start, indexStart := len(a.textured), len(a.texturedIndices)
-	defer func() { a.texturedRanges[n] = vertexSpan{start, len(a.textured), indexStart, len(a.texturedIndices)} }()
+	defer func() {
+		if a.expFixedPatch && n.Kind == "input" && n.Caret >= 0 {
+			a.textured, a.texturedIndices = experimentReserve(a.textured, a.texturedIndices, start, 64, 96)
+		}
+		a.texturedRanges[n] = vertexSpan{start, len(a.textured), indexStart, len(a.texturedIndices)}
+	}()
 	s, b := n.Style, n.Bounds
 	if n.Kind == "icon" {
 		size := int(min(b.W, b.H))
 		if size > 0 {
-			e, err := a.get(atlasKey{kind: "icon", name: n.Label, size: size})
+			e, err := a.get(atlasKey{kind: "icon", name: n.Label, size: float64(size)})
 			if err != nil {
 				return err
 			}
 			a.quad(e, b.X+(b.W-float64(size))/2, b.Y+(b.H-float64(size))/2, s.FG, b)
 		}
 	} else if n.Kind != "box" && n.Label != "" {
-		k := fontKey{int(s.Size), s.Bold, s.Mono}
+		k := fontKeyFor(s)
 		run, err := a.shape(k, n.Label)
 		if err != nil {
 			return err
@@ -425,12 +486,15 @@ func (a *AtlasRenderer) contents(n *Node) error {
 			x = b.X + (b.W-run.width)/2
 		}
 		base := b.Y + b.H/2 + run.baselineOffset
+		clip := textPixelClip(b)
+		textClip := Rect{X: float64(clip.Min.X), Y: float64(clip.Min.Y), W: float64(clip.Dx()), H: float64(clip.Dy())}
 		for _, g := range run.glyphs {
-			e, err := a.get(atlasKey{kind: "glyph", size: k.size, bold: k.bold, mono: k.mono, glyph: g.id})
+			key, gx, gy := glyphPosition(k, g, x, base)
+			e, err := a.get(key)
 			if err != nil {
 				return err
 			}
-			a.quad(e, x+g.x+float64(e.left), base+g.y+float64(e.top), s.FG, b)
+			a.quad(e, float64(gx+e.left), float64(gy+e.top), s.FG, textClip)
 		}
 	}
 	for _, c := range n.Children {
@@ -443,11 +507,12 @@ func (a *AtlasRenderer) contents(n *Node) error {
 func (a *AtlasRenderer) measure(n *Node) error {
 	if n.Kind != "box" && n.Kind != "icon" && n.Label != "" {
 		s := n.Style
-		run, err := a.shape(fontKey{int(s.Size), s.Bold, s.Mono}, n.Label)
+		run, err := a.shape(fontKeyFor(s), n.Label)
 		if err != nil {
 			return err
 		}
-		n.MeasuredWidth = math.Ceil(run.width) + 3
+		n.MeasuredWidth = math.Ceil(run.width) + 3*a.w.Metrics().Scale
+		n.MeasuredHeight = math.Ceil(run.height)
 	}
 	for _, child := range n.Children {
 		if err := a.measure(child); err != nil {
@@ -489,6 +554,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 }
 
 func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (AtlasStats, error) {
+	defer a.withScaledStyles(root)()
 	a.stats = AtlasStats{}
 	if layout || !a.ready {
 		a.gpu.invalidate()

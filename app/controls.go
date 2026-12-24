@@ -73,6 +73,6 @@ func walk(n *ui.Node, f func(*ui.Node)) {
 
 func controlEvent(r *engine.Renderer, input ui.ControlInput) transport.Event {
 	frame := &scene.ControlFrame{Input: input}
-	walk(r.Tree.Root, func(n *ui.Node) { frame.Bounds = append(frame.Bounds, n.Bounds) })
+	walk(r.Tree.Root, func(n *ui.Node) { frame.Bounds = append(frame.Bounds, r.Window.Metrics().LogicalRect(n.Bounds)) })
 	return transport.Event{Revision: r.Displayed.Revision, Control: frame}
 }

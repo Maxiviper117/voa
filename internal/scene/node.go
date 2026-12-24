@@ -10,16 +10,17 @@ type Rect = layout.Rect
 
 // Node is a retained element with layout, styling, children and optional interaction.
 type Node struct {
-	Label, Class  string
-	Style         style.Style
-	Children      []*Node
-	Bounds        Rect
-	Action        func()
-	Kind          string
-	Bound         bool
-	Caret         int
-	MeasuredWidth float64
-	Absolute      *Rect // renderer-local anchored overlay geometry
+	Label, Class   string
+	Style          style.Style
+	Children       []*Node
+	Bounds         Rect
+	Action         func()
+	Kind           string
+	Bound          bool
+	Caret          int
+	MeasuredWidth  float64
+	MeasuredHeight float64
+	Absolute       *Rect // renderer-local anchored overlay geometry
 }
 
 // MakeNode constructs an element and resolves its utility classes.
@@ -48,13 +49,14 @@ func Button(label, class string, action func()) *Node {
 func (n *Node) IsButton() bool { return n.Kind == "button" }
 
 var nodeLayout = layout.Access[*Node]{
-	Style:         func(n *Node) style.Style { return n.Style },
-	Kind:          func(n *Node) string { return n.Kind },
-	Label:         func(n *Node) string { return n.Label },
-	MeasuredWidth: func(n *Node) float64 { return n.MeasuredWidth },
-	Children:      func(n *Node) []*Node { return n.Children },
-	Absolute:      func(n *Node) *Rect { return n.Absolute },
-	SetBounds:     func(n *Node, r Rect) { n.Bounds = r },
+	Style:          func(n *Node) style.Style { return n.Style },
+	Kind:           func(n *Node) string { return n.Kind },
+	Label:          func(n *Node) string { return n.Label },
+	MeasuredWidth:  func(n *Node) float64 { return n.MeasuredWidth },
+	MeasuredHeight: func(n *Node) float64 { return n.MeasuredHeight },
+	Children:       func(n *Node) []*Node { return n.Children },
+	Absolute:       func(n *Node) *Rect { return n.Absolute },
+	SetBounds:      func(n *Node, r Rect) { n.Bounds = r },
 }
 
 // Preferred returns the width and height requested by the subtree.

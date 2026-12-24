@@ -80,3 +80,36 @@ func TestReducedMotionAndFlip(t *testing.T) {
 		t.Fatal("FLIP jumps")
 	}
 }
+
+func TestFrameDemandSleepsForFutureCues(t *testing.T) {
+	e := New()
+	track := e.Track(0)
+	track.Timeline(Cue{After: 50 * time.Millisecond, Target: 1})
+	if !e.Active() {
+		t.Fatal("scheduled cue lost")
+	}
+	if due, delay := e.FrameDemand(0); due || delay != 50*time.Millisecond {
+		t.Fatal(due, delay)
+	}
+	if due, delay := e.FrameDemand(49 * time.Millisecond); due || delay != time.Millisecond {
+		t.Fatal(due, delay)
+	}
+	if due, delay := e.FrameDemand(50 * time.Millisecond); !due || delay != 0 {
+		t.Fatal(due, delay)
+	}
+	e.AdvanceTo(50 * time.Millisecond)
+	if track.Value() != 1 {
+		t.Fatal(track.Value())
+	}
+	if due, delay := e.FrameDemand(50 * time.Millisecond); due || delay >= 0 {
+		t.Fatal(due, delay)
+	}
+	track.Tween(2, 25*time.Millisecond, Linear)
+	if due, _ := e.FrameDemand(51 * time.Millisecond); !due {
+		t.Fatal("active tween must redraw")
+	}
+	e.AdvanceTo(75 * time.Millisecond)
+	if due, delay := e.FrameDemand(75 * time.Millisecond); due || delay >= 0 || track.Value() != 2 {
+		t.Fatal(due, delay, track.Value())
+	}
+}

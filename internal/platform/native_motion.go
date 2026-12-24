@@ -18,6 +18,9 @@ import (
 type LayerPose struct {
 	Node                        *Node
 	X, Y, Scale, Angle, Opacity float64
+	// Logical translates X/Y from DIPs at frame preparation; legacy
+	// low-level fixtures can keep physical-pixel translations.
+	Logical bool
 }
 type vertexSpan struct{ start, end, indexStart, indexEnd int }
 
@@ -62,6 +65,22 @@ func (start motionClock) elapsed() time.Duration {
 // motionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
 func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats, error) {
+	// Resolve after checkDrawable, so monitor changes cannot reuse offsets
+	// in the old pixel space for newly rebuilt physical geometry.
+	if f := a.w.Metrics().Scale; f != 1 {
+		poses = append([]LayerPose(nil), poses...)
+		for i := range poses {
+			if poses[i].Logical {
+				poses[i].X *= f
+				poses[i].Y *= f
+			}
+		}
+	}
+	if a.expDamage.usable(poses) {
+		return a.experimentalDamageFrame(poses, shot)
+	}
+	a.expDamage.invalidate()
+
 	st := AtlasStats{}
 	if !a.ready {
 		return st, fmt.Errorf("prepare a scene first")
@@ -166,6 +185,9 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 
 // prepareMotionScene caches the base geometry used by subsequent motion frames.
 func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
+	defer a.withScaledStyles(root)()
+	a.expDamage.prepare(root)
+
 	a.gpu.invalidate()
 	a.stats = AtlasStats{}
 	t := time.Now()

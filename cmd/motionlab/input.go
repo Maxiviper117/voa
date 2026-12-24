@@ -51,7 +51,7 @@ func (l *lab) target(s pointerSample) targetedSample {
 		if t.target.Kind == dragKey {
 			// Use the last displayed position, even if the spring is now farther along.
 			x, _, _ := l.Displayed.Point(0, dragKey)
-			b := l.Tree.Nodes[dragKey].Bounds
+			b := l.Window.Metrics().LogicalRect(l.Tree.Nodes[dragKey].Bounds)
 			t.offset = x - b.X - b.W/2
 		}
 	}

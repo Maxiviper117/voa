@@ -6,6 +6,7 @@ typedef struct SDL_Texture SDL_Texture;
 typedef union { uint32_t type; unsigned char padding[56]; uint64_t align; } SDL_Event;
 typedef struct { uint32_t type,timestamp,windowID,which; uint8_t button,state,clicks,padding1; int32_t x,y; } MouseButton;
 int SDL_Init(uint32_t);
+int SDL_SetHint(const char*,const char*);
 void SDL_Quit(void);
 const char* SDL_GetError(void);
 SDL_Window* SDL_CreateWindow(const char*,int,int,int,int,uint32_t);
@@ -21,6 +22,7 @@ int SDL_RenderReadPixels(SDL_Renderer*,const void*,uint32_t,void*,int);
 void SDL_RenderPresent(SDL_Renderer*);
 int SDL_PollEvent(SDL_Event*);
 int SDL_PushEvent(SDL_Event*);
+uint32_t SDL_RegisterEvents(int);
 int SDL_WaitEventTimeout(SDL_Event*,int);
 uint32_t SDL_GetWindowID(SDL_Window*);
 typedef struct { uint32_t format; int w,h,refresh_rate; void*driverdata; } SDL_DisplayMode;
@@ -65,21 +67,26 @@ static int push_text(SDL_Window*w,const char*text){
 static int push_key(SDL_Window*w,int key){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
-static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
+static int wait_control_wake(double*x,double*y,int*key,int*mod,int*repeat,char*text,int timeout,uint32_t wake){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
+ if(wake && e.type==wake)return 9;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
- if(e.type==0x400){memcpy(x,e.padding+20,4);memcpy(y,e.padding+24,4);return 6;}
+ if(e.type==0x400){int a,b;memcpy(&a,e.padding+20,4);memcpy(&b,e.padding+24,4);*x=a;*y=b;return 6;}
  if(e.type==0x401||e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return e.type==0x401?7:2;}}
  if(e.type==0x200 && e.padding[12]==13)return 8;
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
  if(e.type==0x300){KeyEvent b;memcpy(&b,&e,sizeof(b));*key=b.keycode;*mod=b.mod;*repeat=b.repeat;return 5;}
  return 3;
 }
+static int wait_control(int*x,int*y,int*key,int*mod,int*repeat,char*text,int timeout){
+ double px=0,py=0;int kind=wait_control_wake(&px,&py,key,mod,repeat,text,timeout,0); *x=(int)px;*y=(int)py;return kind;
+}
 static int push_control_key(SDL_Window*w,int key,int mod,int repeat){
  SDL_Event e;memset(&e,0,sizeof(e));KeyEvent b;memset(&b,0,sizeof(b));b.type=0x300;b.windowID=SDL_GetWindowID(w);b.state=1;b.keycode=key;b.mod=mod;b.repeat=repeat;memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
-static int wait_board(int*x,int*y,int*key,char*text,int timeout){
+static int wait_board_wake(double*x,double*y,int*key,char*text,int timeout,uint32_t wake){
  SDL_Event e;if(!SDL_WaitEventTimeout(&e,timeout))return 0;
+ if(wake && e.type==wake)return 9;
  if(e.type==0x100 || (e.type==0x200 && e.padding[12]==14))return 1;
  if(e.type==0x402){MouseButton b;memcpy(&b,&e,sizeof(b));if(b.button==1){*x=b.x;*y=b.y;return 2;}}
  if(e.type==0x303){TextEvent b;memcpy(&b,&e,sizeof(b));memcpy(text,b.text,32);text[31]=0;return 4;}
@@ -87,6 +94,9 @@ static int wait_board(int*x,int*y,int*key,char*text,int timeout){
  return 3;
 }
 
+static int wait_board(int*x,int*y,int*key,char*text,int timeout){
+ double px=0,py=0;int kind=wait_board_wake(&px,&py,key,text,timeout,0); *x=(int)px;*y=(int)py;return kind;
+}
 
 typedef struct {float x,y;} FPoint;
 typedef struct {uint8_t r,g,b,a;} VertexColor;
@@ -117,9 +127,17 @@ void SDL_PumpEvents(void);
 
 typedef uint8_t ColorChannel;
 enum { channelMax = 255 };
-static int voa_init(void){return SDL_Init(0x20);}
+static int voa_init(void){
+#ifdef _WIN32
+ SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS","permonitorv2");
+ SDL_SetHint("SDL_WINDOWS_DPI_SCALING","1");
+#endif
+ return SDL_Init(0x20);
+}
+// Legacy SDL2 derives scale from the verified output/window size ratio.
+static double voa_display_scale(SDL_Window *w){(void)w;return 0;}
 static SDL_Window *voa_window(const char *title,int w,int h){
- return SDL_CreateWindow(title,0x2fff0000,0x2fff0000,w,h,4|32);
+ return SDL_CreateWindow(title,0x2fff0000,0x2fff0000,w,h,4|32|0x2000);
 }
 static SDL_Renderer *voa_renderer(SDL_Window *window,int accel){
  return SDL_CreateRenderer(window,-1,accel?2:1);

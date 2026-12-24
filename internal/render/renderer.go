@@ -69,6 +69,9 @@ type Renderer struct {
 
 // NewRenderer binds a window and atlas to a render-thread scene consumer.
 func NewRenderer(w *platform.Window, a *platform.AtlasRenderer) *Renderer {
+	if w != nil {
+		w.UseLogicalInput()
+	}
 	return &Renderer{Window: w, Atlas: a, Engine: motion.New(), motions: map[string]Layer{}}
 }
 
@@ -80,6 +83,10 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	if r.Current.Revision > 0 && s.Revision > r.Current.Revision+1 {
 		r.Skipped += int(s.Revision - r.Current.Revision - 1)
 	}
+	if err := r.Atlas.SyncDrawable(); err != nil {
+		return err
+	}
+	oldMetrics := r.Window.Metrics()
 	type old struct {
 		base, visual scene.Rect
 		vx, vy       float64
@@ -89,7 +96,7 @@ func (r *Renderer) Apply(s scene.Scene) error {
 		for _, key := range r.Tree.Rows {
 			n := r.Tree.Nodes[key]
 			m := r.motions[key]
-			b := n.Bounds
+			b := oldMetrics.LogicalRect(n.Bounds)
 			before[key] = old{b, scene.Rect{X: b.X + m.X.Value(), Y: b.Y + m.Y.Value(), W: b.W, H: b.H}, m.X.Velocity(), m.Y.Velocity()}
 		}
 	}
@@ -97,7 +104,8 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	if e != nil {
 		return e
 	}
-	if r.Window.Width != s.Width || r.Window.Height != s.Height {
+	logicalW, logicalH := r.Window.Metrics().LogicalSize()
+	if logicalW != s.Width || logicalH != s.Height {
 		if e = r.Atlas.RecreateDrawable(s.Width, s.Height); e != nil {
 			return e
 		}
@@ -109,6 +117,7 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	}
 	r.preparedBytes += stats.UploadBytes
 	r.cpuAtlasBytes += stats.CPUAtlasBytes
+	metrics := r.Window.Metrics()
 	live := map[string]bool{}
 	for _, key := range next.Rows {
 		live[key] = true
@@ -123,9 +132,10 @@ func (r *Renderer) Apply(s scene.Scene) error {
 				return fmt.Errorf("retained key rebuilt: %s", key)
 			}
 			r.Reused++
-			if b.base.X != n.Bounds.X || b.base.Y != n.Bounds.Y {
-				m.X.Drag(b.visual.X-n.Bounds.X, b.vx)
-				m.Y.Drag(b.visual.Y-n.Bounds.Y, b.vy)
+			base := metrics.LogicalRect(n.Bounds)
+			if b.base.X != base.X || b.base.Y != base.Y {
+				m.X.Drag(b.visual.X-base.X, b.vx)
+				m.Y.Drag(b.visual.Y-base.Y, b.vy)
 				m.X.To(0, motion.DefaultSpring)
 				m.Y.To(0, motion.DefaultSpring)
 			}
@@ -167,7 +177,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		if alpha := r.Tree.Bindings[key].Opacity; alpha > 0 {
 			opacity *= alpha
 		}
-		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity})
+		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity, Logical: true})
 	}
 	st, e := r.Atlas.MotionFrame(poses, shot)
 	if e != nil {
@@ -175,6 +185,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	}
 	// Publish hit geometry only after successful native presentation. Captured pointer
 	// positions resolve using the same transforms and z-order as the last frame.
+	metrics := r.Window.Metrics()
 	p := Presented{Revision: r.Current.Revision, Focus: r.Current.Focus, FocusToken: r.Current.FocusToken}
 	rowFor := func(key string) string {
 		for _, row := range r.Tree.Rows {
@@ -186,14 +197,14 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 	}
 	for key, b := range r.Tree.Bindings {
 		if b.Action != "" && rowFor(key) == "" {
-			p.hits = append(p.hits, hit{r.Tree.Nodes[key].Bounds, b})
+			p.hits = append(p.hits, hit{metrics.LogicalRect(r.Tree.Nodes[key].Bounds), b})
 		}
 	}
 	for _, row := range r.Tree.Rows {
 		m := r.motions[row]
 		for key, b := range r.Tree.Bindings {
 			if b.Action != "" && rowFor(key) == row {
-				rect := m.bounds(r.Tree.Nodes[key].Bounds, r.Tree.Nodes[row].Bounds)
+				rect := m.bounds(metrics.LogicalRect(r.Tree.Nodes[key].Bounds), metrics.LogicalRect(r.Tree.Nodes[row].Bounds))
 				p.hits = append(p.hits, hit{rect, b})
 			}
 		}
@@ -261,7 +272,7 @@ func (p Presented) Point(id int, action string) (float64, float64, bool) {
 func (r *Renderer) Position(id int) float64 {
 	for _, key := range r.Tree.Rows {
 		if r.Tree.Bindings[key].Target.ID == id {
-			return r.Tree.Nodes[key].Bounds.Y + r.motions[key].Y.Value()
+			return r.Window.Metrics().LogicalRect(r.Tree.Nodes[key].Bounds).Y + r.motions[key].Y.Value()
 		}
 	}
 	return math.NaN()
