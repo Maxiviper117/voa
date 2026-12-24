@@ -1,0 +1,98 @@
+#version 430 core
+// Native adaptive path subdivision. Each invocation owns a path's edge slice.
+layout(local_size_x=32) in;
+struct Command { dvec2 a,b,c; uvec4 meta; };
+struct Draw { uvec4 meta; ivec4 bounds; uvec4 rowMeta; };
+layout(std430,binding=0) readonly buffer Commands { Command cmds[]; };
+layout(std430,binding=1) readonly buffer Draws { Draw draws[]; };
+layout(std430,binding=2) writeonly buffer Edges { dvec4 edges[]; };
+layout(std430,binding=3) writeonly buffer Counts { uint counts[]; };
+layout(std430,binding=6) buffer Status { uint overflow; };
+uniform uint drawCount,maxEdges;
+
+bool flatEnough(dvec2 a,dvec2 b,dvec2 c) {
+    precise dvec2 v=c-a;
+    precise double d=v.x*v.x+v.y*v.y;
+    precise dvec2 w=b-a;
+    if(d==0.0) {
+        // Match the CPU scaled-hypot operation order for closed/degenerate
+        // chord endpoint equality rather than comparing squared distance.
+        precise double big=max(abs(w.x),abs(w.y));
+        precise double small=min(abs(w.x),abs(w.y));
+        if(big==0.0) return true;
+        precise double ratio=small/big;
+        precise double hyp=big*sqrt(1.0+ratio*ratio);
+        return hyp<=0.0625;
+    }
+    precise double q=w.x*v.x+w.y*v.y;
+    if(q<0.0 || q>d) return false;
+    precise double cr=w.x*v.y-w.y*v.x;
+    return cr*cr <= d*0.00390625;
+}
+dvec2 mid(dvec2 a,dvec2 b) {
+    precise dvec2 result=(a+b)*0.5;
+    return result;
+}
+void emitEdge(uint id, inout uint n,dvec2 a,dvec2 b) {
+    if(any(notEqual(a,b))) {
+        if(n<maxEdges) { edges[id*maxEdges+n]=dvec4(a,b); n++; }
+        else atomicOr(overflow,1u);
+    }
+}
+
+void main() {
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=drawCount) return;
+    Draw draw=draws[id];
+    uint n=0;
+    dvec2 current=dvec2(0.0),start=dvec2(0.0);
+    bool opened=false;
+    // Iterative depth-first subdivision. Max stack depth is 17.
+    dvec2 sa[17],sb[17],sc[17],sd[17];
+    int depth[17];
+    for(uint j=0u;j<draw.meta.y;j++) {
+        Command cmd=cmds[draw.meta.x+j];
+        uint verb=cmd.meta.x;
+        if(verb==0u) {
+            if(opened) emitEdge(id,n,current,start);
+            current=cmd.a;
+            start=current;
+            opened=true;
+        } else if(verb==1u) {
+            emitEdge(id,n,current,cmd.a);
+            current=cmd.a;
+        } else if(verb==4u) {
+            if(opened) emitEdge(id,n,current,start);
+            current=start;
+            opened=false;
+        } else {
+            bool quad=verb==2u;
+            sa[0]=current; sb[0]=cmd.a; sc[0]=cmd.b; sd[0]=cmd.c;
+            depth[0]=0;
+            int top=1;
+            while(top>0) {
+                --top;
+                dvec2 a=sa[top],b=sb[top],c=sc[top],d=sd[top];
+                int dep=depth[top];
+                if(dep>=16 || (quad?flatEnough(a,b,c):(flatEnough(a,b,d)&&flatEnough(a,c,d)))) {
+                    dvec2 end=quad?c:d;
+                    emitEdge(id,n,current,end);
+                    current=end;
+                } else {
+                    dvec2 ab=mid(a,b),bc=mid(b,c),abc=mid(ab,bc);
+                    if(quad) {
+                        sa[top]=abc; sb[top]=bc; sc[top]=c; depth[top]=dep+1; top++;
+                        sa[top]=a; sb[top]=ab; sc[top]=abc; depth[top]=dep+1; top++;
+                    } else {
+                        dvec2 cd=mid(c,d),bcd=mid(bc,cd),m=mid(abc,bcd);
+                        sa[top]=m; sb[top]=bcd; sc[top]=cd; sd[top]=d; depth[top]=dep+1; top++;
+                        sa[top]=a; sb[top]=ab; sc[top]=abc; sd[top]=m; depth[top]=dep+1; top++;
+                    }
+                }
+                if(n==maxEdges && top>0) { atomicOr(overflow,1u); break; }
+            }
+        }
+    }
+    if(opened) emitEdge(id,n,current,start);
+    counts[id]=n;
+}

@@ -1,0 +1,72 @@
+#version 430 core
+// One 8x8 workgroup owns a tile. All 64 invocations compute its 64 subrows
+// independently, sharing crossings across the eight pixels of each row.
+layout(local_size_x=8,local_size_y=8) in;
+struct Draw { uvec4 meta; ivec4 bounds; uvec4 rowMeta; };
+layout(std430,binding=1) readonly buffer Draws { Draw draws[]; };
+layout(std430,binding=7) readonly buffer Rows { uvec2 rows[]; };
+layout(std430,binding=0) readonly buffer Crosses { ivec2 crosses[]; };
+layout(std430,binding=4) readonly buffer Tiles { uvec2 tiles[]; };
+layout(std430,binding=5) readonly buffer Indices { uint indices[]; };
+layout(binding=0,r32ui) uniform writeonly uimage2D target;
+uniform uint background;
+uniform ivec2 size;
+
+// Transposed memory layout: neighboring invocations touch neighboring slots.
+shared uint coverageRows[512];
+
+void scanRow(uint id,ivec2 origin,uint row,uint rule) {
+    for(uint px=0u;px<8u;px++) coverageRows[px*64u+row]=0u;
+    Draw draw=draws[id];
+    int sampleRow=(origin.y-draw.bounds.y)*8+int(row);
+    if(sampleRow<0 || sampleRow>=int(draw.rowMeta.y)) return;
+    uvec2 bin=rows[draw.rowMeta.x+uint(sampleRow)];
+    int wind=0,prev=0;
+    for(uint i=bin.x;i<bin.x+bin.y;i++) {
+        ivec2 crossing=crosses[i];
+        int k=clamp(crossing.x-origin.x*8,0,64);
+        bool inside=rule==1u ? (wind&1)!=0 : wind!=0;
+        if(inside && k>prev) {
+            // Count exact sample-center overlap over each intersected pixel.
+            // A fully covered interior pixel gets 8 samples in one addition.
+            int first=prev/8,last=(k-1)/8;
+            for(int px=first;px<=last;px++) {
+                int m=min(k,(px+1)*8)-max(prev,px*8);
+                coverageRows[uint(px)*64u+row]+=uint(m);
+            }
+        }
+        wind+=crossing.y;
+        prev=k;
+    }
+
+}
+uvec3 rgb(uint v) { return uvec3((v>>16u)&255u,(v>>8u)&255u,v&255u); }
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 origin=ivec2(gl_WorkGroupID.xy)*8;
+    uvec2 local=gl_LocalInvocationID.xy;
+    uint row=gl_LocalInvocationIndex;
+    uint cols=uint((size.x+7)/8);
+    uvec2 tile=tiles[gl_WorkGroupID.y*cols+gl_WorkGroupID.x];
+    bool onScreen=all(lessThan(p,size));
+    uvec3 dst=rgb(background);
+    for(uint j=0;j<tile.y;j++) {
+        uint id=indices[tile.x+j];
+        Draw draw=draws[id];
+        scanRow(id,origin,row,draw.meta.z&255u);
+        barrier();
+        if(onScreen && all(greaterThanEqual(p,draw.bounds.xy))&&all(lessThan(p,draw.bounds.zw))) {
+            uint sum=0u;
+            for(uint sy=0u;sy<8u;sy++) sum+=coverageRows[local.x*64u+local.y*8u+sy];
+            uint a=(sum*255u+32u)/64u;
+            a=(a*(draw.meta.z>>8u)+127u)/255u;
+            if(a!=0u) dst=(rgb(draw.meta.w)*a+dst*(255u-a)+127u)/255u;
+        }
+        // No invocation can overwrite a coverage row needed by another pixel.
+        barrier();
+    }
+    if(onScreen) {
+        uint v=0xff000000u|(dst.r<<16u)|(dst.g<<8u)|dst.b;
+        imageStore(target,p,uvec4(v,0,0,0));
+    }
+}

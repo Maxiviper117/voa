@@ -1,0 +1,71 @@
+#version 430 core
+// Compute intersection bins once per shape subscanline. Store only quantized
+// integer crossings, never an 8-bit mask or framebuffer. Compact writes use an
+// atomic reservation; each row has exactly one writer.
+layout(local_size_x=32) in;
+struct Draw { uvec4 meta; ivec4 bounds; uvec4 rowMeta; };
+layout(std430,binding=1) readonly buffer Draws { Draw draws[]; };
+layout(std430,binding=2) readonly buffer Edges { dvec4 edges[]; };
+layout(std430,binding=3) readonly buffer Counts { uint counts[]; };
+layout(std430,binding=6) buffer Status { uint overflow; uint nextCross; };
+layout(std430,binding=7) writeonly buffer Rows { uvec2 rows[]; };
+layout(std430,binding=0) buffer Crosses { ivec2 crosses[]; };
+uniform uint maxEdges, capacity;
+uniform ivec2 size;
+
+bool crossesY(dvec4 e,double y) { return e.y!=e.w&&y>=min(e.y,e.w)&&y<max(e.y,e.w); }
+void main() {
+    uint id=gl_WorkGroupID.y,row=gl_GlobalInvocationID.x;
+    Draw draw=draws[id];
+    uint rid=draw.rowMeta.x+row;
+    if(row>=draw.rowMeta.y) return;
+    double y=double(draw.bounds.y)+(double(row)+0.5)/8.0;
+    uint begin=id*maxEdges,end=begin+counts[id];
+    uint count=0u;
+    for(uint i=begin;i<end;i++) if(crossesY(edges[i],y)) count++;
+    // Extremely complex rows take the exact CPU fallback instead of
+    // letting a pathological GPU insertion sort monopolize the device.
+    if(count>256u) {
+        atomicOr(overflow,2u);
+        rows[rid]=uvec2(0u);
+        return;
+    }
+    uint base=atomicAdd(nextCross,0u);
+    // Saturating reservation: even rejected frames cannot wrap the allocator
+    // and overwrite another row's crossing records.
+    while(true) {
+        if(base>capacity || count>capacity-base) {
+            atomicOr(overflow,2u);
+            rows[rid]=uvec2(0u);
+            return;
+        }
+        uint old=atomicCompSwap(nextCross,base,base+count);
+        if(old==base) break;
+        base=old;
+    }
+    rows[rid]=uvec2(base,count);
+    uint outIndex=base;
+    for(uint i=begin;i<end;i++) {
+        dvec4 e=edges[i];
+        if(!crossesY(e,y)) continue;
+        precise double dx=e.z-e.x;
+        precise double dy=e.w-e.y;
+        precise double offset=(y-e.y)/dy*dx;
+        precise double x=e.x+offset;
+        int maxSample=size.x*8;
+        precise double estimate=x*8.0-0.5;
+        int q=int(clamp(ceil(estimate),0.0lf,double(maxSample)));
+        while(q>0 && (double(q)-0.5)/8.0>=x) q--;
+        while(q<maxSample && (double(q)+0.5)/8.0<x) q++;
+        // Typical outline rows have two to four crossings. Sort once here,
+        // so all horizontal tiles can accumulate complete intervals.
+        ivec2 hit=ivec2(q,e.w<e.y?-1:1);
+        uint k=outIndex;
+        while(k>base && crosses[k-1u].x>q) {
+            crosses[k]=crosses[k-1u];
+            k--;
+        }
+        crosses[k]=hit;
+        outIndex++;
+    }
+}
