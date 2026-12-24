@@ -1,0 +1,62 @@
+#version 430 core
+// Compute writes the final opaque ARGB pixel directly into a GPU image.
+layout(local_size_x=8,local_size_y=8) in;
+struct Draw { uvec4 meta; ivec4 bounds; uvec4 rowMeta; };
+layout(std430,binding=1) readonly buffer Draws { Draw draws[]; };
+layout(std430,binding=2) readonly buffer Edges { dvec4 edges[]; };
+layout(std430,binding=3) readonly buffer Counts { uint counts[]; };
+layout(std430,binding=4) readonly buffer Tiles { uvec2 tiles[]; };
+layout(std430,binding=5) readonly buffer Indices { uint indices[]; };
+layout(binding=0,r32ui) uniform writeonly uimage2D target;
+uniform uint maxEdges,background;
+uniform ivec2 size;
+
+uint coverage(uint id, ivec2 p, uint rule) {
+    uint count=0;
+    uint begin=id*maxEdges,end=begin+counts[id];
+    for(int sy=0;sy<8;sy++) {
+        int delta[8];
+        for(int k=0;k<8;k++) delta[k]=0;
+        double y=double(p.y)+(double(sy)+0.5)/8.0;
+        for(uint i=begin;i<end;i++) {
+            dvec4 e=edges[i];
+            if(e.y==e.w || y<min(e.y,e.w) || y>=max(e.y,e.w)) continue;
+            precise double dx=e.z-e.x;
+            precise double dy=e.w-e.y;
+            precise double offset=(y-e.y)/dy*dx;
+            precise double x=e.x+offset;
+            // Find the first subsample center at or right of the crossing.
+            // Evaluate correction directly at suspected 1-ULP boundaries.
+            precise double approx=(x-double(p.x))*8.0-0.5;
+            int k=int(clamp(ceil(approx),0.0lf,8.0lf));
+            while(k>0 && double(p.x)+(double(k)-0.5)/8.0>=x) k--;
+            while(k<8 && double(p.x)+(double(k)+0.5)/8.0<x) k++;
+            if(k<8) delta[k]+=e.w<e.y?-1:1;
+        }
+        int w=0;
+        for(int k=0;k<8;k++) {
+            w+=delta[k];
+            if(rule==1u ? (w&1)!=0 : w!=0) count++;
+        }
+    }
+    return (count*255u+32u)/64u;
+}
+uvec3 rgb(uint v) { return uvec3((v>>16u)&255u,(v>>8u)&255u,v&255u); }
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p,size))) return;
+    uint cols=uint((size.x+7)/8);
+    uvec2 tile=tiles[gl_WorkGroupID.y*cols+gl_WorkGroupID.x];
+    uvec3 dst=rgb(background);
+    for(uint j=0;j<tile.y;j++) {
+        uint id=indices[tile.x+j];
+        Draw draw=draws[id];
+        if(any(lessThan(p,draw.bounds.xy))||any(greaterThanEqual(p,draw.bounds.zw))) continue;
+        uint a=coverage(id,p,draw.meta.z&255u);
+        // Exact /255 rounding for opaque target source-over, as on CPU.
+        a=(a*(draw.meta.z>>8u)+127u)/255u;
+        if(a!=0u) dst=(rgb(draw.meta.w)*a+dst*(255u-a)+127u)/255u;
+    }
+    uint v=0xff000000u|(dst.r<<16u)|(dst.g<<8u)|dst.b;
+    imageStore(target,p,uvec4(v,0,0,0));
+}

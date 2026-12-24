@@ -1,0 +1,25 @@
+#version 430 core
+// Q0.16 linear-light coverage compositing; identical integer rounding and
+// tables to ownraster.BlendGlyphRGB. True RGB coverage stays three channels.
+// Only opaque final sRGB targets are supported.
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=0) readonly buffer ColorTransfer { uint lut[]; };
+struct Pixel { uint dst; uint src; uint cov; };
+layout(std430,binding=1) readonly buffer Pixels { Pixel pixels[]; };
+layout(r32ui,binding=0) uniform writeonly uimage2D outputTexture;
+uniform ivec2 size;
+uint channel(uint d,uint s,uint a){
+    if(a==0u)return d;
+    if(a==255u)return s;
+    uint l=(lut[s]*a+lut[d]*(255u-a)+127u)/255u;
+    return lut[256u+l];
+}
+void main(){
+    ivec2 xy=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(xy,size)))return;
+    Pixel p=pixels[uint(xy.y*size.x+xy.x)];
+    uint r=channel((p.dst>>16)&255u,(p.src>>16)&255u,(p.cov>>16)&255u);
+    uint g=channel((p.dst>>8)&255u,(p.src>>8)&255u,(p.cov>>8)&255u);
+    uint b=channel(p.dst&255u,p.src&255u,p.cov&255u);
+    imageStore(outputTexture,xy,uvec4(0xff000000u|(r<<16)|(g<<8)|b));
+}

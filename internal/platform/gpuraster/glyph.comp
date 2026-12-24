@@ -1,0 +1,183 @@
+#version 430 core
+// Original quadratic winding prototype, inspired by the use of em-space
+// bands in Eric Lengyel's "Slug" algorithm (JCGT 2017). This shader uses
+// 8x8 device-space samples, not Slug's coverage formula or shader code.
+layout(local_size_x=8,local_size_y=8) in;
+struct Curve {dvec2 a,c,b,xBounds;};
+struct Glyph {dvec4 bounds;uvec4 meta;uvec4 spare;};
+struct Instance {dvec4 inv;dvec4 fwd;dvec2 origin;uvec4 meta;ivec4 bounds;uvec4 spare;};
+layout(std430,binding=0) readonly buffer Curves {Curve curves[];};
+layout(std430,binding=1) readonly buffer Glyphs {Glyph glyphs[];};
+layout(std430,binding=2) readonly buffer Bands {uvec2 bands[];};
+layout(std430,binding=3) readonly buffer BandIndices {uint bandIndices[];};
+layout(std430,binding=4) readonly buffer Instances {Instance instances[];};
+layout(std430,binding=5) readonly buffer Tiles {uvec2 tiles[];};
+layout(std430,binding=6) readonly buffer TileIndices {uint tileIndices[];};
+layout(binding=0,r32ui) uniform writeonly uimage2D target;
+layout(std430,binding=7) readonly buffer BlendLUT {uint lut[];};
+uniform uint background, linearLight;
+uniform ivec2 size;
+
+bool inside(Glyph g,dvec2 p,uint rule) {
+    if(any(lessThan(p,g.bounds.xy))||any(greaterThanEqual(p,g.bounds.zw)))return false;
+    uint b=min(g.meta.y-1u,uint(clamp((p.y-g.bounds.y)/(g.bounds.w-g.bounds.y)*double(g.meta.y),0.0lf,double(g.meta.y-1u))));
+    uvec2 band=bands[g.meta.x+b];
+    int wind=0;
+    for(uint i=band.x;i<band.x+band.y;i++){
+        Curve c=curves[bandIndices[i]];
+        if(p.x>=c.xBounds.y)break;
+        double lo=min(c.a.y,c.b.y),hi=max(c.a.y,c.b.y);
+        if(p.y<lo||p.y>=hi)continue;
+        int sign=c.b.y>c.a.y?1:-1;
+        if(p.x<c.xBounds.x){wind+=sign;continue;}
+        // Stable inversion of the y-monotone quadratic. Reverse descending
+        // contours for the root calculation only, retaining winding sign.
+        dvec2 a=sign>0?c.a:c.b, z=sign>0?c.b:c.a;
+        precise double dy=z.y-a.y;
+        precise double m=c.c.y-a.y;
+        precise double v=p.y-a.y;
+        precise double k=dy-2.0*m;
+        precise double discriminant=max(0.0lf,m*m+k*v);
+        precise double den=m+sqrt(discriminant);
+        // v = k*t*t + 2*m*t, so the stable positive root is v/den.
+        // At a stationary endpoint v=den=0, t is exactly zero.
+        precise double t=den==0.0?0.0:clamp(v/den,0.0lf,1.0lf);
+        precise double mt=1.0-t;
+        precise double x=mt*mt*a.x+2.0*mt*t*c.c.x+t*t*z.x;
+        if(p.x<x)wind+=sign;
+    }
+    return rule==1u?(wind&1)!=0:wind!=0;
+}
+// Direct screen-space quadratic intersections. Curves remain cached in
+// em space; the GPU transforms each curve and splits any screen-y extremum
+// once per tile subrow. This variant shares each subrow's coverage across
+// all eight pixels, rather than performing 64 independent ray tests/pixel.
+shared uint coverageRows[512];
+// Each invocation transforms one curve into at most two monotone pieces.
+// All rows then reuse these device-space coefficients.
+shared dvec2 screenA[128],screenC[128],screenB[128];
+shared uint pieceCount[64];
+dvec2 forwardPoint(Instance d,dvec2 p,dvec2 origin){
+    precise dvec2 q=dvec2(d.fwd.x*p.x+d.fwd.y*p.y,d.fwd.z*p.x+d.fwd.w*p.y)+origin;
+    return q;
+}
+void addCrossing(dvec2 a,dvec2 c,dvec2 b,double y,inout int q[32],inout int wind[32],inout uint n,inout bool overflow){
+    if(a.y==b.y||y<min(a.y,b.y)||y>=max(a.y,b.y))return;
+    int sign=b.y>a.y?1:-1;
+    int hit;
+    if(max(a.x,max(c.x,b.x))<=0.0)hit=0;
+    else if(min(a.x,min(c.x,b.x))>=8.0)hit=64;
+    else{
+        dvec2 s=sign>0?a:b,z=sign>0?b:a;
+        precise double dy=z.y-s.y,m=c.y-s.y,v=y-s.y,k=dy-2.0*m;
+        precise double den=m+sqrt(max(0.0lf,m*m+k*v));
+        precise double t=den==0.0?0.0:clamp(v/den,0.0lf,1.0lf);
+        precise double u=1.0-t;
+        precise double x=u*u*s.x+2.0*u*t*c.x+t*t*z.x;
+        hit=int(clamp(ceil(x*8.0-0.5),0.0lf,64.0lf));
+        while(hit>0 && (double(hit)-0.5)/8.0>=x)hit--;
+        while(hit<64 && (double(hit)+0.5)/8.0<x)hit++;
+    }
+    if(n>=32u){overflow=true;return;}
+    uint i=n;
+    while(i>0u&&q[i-1u]>hit){q[i]=q[i-1u];wind[i]=wind[i-1u];i--;}
+    q[i]=hit;wind[i]=sign;n++;
+}
+void scanRow(Instance d,Glyph g,ivec2 tileOrigin,uint row){
+    for(uint px=0u;px<8u;px++)coverageRows[px*64u+row]=0u;
+    double y=(double(row)+0.5)/8.0;
+    bool activeRow=double(tileOrigin.y)+y>=double(d.bounds.y)&&double(tileOrigin.y)+y<double(d.bounds.w);
+    int q[32],winds[32];
+    uint n=0u;
+    bool overflow=false;
+    dvec2 origin=d.origin-dvec2(tileOrigin);
+    for(uint block=0u;block<g.meta.w;block+=64u){
+        uint chunk=min(64u,g.meta.w-block);
+        if(row<chunk){
+            Curve curve=curves[g.meta.z+block+row];
+            dvec2 a=forwardPoint(d,curve.a,origin),c=forwardPoint(d,curve.c,origin),b=forwardPoint(d,curve.b,origin);
+            precise double denom=a.y-2.0*c.y+b.y;
+            double t=denom!=0.0?(a.y-c.y)/denom:-1.0;
+            if(t>0.0&&t<1.0){
+                precise dvec2 ac=a+(c-a)*t,cb=c+(b-c)*t;
+                precise dvec2 m=ac+(cb-ac)*t;
+                screenA[row]=a;screenC[row]=ac;screenB[row]=m;
+                screenA[row+64u]=m;screenC[row+64u]=cb;screenB[row+64u]=b;
+                pieceCount[row]=2u;
+            }else{
+                screenA[row]=a;screenC[row]=c;screenB[row]=b;
+                pieceCount[row]=1u;
+            }
+        }
+        barrier();
+        if(activeRow&&!overflow){
+            for(uint i=0u;i<chunk;i++){
+                addCrossing(screenA[i],screenC[i],screenB[i],y,q,winds,n,overflow);
+                if(pieceCount[i]==2u)addCrossing(screenA[i+64u],screenC[i+64u],screenB[i+64u],y,q,winds,n,overflow);
+                if(overflow)break;
+            }
+        }
+        barrier();
+    }
+    if(!activeRow)return;
+    if(overflow){
+        // An unusually complex glyph row uses the exact cached local-ray
+        // algorithm instead of dropping crossing entries.
+        for(uint px=0u;px<8u;px++)for(uint sx=0u;sx<8u;sx++){
+            precise dvec2 v=dvec2(tileOrigin)-d.origin+dvec2(double(px)+(double(sx)+0.5)/8.0,y);
+            precise dvec2 p=dvec2(d.inv.x*v.x+d.inv.y*v.y,d.inv.z*v.x+d.inv.w*v.y);
+            if(inside(g,p,d.meta.y&255u))coverageRows[px*64u+row]++;
+        }
+        return;
+    }
+    int prev=0,wind=0;
+    for(uint i=0u;i<n;i++){
+        int k=q[i];
+        bool inSpan=(d.meta.y&255u)==1u?(wind&1)!=0:wind!=0;
+        if(inSpan&&k>prev){
+            for(int px=prev/8;px<=(k-1)/8;px++){
+                coverageRows[uint(px)*64u+row]+=uint(min(k,(px+1)*8)-max(prev,px*8));
+            }
+        }
+        wind+=winds[i];prev=k;
+    }
+}
+uvec3 rgb(uint v){return uvec3((v>>16u)&255u,(v>>8u)&255u,v&255u);}
+void main(){
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 tileOrigin=ivec2(gl_WorkGroupID.xy)*8;
+    uint row=gl_LocalInvocationIndex;
+    uvec2 local=gl_LocalInvocationID.xy;
+    bool onScreen=all(lessThan(p,size));
+    uint cols=uint((size.x+7)/8);
+    uvec2 tile=tiles[gl_WorkGroupID.y*cols+gl_WorkGroupID.x];
+    uvec3 dst=rgb(background);
+    for(uint i=tile.x;i<tile.x+tile.y;i++){
+        Instance d=instances[tileIndices[i]];
+        Glyph g=glyphs[d.meta.x];
+        scanRow(d,g,tileOrigin,row);
+        barrier();
+        if(onScreen && all(greaterThanEqual(p,d.bounds.xy))&&all(lessThan(p,d.bounds.zw))){
+            uint count=0u;
+            for(uint sy=0u;sy<8u;sy++)count+=coverageRows[local.x*64u+local.y*8u+sy];
+            uint a=(count*255u+32u)/64u;
+            a=(a*(d.meta.y>>8u)+127u)/255u;
+            if(a!=0u){
+                uvec3 src=rgb(d.meta.z);
+                if(a==255u)dst=src;
+                else if(linearLight==0u)dst=(src*a+dst*(255u-a)+127u)/255u;
+                else{
+                    uvec3 sl=uvec3(lut[src.r],lut[src.g],lut[src.b]);
+                    uvec3 dl=uvec3(lut[dst.r],lut[dst.g],lut[dst.b]);
+                    uvec3 outLin=(sl*a+dl*(255u-a)+127u)/255u;
+                    dst=uvec3(lut[256u+outLin.r],lut[256u+outLin.g],lut[256u+outLin.b]);
+                }
+            }
+        }
+        barrier();
+    }
+    if(onScreen){
+        uint v=0xff000000u|(dst.r<<16u)|(dst.g<<8u)|dst.b;
+        imageStore(target,p,uvec4(v,0,0,0));
+    }
+}
