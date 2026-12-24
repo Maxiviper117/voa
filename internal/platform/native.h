@@ -82,6 +82,26 @@ cairo_scaled_font_t* cairo_get_scaled_font(cairo_t*);
 cairo_scaled_font_t* cairo_scaled_font_reference(cairo_scaled_font_t*);
 void cairo_scaled_font_destroy(cairo_scaled_font_t*);
 void cairo_set_scaled_font(cairo_t*,cairo_scaled_font_t*);
+typedef struct _cairo_font_options cairo_font_options_t;
+cairo_font_options_t* cairo_font_options_create(void);
+void cairo_font_options_destroy(cairo_font_options_t*);
+void cairo_font_options_set_antialias(cairo_font_options_t*,int);
+void cairo_font_options_set_hint_style(cairo_font_options_t*,int);
+void cairo_font_options_set_hint_metrics(cairo_font_options_t*,int);
+void cairo_set_font_options(cairo_t*,const cairo_font_options_t*);
+static cairo_font_options_t* text_font_options(void) {
+ // Grayscale coverage (not device-dependent LCD stripes), light vertical
+ // grid fitting, and natural fractional metrics.
+ cairo_font_options_t*o=cairo_font_options_create();
+ cairo_font_options_set_antialias(o,2);
+ cairo_font_options_set_hint_style(o,2);
+ cairo_font_options_set_hint_metrics(o,1);
+ return o;
+}
+static void set_text_font_options(cairo_t*c) {
+ cairo_font_options_t*o=text_font_options();
+ cairo_set_font_options(c,o);cairo_font_options_destroy(o);
+}
 void cairo_scaled_font_extents(cairo_scaled_font_t*,FontExtents*);
 void cairo_scaled_font_glyph_extents(cairo_scaled_font_t*,const CairoGlyph*,int,text_extents*);
 void cairo_show_glyphs(cairo_t*,const CairoGlyph*,int);
@@ -127,13 +147,16 @@ static Mask surface_mask(cairo_surface_t *s,int w,int h,int l,int t){
  return m;
 }
 #include <math.h>
-static Mask raster_glyph(cairo_scaled_font_t*sf,unsigned long id){
+static Mask raster_glyph_phase(cairo_scaled_font_t*sf,unsigned long id,int phase){
  CairoGlyph glyph={id,0,0};text_extents e;cairo_scaled_font_glyph_extents(sf,&glyph,1,&e);
  Mask m={0};if(e.width<=0||e.height<=0)return m;
  int l=(int)floor(e.x_bearing)-2,t=(int)floor(e.y_bearing)-2;
  int w=(int)ceil(e.x_bearing+e.width)-l+2,h=(int)ceil(e.y_bearing+e.height)-t+2;
  cairo_surface_t*s=cairo_image_surface_create(0,w,h);cairo_t*c=cairo_create(s);cairo_set_scaled_font(c,sf);cairo_set_source_rgb(c,1,1,1);
- glyph.x=-l;glyph.y=-t;cairo_show_glyphs(c,&glyph,1);m=surface_mask(s,w,h,l,t);cairo_destroy(c);cairo_surface_destroy(s);return m;
+ glyph.x=-l+phase/4.;glyph.y=-t;cairo_show_glyphs(c,&glyph,1);m=surface_mask(s,w,h,l,t);cairo_destroy(c);cairo_surface_destroy(s);return m;
+}
+static Mask raster_glyph(cairo_scaled_font_t*sf,unsigned long id){
+ return raster_glyph_phase(sf,id,0);
 }
 static void icon_path(cairo_t*c,const char*name,double x,double y,double size,uint32_t rgb){
  cairo_save(c);cairo_translate(c,x,y);cairo_scale(c,size/24.,size/24.);color(c,rgb);

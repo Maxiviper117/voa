@@ -64,6 +64,7 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 			n.Absolute = &rect
 		}
 		n.MeasuredWidth = 0
+		n.MeasuredHeight = 0
 		n.Children = n.Children[:0]
 		tree.Nodes[v.Key] = n
 		tree.Bindings[v.Key] = v.Binding

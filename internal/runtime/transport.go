@@ -15,7 +15,20 @@ type message struct {
 }
 
 // Mailbox stores the latest scene for transfer from the app to the render thread.
-type Mailbox struct{ latest atomic.Pointer[message] }
+type Mailbox struct {
+	latest atomic.Pointer[message]
+	notify func()
+}
+
+// SetNotifier installs an advisory non-blocking wake callback before the
+// publisher starts. The latest revision remains authoritative if a wake fails.
+func (m *Mailbox) SetNotifier(notify func()) { m.notify = notify }
+
+// Pending reports the availability of a newer revision without decoding it.
+func (m *Mailbox) Pending(rev uint64) bool {
+	p := m.latest.Load()
+	return p != nil && p.revision > rev
+}
 
 // Publish encodes a scene for independent consumption by the renderer.
 func (m *Mailbox) Publish(scene scene.Scene) error {
@@ -47,6 +60,9 @@ func (m *Mailbox) Stage(scene scene.Scene) (func() error, error) {
 				return fmt.Errorf("stale scene")
 			}
 			if m.latest.CompareAndSwap(p, item) {
+				if m.notify != nil {
+					m.notify()
+				}
 				return nil
 			}
 		}

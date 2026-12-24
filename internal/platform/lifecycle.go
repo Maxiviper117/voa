@@ -81,3 +81,10 @@ func QueueFixtureText(w *Window) bool { return C.queue_fixture_text(w.w) == 1 }
 func ResizeFixture(w *Window, width, height int) {
 	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
 }
+
+// QueueLogicalClickFixture posts a click at a logical UI coordinate using the
+// native window's current unit transform. It is left for the normal event pump.
+func QueueLogicalClickFixture(w *Window, x, y float64) bool {
+	nx, ny := w.Metrics().LogicalToNative(x, y)
+	return C.push_click(w.w, C.int(nx), C.int(ny)) == 1
+}

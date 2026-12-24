@@ -216,6 +216,25 @@ func (e *Engine) Active() bool {
 	return false
 }
 
+// FrameDemand reports whether a sample is due at the supplied clock time.
+// A running spring/tween requires a frame; a future timeline cue can sleep
+// until its deadline. A negative delay means no scheduled work.
+func (e *Engine) FrameDemand(at time.Duration) (sample bool, delay time.Duration) {
+	for t := range e.tracks {
+		if t.Active() {
+			return true, 0
+		}
+	}
+	if len(e.queue) == 0 {
+		return false, -1
+	}
+	delay = e.queue[0].at - at
+	if delay <= 0 {
+		return true, 0
+	}
+	return false, delay
+}
+
 // Count returns the number of registered tracks.
 func (e *Engine) Count() int { return len(e.tracks) }
 func easeAt(e Ease, p float64) (float64, float64) {

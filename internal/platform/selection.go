@@ -15,6 +15,8 @@ static bool SDLCALL window_change(void *data, SDL_Event *e) {
     case SDL_EVENT_WINDOW_SHOWN:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         if (e->window.windowID == s->id) SDL_SetAtomicInt(&s->redraw, 1);
         break;
     case SDL_EVENT_RENDER_DEVICE_LOST:
@@ -70,7 +72,7 @@ typedef int (*WindowFilter)(void*,SDL_Event*);
 void SDL_AddEventWatch(WindowFilter,void*);
 void SDL_DelEventWatch(WindowFilter,void*);
 typedef struct {uint32_t id;WindowFlag redraw,close;} WindowWatch;
-enum {WindowEvent=0x200,Shown=1,Exposed=3,Resized=5,SizeChanged=6,Restored=9,CloseRequested=14};
+enum {WindowEvent=0x200,Shown=1,Exposed=3,Moved=4,Resized=5,SizeChanged=6,Restored=9,CloseRequested=14,DisplayChanged=18};
 static int window_change(void *data, SDL_Event *e){
     if(e->type!=WindowEvent)return 1;
     WindowWatch *s=data;
@@ -78,7 +80,7 @@ static int window_change(void *data, SDL_Event *e){
     memcpy(&id,e->padding+8,sizeof(id));
     if(id!=s->id)return 1;
     switch(e->padding[12]){
-    case Shown: case Exposed: case Resized: case SizeChanged: case Restored:
+    case Shown: case Exposed: case Moved: case Resized: case SizeChanged: case Restored: case DisplayChanged:
         SDL_AtomicSet(&s->redraw,1);
         break;
     case CloseRequested:
@@ -242,12 +244,23 @@ func (w *Window) closeRequested() bool { return w.state != nil && C.closing(w.st
 
 // NeedsRedraw reports pending drawable damage without consuming queued input.
 func (w *Window) NeedsRedraw() bool {
-	return w.state != nil && (!w.state.valid || C.changes(w.state.watch, 0) != 0)
+	return w.state != nil && (!w.state.valid || w.metricsDirty || C.changes(w.state.watch, 0) != 0)
 }
 
 // Replace only renderer-owned resources. Preserve the native window, input
 // queue, scene node identities, motion tracks and application state.
-func (a *AtlasRenderer) rebuild(lost bool, width, height int) (err error) {
+func (a *AtlasRenderer) rebuild(lost bool, width, height int) error {
+	w := a.w
+	m := w.Metrics()
+	if next, ok := w.queryMetrics(); ok {
+		m = next
+	} else if width != w.Width || height != w.Height {
+		m = NewDisplayMetrics(width, height, width, height, m.Scale)
+	}
+	return a.rebuildMetrics(lost, m)
+}
+
+func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) {
 	w := a.w
 	s := w.state
 	s.valid = false
@@ -272,7 +285,13 @@ func (a *AtlasRenderer) rebuild(lost bool, width, height int) (err error) {
 			return sdlError("software recovery")
 		}
 	}
-	w.Width, w.Height = width, height
+	if lost {
+		if next, ok := w.queryMetrics(); ok {
+			m = next
+		}
+	}
+	w.setMetrics(m)
+	width, height := w.Width, w.Height
 	C.cairo_destroy(w.c)
 	C.cairo_surface_destroy(w.surface)
 	w.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
@@ -305,22 +324,29 @@ func (a *AtlasRenderer) checkDrawable() error {
 	}
 	change := C.changes(s.watch, 1)
 	if change == 2 {
-		if err := a.rebuild(true, w.Width, w.Height); err != nil {
-			return err
-		}
-		change = 1
+		return a.rebuild(true, w.Width, w.Height)
 	}
-	if change != 0 {
+	if change != 0 || w.metricsDirty {
 		s.valid = false
-		var x, y C.int
-		if C.voa_GetRendererOutputSize(w.r, &x, &y) != 0 {
-			return sdlError("drawable size")
-		}
-		if x > 0 && y > 0 && (int(x) != w.Width || int(y) != w.Height) {
-			return a.rebuild(false, int(x), int(y))
+		// Minimized or transient zero/invalid outputs keep the last valid
+		// drawable. A future native event or periodic query retries.
+		if m, ok := w.queryMetrics(); ok {
+			w.metricsDirty = false
+			if m != w.Metrics() {
+				return a.rebuildMetrics(false, m)
+			}
 		}
 	}
 	return nil
+}
+
+// SyncDrawable reconciles pending native DPI/size changes before mapping scene
+// geometry. Only the render thread may call it.
+func (a *AtlasRenderer) SyncDrawable() error {
+	if a.w.state == nil {
+		return nil
+	}
+	return a.checkDrawable()
 }
 
 type renderError struct{ error }

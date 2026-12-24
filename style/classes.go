@@ -17,6 +17,8 @@ type Style struct {
 	W, H, Gap, PX, PY, Radius, Size, BorderWidth, RingWidth float64
 	BG, FG, Stroke, RingColor                               Color
 	Justify                                                 string
+	// Optional installed font family and canonical OpenType variation settings.
+	FontFamily, FontVariations string
 }
 
 var colors = map[string]Color{

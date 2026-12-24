@@ -95,7 +95,11 @@ func TestRunLoopUnderBackpressure(t *testing.T) {
 					}
 					stage++
 				case 3:
-					if !pending || !presented || r.Displayed.Revision != 1 {
+					// Redraw may wait for the next paced slot.
+					if !presented {
+						return nil
+					}
+					if !pending || r.Displayed.Revision != 1 {
 						return fmt.Errorf("expose did not redraw stalled frame")
 					}
 					if r.Window.Width != 440 || r.Window.Height != 320 {

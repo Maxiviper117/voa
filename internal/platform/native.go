@@ -21,6 +21,11 @@ import (
 // Window owns the SDL window and rendering resources on the calling OS thread.
 type Window struct {
 	state         *presentation
+	frameWake     *FrameWake
+	metrics       DisplayMetrics
+	metricsDirty  bool
+	fixtureScale  float64
+	logicalInput  bool
 	w             *C.SDL_Window
 	r             *C.SDL_Renderer
 	t             *C.SDL_Texture
@@ -63,6 +68,22 @@ func OpenBackend(title string, width, height int, accelerated bool) (*Window, er
 		n.Close()
 		return nil, err
 	}
+	// Allocate the framebuffer at actual drawable size, never native event
+	// units. Honor the requested logical startup size once, then let the
+	// OS own subsequent monitor moves and resize decisions.
+	if m, ok := n.queryMetrics(); ok {
+		if nw, nh := m.NativeSizeForLogical(width, height); nw != m.NativeWidth || nh != m.NativeHeight {
+			C.SDL_SetWindowSize(n.w, C.int(nw), C.int(nh))
+			C.SDL_PumpEvents()
+			if next, valid := n.queryMetrics(); valid {
+				m = next
+			}
+		}
+		n.setMetrics(m)
+	} else {
+		n.setMetrics(NewDisplayMetrics(width, height, width, height, 1))
+	}
+	width, height = n.Width, n.Height
 	n.t = C.SDL_CreateTexture(n.r, pixelFormat, 1, C.int(width), C.int(height))
 	if n.t == nil {
 		err := sdlError("texture")

@@ -30,7 +30,7 @@ func Typography(s *ui.Scope) (*ui.Node, *ui.Signal[string]) {
 				ui.Text("Olá, café — ação", "text-2xl"),
 				ui.Text("Γειά σου  Ωμέγα", "text-2xl text-indigo-300"),
 				ui.Text("مرحبا بالعالم", "text-2xl"),
-				ui.Text("Single-font shaping; fallback is future work.", "text-xs text-slate-400"))),
+				ui.Text("Mixed-script shaping with installed font fallback.", "text-xs text-slate-400"))),
 		ui.Box("bg-slate-900 rounded-2xl border border-slate-800 p-5 gap-3 h-44",
 			ui.Box("flex-row justify-between items-center",
 				atoms.Eyebrow("LIVE GLYPH CACHE"),

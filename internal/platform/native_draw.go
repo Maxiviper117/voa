@@ -98,6 +98,7 @@ func draw(c *C.cairo_t, node *Node) {
 
 // Present lays out and paints the tree and optionally saves a screenshot.
 func (n *Window) Present(root *Node, screenshot string) error {
+	defer withScaledStyles(root, n.Metrics().Scale)()
 	root.Layout(Rect{X: 0, Y: 0, W: float64(n.Width), H: float64(n.Height)})
 	C.color(n.c, 0x020617)
 	C.cairo_rectangle(n.c, 0, 0, C.double(n.Width), C.double(n.Height))
@@ -136,7 +137,10 @@ func (n *Window) ClickEvent(root *Node, button string) error {
 	if b == nil || !b.IsButton() {
 		return fmt.Errorf("button not found: %s", button)
 	}
-	if C.push_click(n.w, C.int(b.Bounds.X+b.Bounds.W/2), C.int(b.Bounds.Y+b.Bounds.H/2)) != 1 {
+	m := n.Metrics()
+	m.Scale = 1
+	x, y := m.LogicalToNative(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+	if C.push_click(n.w, C.int(x), C.int(y)) != 1 {
 		return sdlError("enqueue click")
 	}
 	for limit := time.Now().Add(time.Second); time.Now().Before(limit); {
@@ -156,7 +160,10 @@ func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	var x, y C.int
 	event := int(C.wait_event(&x, &y, C.int(timeout)))
 	if event == 2 {
-		return event, root.Click(float64(x), float64(y))
+		m := n.Metrics()
+		m.Scale = 1
+		px, py := m.NativeToLogical(float64(x), float64(y))
+		return event, root.Click(px, py)
 	}
 	return event, false
 }
@@ -182,6 +189,7 @@ func countNodes(x *Node) int {
 
 // Frame paints a full frame or the supplied dirty nodes and optionally captures it.
 func (n *Window) Frame(root *Node, full bool, dirty []*Node, shot string) (FrameStats, error) {
+	defer withScaledStyles(root, n.Metrics().Scale)()
 	if n.state != nil {
 		n.state.valid = false
 	}
@@ -279,7 +287,10 @@ func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
 	event := int(C.wait_board(&x, &y, &key, &text[0], C.int(timeout)))
 	switch event {
 	case 2:
-		return event, b.BoardRoot().Click(float64(x), float64(y))
+		m := n.Metrics()
+		m.Scale = 1
+		px, py := m.NativeToLogical(float64(x), float64(y))
+		return event, b.BoardRoot().Click(px, py)
 	case 4:
 		b.Input(C.GoString(&text[0]))
 		return event, true
@@ -306,7 +317,10 @@ func (n *Window) InjectBoard(b Board, node *Node, txt string, key int) error {
 	status := C.int(0)
 	want := 0
 	if node != nil {
-		status = C.push_click(n.w, C.int(node.Bounds.X+node.Bounds.W/2), C.int(node.Bounds.Y+node.Bounds.H/2))
+		m := n.Metrics()
+		m.Scale = 1
+		x, y := m.LogicalToNative(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+		status = C.push_click(n.w, C.int(x), C.int(y))
 		want = 2
 	} else if txt != "" {
 		t := C.CString(txt)

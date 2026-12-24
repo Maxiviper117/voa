@@ -24,10 +24,12 @@ func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks u
 	var cx, cy C.int
 	var stamp C.uint32_t
 	kind = int(C.wait_pointer(&cx, &cy, &stamp, C.int(timeout)))
-	return kind, float64(cx), float64(cy), uint32(stamp)
+	x, y = n.inputMetrics().NativeToLogical(float64(cx), float64(cy))
+	return kind, x, y, uint32(stamp)
 }
 
 func (n *Window) queuePointer(kind int, x, y float64) error {
+	x, y = n.inputMetrics().LogicalToNative(x, y)
 	if C.push_pointer(n.w, C.int(kind), C.int(x), C.int(y)) != 1 {
 		return sdlError("pointer queue")
 	}
@@ -39,10 +41,13 @@ func (n *Window) InjectPointer(kind int, x, y float64, handle func(int, float64,
 	if err := n.queuePointer(kind, x, y); err != nil {
 		return err
 	}
+	m := n.inputMetrics()
+	nx, ny := m.LogicalToNative(x, y)
+	targetX, targetY := m.NativeToLogical(float64(int(nx)), float64(int(ny)))
 	for until := time.Now().Add(time.Second); time.Now().Before(until); {
 		event, px, py := n.PointerEvent(50)
 		// A real mouse move may already be ahead of the scripted sample.
-		if event == kind && px == float64(int(x)) && py == float64(int(y)) {
+		if event == kind && px == targetX && py == targetY {
 			handle(event, px, py)
 			return nil
 		}
@@ -64,15 +69,23 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		if w.state.failed != nil {
 			return w.state.failed
 		}
-		C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
+		nw, nh := w.Metrics().NativeSizeForLogical(width, height)
+		C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
 		C.SDL_PumpEvents()
-		return a.rebuild(false, width, height)
+		w.metricsDirty = true
+		m, ok := w.queryMetrics()
+		if !ok {
+			return sdlError("drawable size")
+		}
+		return a.rebuildMetrics(false, m)
 	}
 	accelerated := w.accelerated
+	logicalInput := w.logicalInput
 	workers := a.blend.workers()
 	tiled, verify := a.blend.tiled(), a.blend.verifyTiles()
 	// Ask SDL for the new native size before retiring this drawable.
-	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
+	nw, nh := w.Metrics().NativeSizeForLogical(width, height)
+	C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
 	C.SDL_PumpEvents()
 	a.Close()
 	w.Close()
@@ -81,8 +94,9 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 		return err
 	}
 	*w = *fresh
+	w.logicalInput = logicalInput
 	var rw, rh C.int
-	if C.voa_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != width || int(rh) != height {
+	if C.voa_GetRendererOutputSize(w.r, &rw, &rh) != 0 || int(rw) != w.Width || int(rh) != w.Height {
 		return fmt.Errorf("new drawable size mismatch %dx%d", rw, rh)
 	}
 	next, err := NewAtlasRenderer(w)
@@ -115,10 +129,20 @@ type NativeInput struct {
 
 // PollInput waits up to the specified timeout for native input.
 func (n *Window) PollInput(timeout int) NativeInput {
-	var x, y, key C.int
+	var x, y C.double
+	var key C.int
 	var text [32]C.char
-	kind := C.wait_board(&x, &y, &key, &text[0], C.int(timeout))
-	return NativeInput{int(kind), float64(x), float64(y), int(key), C.GoString(&text[0])}
+	var wake C.uint32_t
+	if n.frameWake != nil {
+		wake = n.frameWake.kind
+	}
+	kind := C.wait_board_wake(&x, &y, &key, &text[0], C.int(timeout), wake)
+	if kind == 9 {
+		n.frameWake.queued.Store(false)
+		kind = 3
+	}
+	lx, ly := n.inputMetrics().NativeToLogical(float64(x), float64(y))
+	return NativeInput{int(kind), lx, ly, int(key), C.GoString(&text[0])}
 }
 
 // InjectInput sends an event through SDL and returns the decoded native input.
@@ -126,7 +150,8 @@ func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
 	var rc C.int
 	switch input.Kind {
 	case 2:
-		rc = C.push_click(n.w, C.int(input.X), C.int(input.Y))
+		x, y := n.inputMetrics().LogicalToNative(input.X, input.Y)
+		rc = C.push_click(n.w, C.int(x), C.int(y))
 	case 4:
 		s := C.CString(input.Text)
 		defer C.free(unsafe.Pointer(s))
@@ -150,18 +175,29 @@ func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
 
 // PollControl waits for input in the form consumed by control dispatch.
 func (n *Window) PollControl(timeout int) ControlInput {
-	var x, y, key, mod, repeat C.int
+	var x, y C.double
+	var key, mod, repeat C.int
 	var txt [32]C.char
-	k := int(C.wait_control(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout)))
-	return ControlInput{Kind: k, X: float64(x), Y: float64(y), Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
+	var wake C.uint32_t
+	if n.frameWake != nil {
+		wake = n.frameWake.kind
+	}
+	k := int(C.wait_control_wake(&x, &y, &key, &mod, &repeat, &txt[0], C.int(timeout), wake))
+	if k == 9 {
+		n.frameWake.queued.Store(false)
+		k = 3
+	}
+	lx, ly := n.inputMetrics().NativeToLogical(float64(x), float64(y))
+	return ControlInput{Kind: k, X: lx, Y: ly, Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
 }
 
 // InjectControl round-trips control input through the native event queue.
 func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 	var rc C.int
+	x, y := n.inputMetrics().LogicalToNative(e.X, e.Y)
 	switch e.Kind {
 	case 2:
-		rc = C.push_click(n.w, C.int(e.X), C.int(e.Y))
+		rc = C.push_click(n.w, C.int(x), C.int(y))
 	case 4:
 		t := C.CString(e.Text)
 		defer C.free(unsafe.Pointer(t))
@@ -176,9 +212,9 @@ func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 		}
 		rc = C.push_control_key(n.w, C.int(e.Key), C.int(mod), C.int(rep))
 	case 6:
-		rc = C.push_pointer(n.w, 3, C.int(e.X), C.int(e.Y))
+		rc = C.push_pointer(n.w, 3, C.int(x), C.int(y))
 	case 7:
-		rc = C.push_pointer(n.w, 2, C.int(e.X), C.int(e.Y))
+		rc = C.push_pointer(n.w, 2, C.int(x), C.int(y))
 	default:
 		return ControlInput{}, fmt.Errorf("unsupported synthetic event")
 	}

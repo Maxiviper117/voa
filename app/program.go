@@ -331,6 +331,24 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 	r := engine.NewRenderer(w, atlas)
 	ctx, cancel := context.WithCancel(parent)
 	a := newActor(ctx, p, capacity)
+	wake := w.NewFrameWake()
+	pulse := make(chan struct{}, 1)
+	a.mail.SetNotifier(func() {
+		select {
+		case pulse <- struct{}{}:
+		default:
+		}
+		wake.Notify()
+	})
+	// Wake native idle waits on context cancellation too. Join this
+	// callback before the window's SDL resources are destroyed.
+	wakeDone := make(chan struct{})
+	stopWake := context.AfterFunc(ctx, func() { wake.Notify(); close(wakeDone) })
+	defer func() {
+		if !stopWake() {
+			<-wakeDone
+		}
+	}()
 	started, done := make(chan error, 1), make(chan struct{})
 	go a.serve(ctx, started, done)
 	defer func() { cancel(); <-done }()
@@ -338,9 +356,18 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		return err
 	}
 	start := time.Now()
+	pace := engine.NewPacer(w.RefreshRate())
+	const idleWait = 64 * time.Millisecond
+	const gateWait = 2 * time.Millisecond
+	nextRefresh := time.Duration(0)
 	var pending transport.Event
 	var awaiting <-chan transport.Delivery
 	var barrier uint64
+	// Reuse the gate timer; normal input/idle waits are in SDL, which a
+	// publication wakes without a spin loop or a native window handle.
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		select {
 		case err := <-a.fatal:
@@ -350,77 +377,111 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		if pending.Kind != "" && a.input.Offer(pending) {
 			pending = transport.Event{}
 		}
-		playing := p.Controls != nil && test != nil && (test.receipt != nil || test.waiting != 0)
-		if playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision {
+		if awaiting != nil {
+			select {
+			case ack := <-awaiting:
+				barrier = ack.Revision
+				awaiting = nil
+			default:
+			}
+		}
+		playing := test != nil && (test.receipt != nil || test.waiting != 0)
+		// Never remove an ordered native event until there is room to
+		// accept it. Lifecycle processing and rendering continue even
+		// while the actor is blocked or a control receipt is in flight.
+		blocked := playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision || r.Displayed.Revision == 0 || w.NeedsRedraw()
+		if blocked {
 			quit, err := platform.PumpLifecycle(w)
 			if err != nil || quit {
 				return err
 			}
 		}
-		timeout := 8
-		if r.Engine.Active() || r.Current.Revision == 0 {
-			timeout = 0
+		now := time.Since(start)
+		if now >= nextRefresh {
+			pace.SetRefreshRate(w.RefreshRate())
+			w.PollDisplayMetrics()
+			blocked = blocked || w.NeedsRedraw()
+			nextRefresh = now + time.Second
 		}
-		if playing {
-			if !r.Engine.Active() {
-				time.Sleep(time.Millisecond)
-			}
-		} else if p.Controls != nil {
-			if awaiting != nil {
+		active, cueDelay := r.Engine.FrameDemand(now)
+		work := a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
+		fallback := idleWait
+		if cueDelay >= 0 && !active {
+			fallback = min(fallback, cueDelay)
+		}
+		wait := pace.Wait(now, work, fallback)
+		if blocked {
+			// An SDL user wake may sit behind blocked native input. Use
+			// the Go publication pulse and receipt here, with bounded
+			// lifecycle polling for resize/close and queue space.
+			wait = min(wait, gateWait)
+			if wait > 0 {
+				timer.Reset(wait)
 				select {
+				case <-ctx.Done():
+				case <-pulse:
 				case ack := <-awaiting:
 					barrier = ack.Revision
 					awaiting = nil
-				default:
+				case <-timer.C:
+				}
+				timer.Stop()
+			}
+		} else if p.Controls != nil {
+			input := w.PollControl(engine.PollMilliseconds(wait))
+			if input.Kind == 1 {
+				return nil
+			}
+			if input.Kind > 1 && input.Kind != 3 {
+				event := controlEvent(r, input)
+				if awaiting = a.input.OfferTracked(event); awaiting == nil {
+					return fmt.Errorf("control input unexpectedly full")
 				}
 			}
-			if awaiting == nil && r.Displayed.Revision >= barrier && r.Displayed.Revision != 0 {
-				input := w.PollControl(timeout)
-				if input.Kind == 1 {
-					return nil
-				}
-				if input.Kind > 1 && input.Kind != 3 {
-					event := controlEvent(r, input)
-					if awaiting = a.input.OfferTracked(event); awaiting == nil {
-						return fmt.Errorf("control input unexpectedly full")
-					}
-				}
-			} else if !r.Engine.Active() {
-				time.Sleep(time.Millisecond)
-			}
-		} else if pending.Kind == "" {
-			input := w.PollInput(timeout)
+		} else {
+			input := w.PollInput(engine.PollMilliseconds(wait))
 			if input.Kind == 1 {
 				return nil
 			}
 			if e, ok := r.Displayed.Event(input); ok && !a.input.Offer(e) {
 				pending = e
 			}
-		} else {
-			time.Sleep(time.Millisecond)
 		}
-		active := r.Engine.Active()
-		r.Advance(time.Since(start))
-		scene, changed, err := a.mail.After(r.Current.Revision)
-		if err != nil {
-			return err
-		}
-		if changed {
-			// A native resize can arrive while the actor is blocked. Never resize
-			// the window back to stale startup dimensions on the next commit.
-			scene.Width, scene.Height = w.Width, w.Height
-			if err = r.Apply(scene); err != nil {
+		// Always reconsider the latest publication after the native wait.
+		// One poll per pass limits ingress work before a due frame. Decode
+		// and mount only at presentation time, coalescing intermediate
+		// revisions but never coalescing ordered native input.
+		now = time.Since(start)
+		active, _ = r.Engine.FrameDemand(now)
+		work = a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
+		presented := false
+		if work && pace.Wait(now, true, idleWait) == 0 {
+			r.Advance(now)
+			snap, changed, err := a.mail.After(r.Current.Revision)
+			if err != nil {
 				return err
 			}
-		}
-		presented := changed || active || w.NeedsRedraw()
-		if presented {
-			before := time.Now()
-			if _, err = r.Present(""); err != nil {
-				return err
+			if changed {
+				// A native resize can arrive while the actor is blocked.
+				// Never resize back to stale startup dimensions.
+				if err = atlas.SyncDrawable(); err != nil {
+					return err
+				}
+				snap.Width, snap.Height = w.Metrics().LogicalSize()
+				if err = r.Apply(snap); err != nil {
+					return err
+				}
 			}
-			if test != nil {
-				test.report.Render = append(test.report.Render, time.Since(before))
+			presented = changed || active || w.NeedsRedraw()
+			if presented {
+				before := time.Now()
+				if _, err = r.Present(""); err != nil {
+					return err
+				}
+				pace.Presented(now, time.Since(start))
+				if test != nil {
+					test.report.Render = append(test.report.Render, time.Since(before))
+				}
 			}
 		}
 		if probe != nil {
