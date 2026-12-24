@@ -1,0 +1,47 @@
+# Native acceptance pages
+
+[AgNesse](https://github.com/unclebob/agnesse/tree/26854c97c2a4f9b92915052eefc0ec64ac351399)
+runs executable Markdown against measurements from Go tests. It is a test-only
+companion to Go regressions and TLA-ts models. No application imports it.
+
+## Run on Windows
+
+Use Python 3 with the command `python`, Java 21 with `java` on PATH, and the
+[combined SDL3 and Blend2D build prerequisites](../../docs/cpu-renderer.md).
+Run from the repository root in an interactive desktop session with hardware
+GPU support. Set `$prefix` to your Blend2D installation directory.
+
+~~~powershell
+./windows/build.ps1 -SDL3GPU -Blend2DPrefix $prefix -Demos behaviorlab
+python tools/acceptance/run.py Borders
+python tools/acceptance/run.py Borders --negative-control
+~~~
+
+Use the same shell so the SDK paths from the build remain available. If you
+already configured the combined Go build environment, only the Python commands
+are needed. The runner downloads the [20261120 standalone JAR](https://github.com/unclebob/agnesse/releases/tag/20261120)
+and upstream Python Slim server at commit 26854c97c2a4f9b92915052eefc0ec64ac351399.
+It checks both SHA-256 pins on every run. Slim uses standard input and output.
+Only run trusted pages and fixtures, since pages can launch commands.
+
+## What passes
+
+[The Borders page](../../demo/pages/Specs/Borders.md) checks eight combinations
+of backend and device-pixel scale. The Go probe renders fresh native frames,
+captures pixels, computes maximum per-corner mean absolute coverage error,
+and samples the transparent center and focus ring once per backend. The
+overlay measurements repeat across that backend's four scale rows. The probe
+scales geometry without changing desktop DPI. An unavailable backend fails
+the run. The Python fixture only reads measurements.
+
+Each run prints its own directory under `artifacts/agnesse/` with PNGs,
+backend JSON, a copy of the page and AgNesse's `results.json`. A normal run
+requires 24 correct answers. The negative control changes only the copied
+first CPU threshold from 0.04 to 0.001. It succeeds only if AgNesse rejects
+that exact cell with 23 other correct answers. Exceptions and parser failures
+fail both runs.
+
+For another native probe, put its Markdown page in the Go package's `Specs/`
+directory, register the package, test, output variable and answer count in
+`PAGES`, and add a typed Slim adapter in `voa_fixture.py`. Keep measurement
+and platform ownership in Go. The current negative control is specific to Borders.

@@ -16,20 +16,20 @@ type Preferences struct {
 // Form exposes the controls used by the native interaction fixture.
 type Form struct {
 	Panel
-	Save, Name *ui.Control
+	Save, Reset, Disabled, Name, Email *ui.Control
 }
 
 // NewForm binds the text inputs and delegates page actions to the caller.
 func NewForm(s *ui.Scope, v *Preferences, save, reset func()) Form {
 	var p Form
 	p.Save = ui.ActionButton(s, "Save changes", save, ui.ControlOptions{})
-	secondary := ui.ActionButton(s, "Reset", reset, molecules.Outline())
-	disabled := ui.ActionButton(s, "Disabled action", nil, ui.ControlOptions{Disabled: s.State(true)})
+	p.Reset = ui.ActionButton(s, "Reset", reset, molecules.Outline())
+	p.Disabled = ui.ActionButton(s, "Disabled action", nil, ui.ControlOptions{Disabled: s.State(true)})
 	p.Name = ui.TextInput(s, "Name", v.Name, ui.ControlOptions{})
-	email := ui.TextInput(s, "Email", v.Email, ui.ControlOptions{})
+	p.Email = ui.TextInput(s, "Email", v.Email, ui.ControlOptions{})
 	p.Root = molecules.Card("gap-2.5", "Buttons & inputs", "Typed edits and preference actions.",
-		atoms.Caption("BUTTONS"), molecules.Row("gap-3", p.add(p.Save), p.add(secondary)), p.add(disabled),
-		atoms.Caption("NAME"), p.add(p.Name), atoms.Caption("EMAIL"), p.add(email))
+		atoms.Caption("BUTTONS"), molecules.Row("gap-3", p.add(p.Save), p.add(p.Reset)), p.add(p.Disabled),
+		atoms.Caption("NAME"), p.add(p.Name), atoms.Caption("EMAIL"), p.add(p.Email))
 	return p
 }
 
@@ -60,15 +60,15 @@ func NewToggles(s *ui.Scope, v *Preferences) Toggles {
 // Selection combines radios, a popup and a slider.
 type Selection struct {
 	Panel
-	Dark, System, Volume *ui.Control
-	Theme                *ui.SelectControl
-	Value                *ui.Signal[string]
+	Light, Dark, System, Volume *ui.Control
+	Theme                       *ui.SelectControl
+	Value                       *ui.Signal[string]
 }
 
 // NewSelection resolves the page focus scope when the popup opens.
 func NewSelection(s *ui.Scope, v *Preferences, focus func() *ui.FocusScope) Selection {
 	var p Selection
-	light := ui.Radio(s, "Light", v.Mode, "Light", ui.ControlOptions{})
+	p.Light = ui.Radio(s, "Light", v.Mode, "Light", ui.ControlOptions{})
 	p.Dark = ui.Radio(s, "Dark", v.Mode, "Dark", ui.ControlOptions{})
 	p.System = ui.Radio(s, "System", v.Mode, "System", ui.ControlOptions{})
 	p.Value = v.Theme
@@ -76,7 +76,7 @@ func NewSelection(s *ui.Scope, v *Preferences, focus func() *ui.FocusScope) Sele
 	p.Volume = ui.Slider(s, "Volume", v.Volume, ui.ControlOptions{})
 	mode := s.LiveText(s.Format(v.Mode, func(v string) string { return "Mode: " + v }), "text-sm text-zinc-700")
 	p.Root = molecules.Card("gap-2.5", "Selection & slider", "Radio choices and keyboard controls.",
-		atoms.Caption("COLOR MODE"), molecules.Row("gap-3", p.add(light), p.add(p.Dark), p.add(p.System)),
+		atoms.Caption("COLOR MODE"), molecules.Row("gap-3", p.add(p.Light), p.add(p.Dark), p.add(p.System)),
 		atoms.Caption("SELECT"), p.add(p.Theme.Control), atoms.Caption("VOLUME"), p.add(p.Volume),
 		ui.Box("bg-zinc-50 rounded-md p-3 gap-1", atoms.Caption("CURRENT VALUE"), mode))
 	return p

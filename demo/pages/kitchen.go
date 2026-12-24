@@ -2,15 +2,17 @@ package pages
 
 import (
 	"github.com/Maxiviper117/voa/app"
-	"github.com/Maxiviper117/voa/demo/atoms"
-	"github.com/Maxiviper117/voa/demo/molecules"
 	"github.com/Maxiviper117/voa/demo/organisms"
-	"github.com/Maxiviper117/voa/demo/templates"
 	"github.com/Maxiviper117/voa/ui"
 )
 
-// Kitchen assembles the preferences gallery and its reactive state.
+// Kitchen holds the mounted navigation and shared controls for native fixtures.
 type Kitchen struct {
+	Menu     []*ui.Control
+	Collapse *ui.Control
+	Current  *ui.Signal[string]
+	Compact  *ui.Signal[bool]
+
 	Scope     *ui.Scope
 	Focus     *ui.FocusScope
 	Settings  *organisms.Preferences
@@ -25,6 +27,10 @@ type Kitchen struct {
 
 // Preferences is the immutable settings model of the kitchen gallery.
 type Preferences struct {
+	Page      string
+	Collapsed bool
+	Lab       LabModel
+
 	Alerts, Marketing, Custom, AutoSave bool
 	Name, Email, Mode, Theme, Status    string
 	Volume                              int
@@ -44,10 +50,14 @@ const (
 	save
 	resetForm
 	confirm
+	navigate
+	collapse
+	labIntent
 )
 
 // PreferenceChange describes a validated edit or form action.
 type PreferenceChange struct {
+	lab    LabMessage
 	field  preference
 	flag   bool
 	text   string
@@ -55,10 +65,16 @@ type PreferenceChange struct {
 }
 
 func defaults() Preferences {
-	return Preferences{Alerts: true, Custom: true, AutoSave: true, Name: "Alex", Email: "alex@example.com", Mode: "System", Theme: "System", Volume: 65, Status: "Ready • interact with any component"}
+	return Preferences{Page: "Gallery", Lab: initialLab(), Alerts: true, Custom: true, AutoSave: true, Name: "Alex", Email: "alex@example.com", Mode: "System", Theme: "System", Volume: 65, Status: "Ready • interact with any component"}
 }
 func changeSetting(m Preferences, e PreferenceChange) app.Step[Preferences, PreferenceChange, app.None] {
 	switch e.field {
+	case navigate:
+		m.Page = e.text
+	case collapse:
+		m.Collapsed = e.flag
+	case labIntent:
+		m.Lab = updateLab(m.Lab, e.lab).Model()
 	case alerts:
 		m.Alerts = e.flag
 	case marketing:
@@ -78,7 +94,9 @@ func changeSetting(m Preferences, e PreferenceChange) app.Step[Preferences, Pref
 	case volume:
 		m.Volume = max(0, min(100, e.number))
 	case resetForm:
-		m = defaults()
+		next := defaults()
+		next.Page, next.Collapsed, next.Lab = m.Page, m.Collapsed, m.Lab
+		m = next
 		m.Status = "Preferences reset"
 	case save:
 		m.Status = "Saved preferences for " + m.Name
@@ -88,7 +106,7 @@ func changeSetting(m Preferences, e PreferenceChange) app.Step[Preferences, Pref
 	return app.Next[Preferences, PreferenceChange, app.None](m)
 }
 
-// NewKitchen defines the settings program. A fixture can observe its mounted
+// NewKitchen defines the component gallery program. A fixture can observe its mounted
 // controls by passing a handle to KitchenStory.
 func NewKitchen() app.Program[Preferences, PreferenceChange] {
 	return app.Program[Preferences, PreferenceChange]{
@@ -142,24 +160,12 @@ func mountKitchen(c *app.Controls[Preferences, PreferenceChange]) *Kitchen {
 	k.Shortcuts = organisms.NewShortcuts(s)
 	k.Dialog = organisms.NewConfirmation(s, focus, func() { c.Send(PreferenceChange{field: confirm}) })
 
-	brand := ui.Box("flex-row justify-between items-center h-12",
-		molecules.Row("gap-3",
-			ui.Box("size-10 bg-zinc-950 rounded-lg items-center justify-center",
-				ui.Icon("lucide/zap", "size-6 text-white")),
-			ui.Box("gap-1",
-				ui.Text("Voa", "text-2xl font-semibold text-zinc-950"),
-				ui.Text("NATIVE GO UI / PRIMITIVES", "text-xs font-mono text-zinc-500"))),
-		ui.Box("bg-white border border-zinc-200 rounded-full px-3 py-2",
-			atoms.Caption("REACTIVE  •  UTILITY-FIRST  •  NO WEBVIEW")))
-	heading := molecules.Heading("Component kitchen sink", "Live controls, shared behavior, and fully customizable styling slots.")
-	status := s.LiveText(k.Status, "text-sm text-zinc-700")
-	footer := ui.Box("h-12 flex-row justify-between items-center border border-zinc-200 rounded-lg bg-white px-4",
-		molecules.Row("gap-3",
-			ui.Box("size-2 bg-blue-600 rounded-full"), status),
-		atoms.Caption("CLICK / TAB / SPACE / ESC"))
-	k.Focus = templates.Gallery("bg-zinc-50 p-7 gap-4", []*ui.Node{brand, heading}, [][]organisms.Panel{
-		{k.Form.Panel, k.Toggles.Panel, k.Selection.Panel},
-		{k.Tabs.Panel, k.Shortcuts.Panel, k.Dialog.Panel},
-	}, footer)
+	k.Current = text(navigate, func(m Preferences) string { return m.Page })
+	k.Compact = flag(collapse, func(m Preferences) bool { return m.Collapsed })
+	lab, err := labPanels(c, func(m Preferences) LabModel { return m.Lab }, func(e LabMessage) PreferenceChange { return PreferenceChange{field: labIntent, lab: e} })
+	if err != nil {
+		panic(err)
+	}
+	k.mountCatalog(lab)
 	return k
 }

@@ -69,11 +69,15 @@ func updateLab(m LabModel, e LabMessage) app.Step[LabModel, LabMessage, app.None
 	return app.Next[LabModel, LabMessage, app.None](m)
 }
 
+func initialLab() LabModel {
+	return LabModel{Allow: true, Order: [4]string{"Design", "Build", "Review", "Ship"}}
+}
+
 // NewBehaviorLab defines a typed program for the behavior gallery.
 func NewBehaviorLab() app.Program[LabModel, LabMessage] {
 	return app.Program[LabModel, LabMessage]{
 		Window:  app.Window{Title: "Voa — Behavior lab", Width: 1320, Height: 1040},
-		Initial: LabModel{Allow: true, Order: [4]string{"Design", "Build", "Review", "Ship"}},
+		Initial: initialLab(),
 		Clone:   func(m LabModel) LabModel { return m },
 		Feature: app.Reduce[LabModel, LabMessage, app.None](updateLab),
 		Controls: func(c *app.Controls[LabModel, LabMessage]) *ui.FocusScope {
@@ -102,13 +106,33 @@ func BehaviorStory() (*BehaviorLab, *app.Story[LabModel, LabMessage], error) {
 	return lab, story, err
 }
 func mountLab(c *app.Controls[LabModel, LabMessage]) (*BehaviorLab, error) {
+	lab, err := labPanels(c, func(m LabModel) LabModel { return m }, func(e LabMessage) LabMessage { return e })
+	if err != nil {
+		return nil, err
+	}
+	header := ui.Box("flex-row items-center justify-between",
+		molecules.Heading("Voa behavior lab", "Reusable Go controllers, real native event handling"),
+		ui.Box("bg-white border border-zinc-200 rounded-full px-3 py-2",
+			ui.Text("HEADLESS CORE / SDL RENDERING", "text-xs font-mono text-zinc-600")))
+	focus := templates.Gallery("bg-zinc-50 p-6 gap-4", []*ui.Node{header}, [][]organisms.Panel{
+		{lab.Projects.Panel, lab.Commands.Panel}, {lab.Virtual.Panel, lab.Actions.Panel},
+	})
+	if _, err := ui.RegisterAgentActivation(c.Scope, lab.Actions.Agent, focus, "notifications", lab.Actions.Checkbox, false); err != nil {
+		return nil, err
+	}
+	lab.Focus = focus
+	return lab, nil
+}
+
+// labPanels shares the same controllers and typed intents between both galleries.
+func labPanels[M, Msg any](c *app.Controls[M, Msg], read func(M) LabModel, wrap func(LabMessage) Msg) (*BehaviorLab, error) {
 	s := c.Scope
-	project := app.BindControl(c, func(m LabModel) string { return m.Project }, func(id string) LabMessage { return LabMessage{action: pickProject, choice: id} })
-	command := app.BindControl(c, func(m LabModel) string { return m.Command }, func(id string) LabMessage { return LabMessage{action: pickCommand, choice: id} })
-	notify := app.BindControl(c, func(m LabModel) bool { return m.Notify }, func(v bool) LabMessage { return LabMessage{action: notifications, flag: v} })
-	allow := app.BindControl(c, func(m LabModel) bool { return m.Allow }, func(v bool) LabMessage { return LabMessage{action: permission, flag: v} })
-	offset := app.BindControl(c, func(m LabModel) float64 { return m.Offset }, func(v float64) LabMessage { return LabMessage{action: scroll, offset: v} })
-	order := app.BindControl(c, func(m LabModel) [4]string { return m.Order }, func([4]string) LabMessage { return LabMessage{action: moveBuild} })
+	project := app.BindControl(c, func(m M) string { return read(m).Project }, func(id string) Msg { return wrap(LabMessage{action: pickProject, choice: id}) })
+	command := app.BindControl(c, func(m M) string { return read(m).Command }, func(id string) Msg { return wrap(LabMessage{action: pickCommand, choice: id}) })
+	notify := app.BindControl(c, func(m M) bool { return read(m).Notify }, func(v bool) Msg { return wrap(LabMessage{action: notifications, flag: v}) })
+	allow := app.BindControl(c, func(m M) bool { return read(m).Allow }, func(v bool) Msg { return wrap(LabMessage{action: permission, flag: v}) })
+	offset := app.BindControl(c, func(m M) float64 { return read(m).Offset }, func(v float64) Msg { return wrap(LabMessage{action: scroll, offset: v}) })
+	order := app.BindControl(c, func(m M) [4]string { return read(m).Order }, func([4]string) Msg { return wrap(LabMessage{action: moveBuild}) })
 	projects, err := organisms.NewPicker(s, project, organisms.PickerOptions{
 		Title: "Project picker", Description: "Type to filter, arrows to highlight, Enter to commit.",
 		Placeholder: "Search projects", Empty: "No selection", Prefix: "Selected: ",
@@ -141,19 +165,9 @@ func mountLab(c *app.Controls[LabModel, LabMessage]) (*BehaviorLab, error) {
 	if err != nil {
 		return nil, err
 	}
-	actions, err := organisms.NewActions(s, notify, allow, order, func() { c.Send(LabMessage{action: moveBuild}) })
+	actions, err := organisms.NewActions(s, notify, allow, order, func() { c.Send(wrap(LabMessage{action: moveBuild})) })
 	if err != nil {
 		return nil, err
 	}
-	header := ui.Box("flex-row items-center justify-between",
-		molecules.Heading("Voa behavior lab", "Reusable Go controllers, real native event handling"),
-		ui.Box("bg-white border border-zinc-200 rounded-full px-3 py-2",
-			ui.Text("HEADLESS CORE / SDL RENDERING", "text-xs font-mono text-zinc-600")))
-	focus := templates.Gallery("bg-zinc-50 p-6 gap-4", []*ui.Node{header}, [][]organisms.Panel{
-		{projects.Panel, commands.Panel}, {virtual.Panel, actions.Panel},
-	})
-	if _, err := ui.RegisterAgentActivation(s, actions.Agent, focus, "notifications", actions.Checkbox, false); err != nil {
-		return nil, err
-	}
-	return &BehaviorLab{Focus: focus, Projects: projects, Commands: commands, Virtual: virtual, Actions: actions}, nil
+	return &BehaviorLab{Projects: projects, Commands: commands, Virtual: virtual, Actions: actions}, nil
 }
