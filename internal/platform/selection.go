@@ -131,7 +131,7 @@ type Renderer uint8
 const (
 	// Auto tries native GPU rendering before software.
 	Auto Renderer = iota
-	// CPU requires adaptive Blend2D rendering.
+	// CPU uses the retained native Voa rasterizer.
 	CPU
 	// GPU requires an SDL3 hardware device.
 	GPU
@@ -181,9 +181,6 @@ func hardware(driver, name string) bool {
 
 // OpenRenderer creates a paired window and atlas on the calling OS thread.
 func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *AtlasRenderer, error) {
-	if policy == CPU && !hasBlend {
-		return nil, nil, errors.New("CPU requires the sdl3gpu,blend2d build tags")
-	}
 	if policy > GPU {
 		return nil, nil, fmt.Errorf("invalid renderer %d", policy)
 	}
@@ -201,8 +198,8 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 			} else {
 				err = a.gpu.open(w)
 			}
-		} else if err == nil && (policy == CPU || hasBlend) {
-			err = a.UseTiledBlend2D(1, false)
+		} else if err == nil {
+			err = a.UseOwnCPU()
 		}
 		if err == nil {
 			w.state = &presentation{policy: policy, watch: C.watch_window(w.w)}
@@ -305,8 +302,8 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 		return err
 	}
 	*a = *next
-	if !w.accelerated && hasBlend {
-		if err = a.UseTiledBlend2D(1, false); err != nil {
+	if !w.accelerated {
+		if err = a.UseOwnCPU(); err != nil {
 			return err
 		}
 	}

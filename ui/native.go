@@ -10,7 +10,7 @@ type Renderer = platform.Renderer
 const (
 	// Auto prefers a supported hardware GPU and allows software recovery.
 	Auto = platform.Auto
-	// CPU requires adaptive Blend2D rendering.
+	// CPU selects the Voa-owned retained software rasterizer.
 	CPU = platform.CPU
 	// GPU requires hardware rendering and never falls back.
 	GPU = platform.GPU

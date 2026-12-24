@@ -1,7 +1,8 @@
 # Optional Blend2D CPU renderer
 
-The `sdl3gpu,blend2d` build tags add an experimental renderer; SDL2 remains the
-default and the SDL3 GPU selection is unchanged. `AtlasRenderer.UseBlend2D(n)`
+The `sdl3gpu,blend2d` build tags retain an explicit comparison backend. Normal
+CPU rendering now uses the [Voa-owned CPU renderer](own-cpu-renderer.md). SDL2
+remains the default window integration; hardware GPU selection is unchanged. `AtlasRenderer.UseBlend2D(n)`
 must be called before preparing an atlas, on an SDL **software** window. Motion
 Lab, isolation and unified fixtures expose `-blend2d` and `-blend2d-workers`.
 One worker uses Blend2D's synchronous context; 2–16 uses that total number of
@@ -9,12 +10,13 @@ threads. SDL handles windows, events and software presentation only; it does
 not create a GPU renderer in this mode.
 
 The retained scene, layout, hit testing, animation, shaping, SVG masks and
-atlas packing remain shared. Blend2D reconstructs filled polygons from the
-engine's rectangle/rounded-rectangle mesh and composites tinted atlas images.
-Its edge coverage and image sampling need not match SDL's triangle rasterizer.
-The adapter intentionally accepts only the geometry patterns currently emitted
-by the atlas renderer; unsupported geometry fails rather than silently drawing
-incorrectly. Blend2D 0.21.3 does not implement affine `fill_mask`, so the
+atlas packing remain shared. The [native shape-coverage path](shape-coverage.md)
+emits disjoint pixel-area runs for rounded fills and strokes; Blend2D groups
+these into retained shape commands and composites their constant-alpha integer
+rectangles. It also composites tinted atlas images. The previous polygon mesh
+remains available to verification benchmarks. Image sampling and channel
+rounding need not be bit-identical across renderers. Unsupported geometry
+fails rather than silently drawing incorrectly. Blend2D 0.21.3 does not implement affine `fill_mask`, so the
 adapter caches premultiplied tinted glyph and icon images for affine blitting.
 It bounds that variant cache at 4,096 entries or 32 MiB and evicts it as a
 whole. The 1024×1024 mask atlas itself uses 1 MiB. The renderer redraws and

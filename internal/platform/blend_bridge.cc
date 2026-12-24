@@ -142,6 +142,19 @@ static int draw_solids(VoaBlend *b, const SDL_Vertex *v, const int *indices, int
         std::vector<BLPoint> polygon;
         int used = 0;
         if (pos + 6 <= count && indices[pos+1] == base+1 && indices[pos+2] == base+2 && indices[pos+3] == base) {
+            const auto &p0=v[base].position,&p1=v[base+1].position,&p2=v[base+2].position,&p3=v[base+3].position;
+            // Coverage runs are pixel-aligned, including partially covered
+            // pixels. Blend2D can source-over the constant-alpha rectangle
+            // directly, without allocating polygon points or resampling.
+            bool rect=p0.y==p1.y && p1.x==p2.x && p2.y==p3.y && p3.x==p0.x &&
+                p0.x<p1.x && p0.y<p3.y && std::floor(p0.x)==p0.x && std::floor(p0.y)==p0.y &&
+                std::floor(p1.x)==p1.x && std::floor(p3.y)==p3.y && p0.x>=0 && p0.y>=0 &&
+                p1.x<=b->width && p3.y<=b->height;
+            if (rect) {
+                BLRectI r(int(p0.x),int(p0.y),int(p1.x-p0.x),int(p3.y-p0.y));
+                if (b->context.fill_rect(r,color(v[base]))!=BL_SUCCESS) return -1;
+                pos+=6;continue;
+            }
             for (int k = 0; k < 4; ++k) polygon.emplace_back(v[base+k].position.x, v[base+k].position.y);
             used = 6;
         } else if (pos + 9 <= count && indices[pos+1] == base+1 && indices[pos+2] == base+3) {
@@ -161,18 +174,8 @@ static int draw_solids(VoaBlend *b, const SDL_Vertex *v, const int *indices, int
             pos+=used;
             continue;
         }
-        // Integer, opaque, axis-aligned quads need no polygon edge rasterizer.
-        // Everything else keeps the original Blend2D polygon path.
-        bool rect = b->tiled && used == 6 && v[base].color.a == 1.0f &&
-            polygon[0].y == polygon[1].y && polygon[1].x == polygon[2].x &&
-            polygon[2].y == polygon[3].y && polygon[3].x == polygon[0].x &&
-            polygon[0].x < polygon[1].x && polygon[0].y < polygon[3].y &&
-            polygon[0].x >= 0 && polygon[0].y >= 0 && polygon[1].x <= b->width && polygon[3].y <= b->height;
-        for (const auto &p : polygon) rect = rect && std::floor(p.x)==p.x && std::floor(p.y)==p.y;
-        if (rect) {
-            BLRectI r(int(polygon[0].x),int(polygon[0].y),int(polygon[1].x-polygon[0].x),int(polygon[3].y-polygon[0].y));
-            if (b->context.fill_rect(r,color(v[base])) != BL_SUCCESS) return -1;
-        } else if (b->context.fill_polygon(polygon.data(), polygon.size(), color(v[base])) != BL_SUCCESS) return -1;
+        // Fractional/rotated legacy geometry retains the polygon path.
+        if (b->context.fill_polygon(polygon.data(), polygon.size(), color(v[base])) != BL_SUCCESS) return -1;
         pos += used;
     }
     return 0;
@@ -241,6 +244,10 @@ static int record_command(VoaBlend *b, bool textured, const SDL_Vertex *v, const
     if (b->current_count == b->current.size()) b->current.emplace_back();
     TileCommand &c = b->current[b->current_count++]; c.textured = textured;
     c.vertices.assign(v+lo, v+hi+1);
+    // Group tags only establish primitive boundaries; they do not affect
+    // the pixels. Ignore solid UVs in retained equality so inserting an
+    // earlier shape cannot dirty otherwise identical later commands.
+    if (!textured) for (auto &vert:c.vertices) vert.tex_coord={0,0};
     c.indices.clear(); c.indices.reserve(count);
     c.x0 = c.y0 = std::numeric_limits<float>::infinity();
     c.x1 = c.y1 = -std::numeric_limits<float>::infinity();
@@ -263,7 +270,22 @@ extern "C" int voa_blend_draw(void *p, int textured, const SDL_Vertex *v, int n,
     while (at < count) {
         int size = 0, base = idx[at];
         if (textured) size = 6;
-        else if (at+6 <= count && idx[at+1] == base+1 && idx[at+2] == base+2 && idx[at+3] == base) size=6;
+        else if (at+6 <= count && idx[at+1] == base+1 && idx[at+2] == base+2 && idx[at+3] == base) {
+            size=6;
+            // Untextured coverage quads carry a stable per-shape group in
+            // their unused UVs. Retain the whole shape as one tiled command,
+            // preserving draw order without thousands of tiny dirty entries.
+            if (v[base].tex_coord.y==1.0f) {
+                float group=v[base].tex_coord.x;
+                while (at+size+6<=count) {
+                    const int *p=idx+at+size;
+                    int start=p[0];
+                    if (p[1]!=start+1 || p[2]!=start+2 || p[3]!=start ||
+                        v[start].tex_coord.y!=1.0f || v[start].tex_coord.x!=group) break;
+                    size+=6;
+                }
+            }
+        }
         else if (at+9 <= count && idx[at+1] == base+1 && idx[at+2] == base+3) {
             int next=at;
             do { if (next+9 > count || idx[next] != base) return -1; next+=9; }

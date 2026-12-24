@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"sync"
+	"unsafe"
 )
 
 // Rect describes fractional device-space bounds.
@@ -257,6 +258,15 @@ func NewMask(w, h int, a []uint8) *Mask {
 		}
 	}
 	return m
+}
+
+// StorageBytes returns the memory reserved by an immutable CPU mask and its
+// acceleration spans, excluding the allocator's own metadata.
+func (m *Mask) StorageBytes() int {
+	if m == nil {
+		return 0
+	}
+	return int(unsafe.Sizeof(*m)) + cap(m.Alpha) + cap(m.spans)*int(unsafe.Sizeof(maskSpan{}))
 }
 
 // PaintMask blends coverage into the clipped destination.

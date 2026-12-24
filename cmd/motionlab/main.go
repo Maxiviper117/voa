@@ -26,18 +26,22 @@ func main() {
 	tiled := flag.Bool("tiled", false, "use experimental retained Blend2D tiles")
 	verify := flag.Bool("verify-tiles", false, "compare each tiled frame with full repaint")
 	workers := flag.Int("blend2d-workers", 1, "total Blend2D rendering threads")
-	mode := flag.String("renderer", "", "select auto, cpu or gpu")
+	mode := flag.String("renderer", "", "select auto (default), cpu or gpu")
+	legacyNative := flag.Bool("legacy-native", false, "use the original native SDL geometry renderer for comparison")
 	gallery := flag.Bool("gallery", false, "open the motion studies grid")
 	flag.Parse()
 	if *tiled {
 		*blend = true
+	}
+	if *mode == "" && !*legacyNative && !*software && !*blend && !*verify && *workers == 1 {
+		*mode = "auto"
 	}
 	var w *ui.Window
 	var a *ui.AtlasRenderer
 	var err error
 	if *mode != "" {
 		policy, ok := map[string]ui.Renderer{"auto": ui.Auto, "cpu": ui.CPU, "gpu": ui.GPU}[*mode]
-		if !ok || *software || *blend || *verify || *workers != 1 {
+		if !ok || *legacyNative || *software || *blend || *verify || *workers != 1 {
 			log.Fatal("use -renderer auto|cpu|gpu without legacy backend flags")
 		}
 		w, a, err = ui.OpenRenderer("Voa / Motion lab", 1160, 780, policy)
@@ -220,11 +224,14 @@ func main() {
 		log.Fatalf("motion end mismatch: bytes=%d revision=%d drag=%v spring=%v active=%v", bytes, l.Current.Revision, drag.Value(), spring.Value(), l.Engine.Active())
 	}
 	backend, device := w.Backend()
-	if *mode != "" && a.AdaptiveCPU() {
+	if *mode != "" && a.AdaptiveCPU() && !a.OwnCPU() {
 		*blend = true
 		*tiled = true
 	}
-	if *blend {
+	if a.OwnCPU() {
+		*tiled = true
+		backend, device = "voa-cpu", "Voa raster / SDL software presentation"
+	} else if *blend {
 		backend, device = "blend2d", "cpu / SDL software presentation"
 	}
 	report := map[string]any{

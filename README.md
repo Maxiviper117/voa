@@ -71,9 +71,16 @@ From the repository root in PowerShell, run the following. Close each window to 
 
 For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -o dist/windows/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
 
+### Native shape rendering
+
+Rounded fills, borders and focus rings use [native area coverage](docs/shape-coverage.md)
+with device-pixel antialiasing rather than chord tessellation. The shared
+shape path supports fractional placement, radius morphing and transformed
+motion independently of the font and icon atlas.
+
 ### Native text
 
-The atlas and experimental own CPU painter share the font service: fast
+The GPU atlas and production Voa CPU painter share the font service: fast
 HarfBuzz runs for simple text, Pango itemization (HarfBuzz/FriBidi/Fontconfig)
 for mixed-direction and fallback scripts, and Cairo/FreeType grayscale
 coverage. Each glyph cache entry includes its font identity and quarter-pixel
@@ -90,12 +97,12 @@ s, err := style.Style{Size: 13.5}.WithVariableFont("Installed Variable Family",
 Axes are canonicalized, actual support depends on the installed font, and the
 legacy Cairo-only `Window.Present` fixture is not a variable-font path. Color
 emoji rendering, multi-line editing/wrapping, accessibility navigation, and
-native per-monitor DPI policy are outside this experimental feature. The default single-texture SDL/GPU path keeps its explicit cache
+native per-monitor DPI policy are outside this text feature. The default single-texture SDL/GPU path keeps its explicit cache
 limits (it rejects exhaustion rather than evicting entries referenced by
-retained draw commands). The experimental own CPU hybrid renderer uses
-a separate generation-safe bounded paged R8 cache, linear-light glyph
-coverage, optional small-size outline darkening, and safe opt-in RGB/BGR
-masks only for device-matched opaque final composition. The native window
+retained draw commands). The production CPU renderer uses bounded immutable grayscale masks and
+linear-light glyph composition without a fixed texture atlas. Optional
+small-size outline darkening and device-matched RGB/BGR masks remain
+research paths, not the production default. The native window
 path now differentiates logical UI coordinates and physical drawable size
 and invalidates font resources when display scale changes. A headless GPU
 outline-glyph probe supports actual transformed quadratic paths and
@@ -188,11 +195,13 @@ defer atlas.Close()
 - `ui.Auto` tries SDL3's native GPU choice (Direct3D 12 or Vulkan), checks
   the adapter name and creates the motion pipeline. It accepts recognized
   integrated adapters and rejects known software renderers and unknown names.
-  This name check is a heuristic. Fallback uses adaptive Blend2D when built,
-  otherwise SDL software. An SDL2 build uses its existing software path.
-- `ui.CPU` requires `sdl3gpu,blend2d` and selects one-worker adaptive tiles.
+  This name check is a heuristic. Fallback uses Voa's own retained CPU raster
+  renderer on SDL2 or SDL3.
+- `ui.CPU` selects Voa's production software rasterizer without requiring the
+  SDL3 or Blend2D build tags. See [own CPU renderer](docs/own-cpu-renderer.md).
 - `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
-  The original constructors and benchmark flags keep their existing behavior.
+  Low-level constructors and explicit legacy benchmark flags remain available
+  for comparisons; ordinary application and demo selection uses `ui.Auto`.
 
 On SDL3, keep polling input and check `w.NeedsRedraw()` before waiting idle.
 Expose, restore, resize and renderer events invalidate the last presentation.
@@ -206,8 +215,9 @@ the retained root on the same window and retry on software. Recovery does
 not migrate back to the GPU. Handle returned errors by closing the pair.
 A driver hang or process termination cannot be recovered this way.
 
-After the [Windows Blend2D build](docs/cpu-renderer.md#windows-build), try
-`./dist/windows-blend2d/bin/motionlab.exe -renderer auto` (or `cpu`, `gpu`).
+Run Motion Lab with `-renderer auto` (the default), `cpu` or `gpu`.
+For explicit comparison with the optional [Blend2D build](docs/cpu-renderer.md#windows-build),
+use `-blend2d -tiled`; use `-legacy-native` for the old SDL geometry path.
 In a configured native build environment with hardware and both dependencies,
 set `VOA_TEST_SELECTION=1` and run
 `go test -tags=sdl3gpu,blend2d -count=1 ./internal/platform`.

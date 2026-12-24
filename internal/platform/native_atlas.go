@@ -9,6 +9,8 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
+	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/style"
 	"math"
 	"slices"
 	"sync/atomic"
@@ -28,7 +30,10 @@ type atlasKey struct {
 	face       uint32
 	phase      uint8
 }
-type atlasEntry struct{ x, y, w, h, left, top int }
+type atlasEntry struct {
+	x, y, w, h, left, top int
+	cpu                   *cpuMaskEntry
+}
 type fontKey struct {
 	size               float64
 	bold, mono         bool
@@ -63,6 +68,8 @@ type AtlasStats struct {
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
+	own                                       *ownCPU
+	shapeCoverage                             shapeCoverageState
 	fontEpoch                                 uint64
 	expDamage                                 experimentalDamage
 	expFixedPatch                             bool
@@ -104,6 +111,7 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 // Close releases the native fonts and textures owned by the renderer.
 func (a *AtlasRenderer) Close() {
 	a.fontEpoch = 0
+	a.own = nil
 	a.expDamage.close()
 	a.blend.close()
 	a.gpu.close()
@@ -116,8 +124,8 @@ func (a *AtlasRenderer) Close() {
 	}
 }
 
-// AdaptiveCPU reports whether the atlas uses the retained Blend2D tile compositor.
-func (a *AtlasRenderer) AdaptiveCPU() bool { return a.blend.tiled() }
+// AdaptiveCPU reports whether the renderer uses a retained CPU compositor.
+func (a *AtlasRenderer) AdaptiveCPU() bool { return a.own != nil || a.blend.tiled() }
 
 // Counts returns the number of atlas entries and cached shaped runs, respectively.
 func (a *AtlasRenderer) Counts() (int, int) { return len(a.entries), len(a.runs) }
@@ -224,11 +232,18 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	}
 	e := atlasEntry{w: int(m.w), h: int(m.h), left: int(m.left), top: int(m.top)}
 	if e.w == 0 || e.h == 0 {
+		if a.own != nil && len(a.entries) >= cpuMaskEntries {
+			clear(a.entries)
+			a.own.maskBytes = 0
+		}
 		a.entries[k] = e
 		return e, nil
 	}
 	if m.pixels == nil {
 		return e, fmt.Errorf("mask allocation failed")
+	}
+	if a.own != nil {
+		return a.storeCPUMask(k, e, m.pixels)
 	}
 	if a.x+e.w+1 >= atlasSize {
 		a.x = 1
@@ -299,7 +314,7 @@ func arcSegments(r, tolerance float64) int {
 	return min(maxArcSegments, max(2, int(math.Ceil(math.Pi/(4*math.Acos(1-tolerance/r))))))
 }
 
-func (a *AtlasRenderer) fill(b Rect, r float64, col Color) {
+func (a *AtlasRenderer) vectorFill(b Rect, r float64, col Color) {
 	a.fillContour(b, r, col, min(16, arcSegments(min(r, b.W/2, b.H/2), .25)))
 }
 
@@ -341,7 +356,7 @@ func (a *AtlasRenderer) fillContour(b Rect, r float64, col Color, segments int) 
 // border builds three connected strips: outer coverage, stroke and inner
 // coverage. An optional fan fills the interior without covering the stroke.
 // Keep this topology in sync with border_size in blend_bridge.cc.
-func (a *AtlasRenderer) border(b Rect, radius, width float64, stroke, background Color) {
+func (a *AtlasRenderer) vectorBorder(b Rect, radius, width float64, stroke, background Color) {
 	r := min(radius, b.W/2, b.H/2)
 	segments := arcSegments(r, .05)
 	if 2*width >= min(b.W, b.H) {
@@ -412,7 +427,14 @@ func (a *AtlasRenderer) shapes(n *Node) {
 		}
 		a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)}
 	}()
-	b, s := n.Bounds, n.Style
+	a.nodeShapes(n, n.Style)
+	for _, c := range n.Children {
+		a.shapes(c)
+	}
+}
+
+func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
+	b := n.Bounds
 	if rw := s.RingWidth; rw > 0 {
 		a.border(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, rw, s.RingColor, 0)
 	}
@@ -433,10 +455,6 @@ func (a *AtlasRenderer) shapes(n *Node) {
 			a.fill(Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
 		}
 	}
-
-	for _, c := range n.Children {
-		a.shapes(c)
-	}
 }
 func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 	if e.w <= 0 || e.h <= 0 {
@@ -453,6 +471,9 @@ func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 	u1, v1 := (float64(e.x)+l-x)/atlasSize, (float64(e.y)+t-y)/atlasSize
 	u2, v2 := (float64(e.x)+r-x)/atlasSize, (float64(e.y)+b-y)/atlasSize
 	o := len(a.textured)
+	if a.own != nil {
+		a.own.register(o, e.cpu, ownraster.Rect{X: l - x, Y: t - y, W: r - l, H: b - t})
+	}
 	a.textured = append(a.textured, vertex(l, t, u1, v1, col), vertex(r, t, u2, v1, col), vertex(r, b, u2, v2, col), vertex(l, b, u1, v2, col))
 	a.texturedIndices = append(a.texturedIndices, C.int(o), C.int(o+1), C.int(o+2), C.int(o), C.int(o+2), C.int(o+3))
 	a.stats.Quads++
@@ -549,6 +570,9 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 		s.poses = nil
 		a.lastText = append(a.lastText[:0], a.textured...)
 		a.lastIndices = append(a.lastIndices[:0], a.texturedIndices...)
+		if a.own != nil {
+			a.own.rememberRefs()
+		}
 	}
 	return st, err
 }
@@ -556,6 +580,9 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (AtlasStats, error) {
 	defer a.withScaledStyles(root)()
 	a.stats = AtlasStats{}
+	if a.own != nil {
+		a.own.invalidateStatic()
+	}
 	if layout || !a.ready {
 		a.gpu.invalidate()
 		t := time.Now()
@@ -565,6 +592,8 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		root.Layout(Rect{X: 0, Y: 0, W: float64(a.w.Width), H: float64(a.w.Height)})
 		a.stats.Layout = time.Since(t)
 		a.solidRanges = map[*Node]vertexSpan{}
+		a.shapeCoverage.clipped = false
+		a.shapeCoverage.group = 0
 		a.solid = a.solid[:0]
 		a.solidIndices = a.solidIndices[:0]
 		a.shapes(root)
@@ -574,11 +603,14 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	a.texturedRanges = map[*Node]vertexSpan{}
 	a.textured = a.textured[:0]
 	a.texturedIndices = a.texturedIndices[:0]
+	if a.own != nil {
+		a.own.resetRefs()
+	}
 	if err := a.contents(root); err != nil {
 		return a.stats, err
 	}
 	if a.w.state != nil {
-		if same && slices.Equal(a.textured, a.lastText) && slices.Equal(a.texturedIndices, a.lastIndices) {
+		if same && slices.Equal(a.textured, a.lastText) && slices.Equal(a.texturedIndices, a.lastIndices) && (a.own == nil || a.own.sameRefs()) {
 			return a.stats, nil
 		}
 		a.gpu.invalidate()
@@ -635,6 +667,20 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 
 // ValidateAtlas checks the consistency of cached atlas entries.
 func (a *AtlasRenderer) ValidateAtlas() error {
+	if a.own != nil {
+		for k, e := range a.entries {
+			if e.w <= 0 || e.h <= 0 {
+				continue
+			}
+			if e.cpu == nil || e.cpu.mask == nil || e.cpu.mask.W != e.w || e.cpu.mask.H != e.h {
+				return fmt.Errorf("invalid CPU mask: %+v", k)
+			}
+		}
+		if a.own.maskBytes > cpuMaskBudget || len(a.entries) > cpuMaskEntries {
+			return fmt.Errorf("CPU mask cache limit")
+		}
+		return nil
+	}
 	type pair struct {
 		k atlasKey
 		e atlasEntry
