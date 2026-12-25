@@ -122,6 +122,9 @@ func (n *Window) nativeTreeFrame(root *Node, shot string) (AtlasStats, error) {
 		if e != nil || !st.Deferred {
 			return st, e
 		}
+		if e := PumpPresentationFixture(n); e != nil {
+			return st, e
+		}
 		time.Sleep(time.Millisecond)
 	}
 	return AtlasStats{}, fmt.Errorf("native frame timed out")

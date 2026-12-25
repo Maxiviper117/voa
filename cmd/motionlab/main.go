@@ -90,7 +90,7 @@ func main() {
 		log.Fatal("app and renderer share a thread")
 	}
 	draw := func(path string) ui.AtlasStats {
-		st, e := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return l.Present(path) })
+		st, e := engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return l.Present(path) })
 		must(e)
 		return st
 	}

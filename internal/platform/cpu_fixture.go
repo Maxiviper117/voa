@@ -14,8 +14,9 @@ import (
 // native host contract. It is not an OS drawable and cannot prove desktop
 // window-system behavior.
 type fixtureCPUSurface struct {
-	host  *nativeWindowHost
-	frame *ownraster.Surface
+	host    *nativeWindowHost
+	frame   *ownraster.Surface
+	blocked bool
 }
 
 func (p *fixtureCPUSurface) name() string { return "native-fixture-memory" }
@@ -30,6 +31,9 @@ func (p *fixtureCPUSurface) submit(s *ownraster.Surface, dirty []image.Rectangle
 	w, h, ok := p.size()
 	if !ok || s.W != w || s.H != h {
 		return fmt.Errorf("fixture surface stale or closed")
+	}
+	if p.blocked {
+		return errCPUDeferred
 	}
 	if p.frame == nil || p.frame.W != w || p.frame.H != h {
 		p.frame = ownraster.New(w, h)
@@ -65,4 +69,18 @@ func OpenCPUFixture(width, height int) (*Window, *AtlasRenderer, error) {
 		return nil, nil, fmt.Errorf("native host fixture unavailable")
 	}
 	return pairNativeHost(h, &fixtureCPUSurface{host: h}, CPU)
+}
+
+// SetCPUFixtureBlocked controls backpressure only on an explicitly constructed
+// memory fixture, never on a real window. Use on the owner thread.
+func SetCPUFixtureBlocked(w *Window, blocked bool) bool {
+	if w == nil || w.cpuPresent == nil {
+		return false
+	}
+	p, ok := w.cpuPresent.target.(*fixtureCPUSurface)
+	if !ok {
+		return false
+	}
+	p.blocked = blocked
+	return true
 }

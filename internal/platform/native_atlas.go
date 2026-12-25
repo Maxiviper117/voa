@@ -691,7 +691,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		return a.stats, nil
 	}
 	if a.w.cpuPresent != nil {
-		if shot != "" {
+		if !a.stats.Deferred && shot != "" {
 			if err := a.w.cpuPresent.capture(shot, a.w.Width, a.w.Height); err != nil {
 				return a.stats, err
 			}

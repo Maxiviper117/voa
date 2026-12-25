@@ -10,6 +10,7 @@ package platform
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -19,8 +20,14 @@ import (
 	"github.com/Maxiviper117/voa/internal/ownraster"
 )
 
+// errCPUDeferred is a nonblocking refusal: no pixels were transferred and
+// no new frame may be published. The target will become writable after native
+// event dispatch (for example, a compositor buffer release).
+var errCPUDeferred = errors.New("CPU presentation deferred")
+
 // cpuSurface separates presentation of opaque pixels from scene rasterization.
 // Submit must complete source reads before returning; the canvas may be reused.
+// A busy asynchronous target returns errCPUDeferred without staging pixels.
 type cpuSurface interface {
 	name() string
 	size() (int, int, bool)

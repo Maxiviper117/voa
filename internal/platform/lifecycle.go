@@ -66,3 +66,12 @@ func QueueLogicalClickFixture(w *Window, x, y float64) bool {
 	nx, ny := w.Metrics().LogicalToNative(x, y)
 	return w.queueLegacyClick(nx, ny)
 }
+
+// PumpPresentationFixture advances native completion events between scripted
+// retries. Ordered input stays queued and no live render callback is armed.
+func PumpPresentationFixture(w *Window) error {
+	if w.host != nil {
+		return w.host.pump()
+	}
+	return nil
+}
