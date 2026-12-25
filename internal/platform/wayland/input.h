@@ -2,6 +2,7 @@
 #define VOA_WAYLAND_INPUT_H
 #include <stdint.h>
 #include <stddef.h>
+#include <poll.h>
 #include <wayland-client.h>
 typedef struct VoaWLInputState VoaWLInputState;
 typedef struct {
@@ -25,6 +26,15 @@ void voa_input_tick(VoaWLInputState*,int64_t);
 int voa_input_next(VoaWLInputState*,int,VoaWLInput*);
 int voa_input_inject(VoaWLInputState*,VoaWLInput,const char*,size_t);
 int voa_input_cursor(VoaWLInputState*,int);
+void voa_input_data_manager(VoaWLInputState*,struct wl_data_device_manager*);
+int voa_input_data_fds(VoaWLInputState*,struct pollfd*,int);
+int voa_input_clipboard(VoaWLInputState*,uint64_t,int,const char*,size_t,int64_t);
+void voa_input_fixture_data_enable(VoaWLInputState*);
+void voa_input_fixture_data_focus(VoaWLInputState*,int);
+void voa_input_fixture_data_serial(VoaWLInputState*,uint32_t,int64_t);
+int voa_input_fixture_data_confirm(VoaWLInputState*,int);
+int voa_input_fixture_data_read(VoaWLInputState*,uint64_t,int64_t);
+int voa_input_fixture_data_send(VoaWLInputState*,int64_t);
 int voa_input_fixture_layout(VoaWLInputState*,const char*,const char*);
 int voa_input_fixture_mods(VoaWLInputState*,int,int,int,int);
 int voa_input_fixture_key(VoaWLInputState*,const char*,int,int64_t);

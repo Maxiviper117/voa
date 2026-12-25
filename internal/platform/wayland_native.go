@@ -88,11 +88,11 @@ func (h *waylandWindowHost) arm(bool)        {}
 func (h *waylandWindowHost) expose() bool {
 	return uint64(threadid.Current()) == h.owner && h.h.Expose()
 }
-func (h *waylandWindowHost) wake() bool                            { return h.h.Wake() }
-func (h *waylandWindowHost) setCursor(c Cursor) bool               { return h.h.Cursor(int(c)) }
-func (h *waylandWindowHost) clipboard(scene.ClipboardRequest) bool { return false }
-func (h *waylandWindowHost) dropZones(z []scene.DropZone) bool     { return len(z) == 0 }
-func (h *waylandWindowHost) dropAck(uint64, bool) bool             { return false }
+func (h *waylandWindowHost) wake() bool                              { return h.h.Wake() }
+func (h *waylandWindowHost) setCursor(c Cursor) bool                 { return h.h.Cursor(int(c)) }
+func (h *waylandWindowHost) clipboard(r scene.ClipboardRequest) bool { return h.h.Clipboard(r) }
+func (h *waylandWindowHost) dropZones(z []scene.DropZone) bool       { return len(z) == 0 }
+func (h *waylandWindowHost) dropAck(uint64, bool) bool               { return false }
 
 // Direct XKB text works for a focused input. Wayland text-input protocol
 // negotiation is a separate slice; no native IME session is claimed.

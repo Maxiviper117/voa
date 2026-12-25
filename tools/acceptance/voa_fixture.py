@@ -348,3 +348,27 @@ class WaylandSeat:
 
     def touch_cancel_no_frame(self): return int(self.report["TouchCancelNoFrame"])
     def touch_id_reused(self): return int(self.report["TouchIDReused"])
+
+
+class WaylandClipboard:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_CLIPBOARD_REPORT"]) / "clipboard.json").read_text())
+
+    def confirmed(self): return int(self.report["Confirmed"])
+    def rejected(self): return int(self.report["Rejected"])
+    def stale_ignored(self): return int(self.report["StaleIgnored"])
+    def no_gesture(self): return int(self.report["NoGesture"])
+    def serial_consumed(self): return int(self.report["SerialConsumed"])
+    def focus_cancelled(self): return int(self.report["FocusCancelled"])
+    def timed_out(self): return int(self.report["TimedOut"])
+    def too_large(self): return int(self.report["TooLarge"])
+    def invalid_utf8(self): return int(self.report["InvalidUTF8"])
+    def nul_rejected(self): return int(self.report["NULRejected"])
+    def partial_read(self): return int(self.report["PartialRead"])
+    def immutable_send(self): return int(self.report["ImmutableSend"])
+    def broken_reader(self): return int(self.report["BrokenReader"])
+    def reads(self): return self.report["Reads"]
+    def writes(self): return self.report["Writes"]
+    def bytes(self): return self.report["Bytes"]

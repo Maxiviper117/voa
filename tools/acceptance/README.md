@@ -77,3 +77,7 @@ with the Wayland SDK; the memory fixture is separate from a real compositor.
 `python tools/acceptance/run.py WaylandSeat` measures 17 native FIFO, pointer,
 XKB composition, repeat and cursor admission properties with an explicit
 protocol-equivalent fixture; the negative control rejects its pointer count.
+
+`python tools/acceptance/run.py WaylandClipboard` checks 16 measured
+clipboard contract properties. The fixture uses real nonblocking pipes, not a
+real compositor selection exchange.

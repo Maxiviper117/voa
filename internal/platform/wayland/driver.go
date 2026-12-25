@@ -177,12 +177,18 @@ func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
 	if h.h == nil || C.voa_wl_input_next(h.h, flag(latest), &e) == 0 {
 		return scene.ControlInput{}, false
 	}
-	text := C.GoString(&e.text[0])
+	text := ""
+	if e.payload == nil && e.payload_size > 0 && e.payload_size < C.size_t(len(e.text)) {
+		text = C.GoStringN(&e.text[0], C.int(e.payload_size))
+	}
 	if e.payload != nil {
 		text = C.GoStringN(e.payload, C.int(e.payload_size))
 		C.free(unsafe.Pointer(e.payload))
 	}
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		if int(e.kind) == scene.ClipboardResultKind {
+			return scene.ControlInput{Kind: scene.ClipboardResultKind, ClipboardID: uint64(e.clipboard_id)}, true
+		}
 		return scene.ControlInput{Kind: 3}, true
 	}
 	return scene.ControlInput{Kind: int(e.kind), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Ctrl: e.ctrl != 0, ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Text: text}, true
@@ -226,3 +232,29 @@ func (h *Host) fixtureWheel(x, y, axis float64, discrete, value120 int32) bool {
 }
 
 func (h *Host) fixtureTouchCancel() { C.voa_wl_fixture_touch_cancel(h.h) }
+
+// Clipboard starts one explicitly requested native data-device transfer.
+// A successful return means accepted for processing, not clipboard ownership.
+func (h *Host) Clipboard(r scene.ClipboardRequest) bool {
+	if h.h == nil || r.ID == 0 || len(r.Text) > scene.MaxClipboardBytes || !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, 0) {
+		return false
+	}
+	return C.voa_wl_clipboard(h.h, C.uint64_t(r.ID), flag(r.Write), (*C.char)(unsafe.Pointer(unsafe.StringData(r.Text))), C.size_t(len(r.Text))) != 0
+}
+func (h *Host) fixtureDataEnable()      { C.voa_wl_fixture_data_enable(h.h) }
+func (h *Host) fixtureDataFocus(f bool) { C.voa_wl_fixture_data_focus(h.h, flag(f)) }
+func (h *Host) fixtureDataSerial(serial uint32, at int64) {
+	C.voa_wl_fixture_data_serial(h.h, C.uint32_t(serial), C.int64_t(at))
+}
+func (h *Host) fixtureDataRequest(id uint64, write bool, text string, at int64) bool {
+	return C.voa_wl_fixture_data_request(h.h, C.uint64_t(id), flag(write), (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)), C.int64_t(at)) != 0
+}
+func (h *Host) fixtureDataConfirm(mode int) bool {
+	return C.voa_wl_fixture_data_confirm(h.h, C.int(mode)) != 0
+}
+func (h *Host) fixtureDataRead(id uint64, at int64) int {
+	return int(C.voa_wl_fixture_data_read(h.h, C.uint64_t(id), C.int64_t(at)))
+}
+func (h *Host) fixtureDataSend(at int64) int {
+	return int(C.voa_wl_fixture_data_send(h.h, C.int64_t(at)))
+}

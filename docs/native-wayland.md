@@ -67,12 +67,36 @@ through SDL/XWayland. Ordinary native Win32/XCB builds remain unchanged.
   cursor surface. A static fallback image is used; animation remains separate.
 
 Client-side decorations, multiple independent seats, pen tablets,
-compositor text-input/IME, clipboard, native drag/drop, accessibility and
+compositor text-input/IME, native drag/drop, accessibility and
 Vulkan Wayland WSI require separate protocol integrations and tests. Direct
 XKB text works with focused editors, but does not claim native IME support.
-Native drop regions fail closed; clipboard requests explicitly fail until
-the data-device slice. Physical input and cursor display remain unverified
+Native drop regions fail closed until their dedicated data-device slice.
+Physical input and cursor display remain unverified
 in the restricted cloud; this is not yet full production platform parity.
+
+## Wayland clipboard
+
+The native owner binds the compositor's data-device manager for its seat.
+Clipboard reads are initiated only by an explicit application request while
+focused. The selected UTF-8/plain-text offer is read through a nonblocking pipe
+with a 1 MiB bound, bounded per-pump budget and timeout; partial reads do not
+publish a success. Invalid UTF-8 or embedded NUL returns a failure receipt
+rather than truncating the text.
+
+Writes require a fresh user-gesture serial, consumed once. Wayland's
+`set_selection` request is not an ownership acknowledgement. Offer a random
+opaque MIME marker with the normal text types and acknowledge the application's
+write only after the compositor returns that exact marker in the focused
+client's selection event. A stale marker, superseded request, focus loss or
+timeout cannot cause the editor to delete a cut selection. Each destination
+write uses an immutable bounded source snapshot; broken readers cannot kill the
+application via SIGPIPE. Pipe completion participates in the normal native
+poll loop without blocking rendering. Native drag offers remain rejected until
+their separate acceptance and receipt implementation.
+
+The fixture uses real pipes but injects compositor ownership notifications.
+It is not a cross-application clipboard exchange test; actual compositor
+ownership/clipboard-manager behavior still requires desktop acceptance.
 
 ## Verification
 
@@ -80,6 +104,10 @@ in the restricted cloud; this is not yet full production platform parity.
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandBufferContract -v
 bash model/verify-wayland-buffers.sh
 bash model/verify-wayland-seat.sh
+bash model/verify-wayland-clipboard.sh
+go test -tags nativewayland ./internal/platform/wayland -run TestWaylandClipboardContract -v
+python tools/acceptance/run.py WaylandClipboard
+python tools/acceptance/run.py WaylandClipboard --negative-control
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandSeatContract -v
 python tools/acceptance/run.py WaylandSeat
 python tools/acceptance/run.py WaylandSeat --negative-control
