@@ -14,6 +14,7 @@ package platform
 import "C"
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"os"
 	"runtime"
@@ -30,6 +31,7 @@ type Window struct {
 	closed            bool
 	frameWake         *FrameWake
 	cpuPresent        *cpuPresentation
+	vulkan            *vulkan.Driver
 	nativeCPUFallback bool
 	metrics           DisplayMetrics
 	metricsDirty      bool
@@ -151,6 +153,10 @@ func (n *Window) Close() {
 	n.stopWatch()
 	if n.frameWake != nil {
 		n.frameWake.stop()
+	}
+	if n.vulkan != nil {
+		n.vulkan.Close()
+		n.vulkan = nil
 	}
 	if n.cpuPresent != nil {
 		n.cpuPresent.target.close()

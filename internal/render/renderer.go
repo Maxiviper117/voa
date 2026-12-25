@@ -180,7 +180,7 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity, Logical: true})
 	}
 	st, e := r.Atlas.MotionFrame(poses, shot)
-	if e != nil {
+	if e != nil || st.Deferred {
 		return st, e
 	}
 	// Publish hit geometry only after successful native presentation. Captured pointer

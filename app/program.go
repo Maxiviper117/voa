@@ -432,8 +432,13 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			presented = changed || active || w.NeedsRedraw()
 			if presented {
 				before := time.Now()
-				if _, err := r.Present(""); err != nil {
+				st, err := r.Present("")
+				if err != nil {
 					return false, err
+				}
+				if st.Deferred {
+					pace.Deferred(time.Since(start))
+					return false, nil
 				}
 				pace.Presented(now, time.Since(start))
 				if test != nil {

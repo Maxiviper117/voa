@@ -56,6 +56,13 @@ func (p *Pacer) Wait(now time.Duration, work bool, fallback time.Duration) time.
 	return min(fallback, p.next-now)
 }
 
+// Deferred schedules a short retry after a nonblocking GPU acquire or resize
+// without recording a presented frame or spinning the event owner.
+func (p *Pacer) Deferred(now time.Duration) {
+	p.next = now + time.Millisecond
+	p.armed = true
+}
+
 // Presented records the rendering interval (including scene preparation).
 // Short scheduling jitter does not move the grid. Work that overruns one or
 // more slots jumps directly to the next available slot. The half-interval

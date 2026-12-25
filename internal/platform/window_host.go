@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/scene"
 )
 
@@ -60,6 +61,11 @@ func openNativeHost(title string, width, height int) *nativeWindowHost {
 		return nil
 	}
 	return &nativeWindowHost{h}
+}
+func (h *nativeWindowHost) gpuSurface() (vulkan.Surface, bool) {
+	var connection, window C.uintptr_t
+	ok := C.voa_host_gpu_handles(h.handle, &connection, &window) != 0
+	return vulkan.Surface{Connection: uintptr(connection), Window: uintptr(window)}, ok
 }
 func (h *nativeWindowHost) name() string { return C.GoString(C.voa_host_name(h.handle)) }
 func (h *nativeWindowHost) metrics() (DisplayMetrics, bool) {

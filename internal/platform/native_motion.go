@@ -72,7 +72,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 			}
 		}
 	}
-	if a.own == nil && a.expDamage.usable(poses) {
+	if a.w.vulkan == nil && a.own == nil && a.expDamage.usable(poses) {
 		return a.experimentalDamageFrame(poses, shot)
 	}
 	a.expDamage.invalidate()
@@ -128,37 +128,38 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		st.Prepare = start.elapsed()
 
 		rasterStart := motionClock(time.Now())
+		a.vkGeometry.capture = shot != ""
 		if err := a.beginGeometry(); err != nil {
 			return st, err
 		}
-		draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
+		draw := func(textured bool, v []C.GPUVertex, i []C.int) error {
 			if len(v) == 0 || len(i) == 0 {
 				return nil
 			}
-			if err := a.drawGeometry(texture != nil, v, i); err != nil {
+			if err := a.drawGeometry(textured, v, i); err != nil {
 				return err
 			}
 			st.GeometryCalls++
 			return nil
 		}
-		if err := draw(nil, a.motionSolid, staticIndices(a.solidIndices, spans)); err != nil {
+		if err := draw(false, a.motionSolid, staticIndices(a.solidIndices, spans)); err != nil {
 			return st, err
 		}
-		if err := draw(a.tex, a.motionText, staticIndices(a.texturedIndices, textSpans)); err != nil {
+		if err := draw(true, a.motionText, staticIndices(a.texturedIndices, textSpans)); err != nil {
 			return st, err
 		}
 		// Draw each moving sibling layer as shape then glyphs so intersecting cards occlude correctly.
 		for i, r := range spans {
 			if a.rerasterShapePose(poses[i]) {
 				v, indices := a.coveragePose(poses[i])
-				if err := draw(nil, v, indices); err != nil {
+				if err := draw(false, v, indices); err != nil {
 					return st, err
 				}
-			} else if err := draw(nil, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+			} else if err := draw(false, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
 				return st, err
 			}
 			tr := textSpans[i]
-			if err := draw(a.tex, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
+			if err := draw(true, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
 				return st, err
 			}
 		}
@@ -168,6 +169,15 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if err := a.finishGeometry(&st); err != nil {
 			return st, err
 		}
+	}
+	if a.w.vulkan != nil {
+		if !st.Deferred && shot != "" {
+			if err := a.w.captureVulkan(shot); err != nil {
+				return st, err
+			}
+		}
+		st.Submit = start.elapsed() - st.Prepare
+		return st, nil
 	}
 	if a.w.cpuPresent != nil {
 		if shot != "" {

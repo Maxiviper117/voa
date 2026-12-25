@@ -141,6 +141,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"os"
 	"runtime/cgo"
 	"slices"
@@ -156,7 +157,7 @@ const (
 	Auto Renderer = iota
 	// CPU uses the retained native Voa rasterizer.
 	CPU
-	// GPU requires an SDL3 hardware device.
+	// GPU requires a qualified hardware device on the selected backend.
 	GPU
 )
 
@@ -216,12 +217,22 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 		return nil, nil, fmt.Errorf("invalid VOA_CPU_PRESENT %q", presentMode)
 	}
 	mode := os.Getenv("VOA_WINDOW_HOST")
+	if mode == "" && vulkan.Compiled() {
+		mode = "auto"
+	}
 	if mode != "" && mode != "auto" && mode != "native" && mode != "sdl" {
 		return nil, nil, fmt.Errorf("invalid VOA_WINDOW_HOST %q", mode)
 	}
+	if (mode == "native" || mode == "auto") && policy != CPU && vulkan.Compiled() {
+		if w, a, e := openVulkanRenderer(title, width, height, policy); e == nil {
+			return w, a, nil
+		} else if policy == GPU {
+			return nil, nil, e
+		}
+	}
 	if mode == "native" {
 		if policy == GPU {
-			return nil, nil, fmt.Errorf("native window host currently requires CPU rendering")
+			return nil, nil, fmt.Errorf("native GPU requires the nativevulkan build tag")
 		}
 		if presentMode == "sdl" {
 			return nil, nil, fmt.Errorf("native window host requires native CPU presentation")
@@ -397,6 +408,11 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 	w := a.w
 	s := w.state
 	s.valid = false
+	if w.vulkan != nil {
+		err = a.rebuildVulkan(lost, m)
+		w.state.failed = err
+		return err
+	}
 	if w.cpuPresent != nil {
 		if lost && w.nativeCPUFallback {
 			w.cpuPresent.target.close()
@@ -592,7 +608,7 @@ func (a *AtlasRenderer) MotionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		st, err = a.motionFrame(poses, shot)
 	}
-	if err == nil {
+	if err == nil && !st.Deferred {
 		s.valid = true
 		s.static = false
 		s.poses = append(s.poses[:0], poses...)

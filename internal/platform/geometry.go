@@ -37,6 +37,10 @@ func (a *AtlasRenderer) UseTiledBlend2D(workers int, verify bool) error {
 }
 
 func (a *AtlasRenderer) beginGeometry() error {
+	if a.w.vulkan != nil {
+		a.vkGeometry.begin()
+		return nil
+	}
 	if a.own != nil {
 		a.own.canvas.Begin()
 		return nil
@@ -50,6 +54,9 @@ func (a *AtlasRenderer) beginGeometry() error {
 	return nil
 }
 func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indices []C.int) error {
+	if a.w.vulkan != nil {
+		return a.vkGeometry.draw(textured, vertices, indices, a.w.Width, a.w.Height)
+	}
 	if a.own != nil {
 		return a.own.draw(textured, vertices, indices)
 	}
@@ -66,6 +73,9 @@ func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indi
 	return nil
 }
 func (a *AtlasRenderer) finishGeometry(st *AtlasStats) error {
+	if a.w.vulkan != nil {
+		return a.vkGeometry.finish(a.w, st)
+	}
 	if a.own != nil {
 		return a.own.finish(a.w, st)
 	}
