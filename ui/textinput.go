@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/Maxiviper117/voa/behavior"
-	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 // editorClipboard exposes only immutable selection snapshots and validated edit
@@ -10,7 +9,7 @@ import (
 type editorClipboard struct {
 	snapshot func() editorSnapshot
 	replace  func(string, bool) bool
-	applyIME func(scene.IMEUpdate) bool
+	applyIME func(before, after editorSnapshot) bool
 }
 type editorSnapshot struct {
 	value     string
@@ -61,17 +60,15 @@ func TextInput(s *Scope, label string, value *Signal[string], opts ControlOption
 		return true
 	}
 	c.text = func(v string) bool { return replace(v, false) }
-	c.editor = &editorClipboard{snapshot: func() editorSnapshot { v := value.Peek(); reconcile(v); return editorSnapshot{v, selection} }, replace: replace, applyIME: func(u scene.IMEUpdate) bool {
+	c.editor = &editorClipboard{snapshot: func() editorSnapshot { v := value.Peek(); reconcile(v); return editorSnapshot{v, selection} }, replace: replace, applyIME: func(before, after editorSnapshot) bool {
 		old := value.Peek()
 		reconcile(old)
-		candidate := selection
-		next, ok := candidate.ApplyIMEWithOptions(old, u.Commit, u.DeleteBefore, u.DeleteAfter, 256, behavior.IMEOptions{CommitPresent: u.CommitPresent, Caret: u.CommitCaret})
-		if !ok {
+		if (editorSnapshot{old, selection}) != before {
 			return false
 		}
-		selection = candidate
-		if next != old {
-			value.Set(next)
+		selection = after.selection
+		if after.value != old {
+			value.Set(after.value)
 		}
 		render()
 		return true

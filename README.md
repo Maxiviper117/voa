@@ -234,6 +234,20 @@ set `VOA_TEST_SELECTION=1` and run
 `go test -tags=sdl3gpu,blend2d -count=1 ./internal/platform`.
 Run `tla -config model/renderer.cfg model/Renderer.tla` with tla-ts.
 
+## Native text input transactions
+
+The shared editor accepts exact Unicode transactions, including explicit empty
+commits, UTF-16-relative post-commit cursor positions, and independent composing
+ranges. Opt-in surrounding text is bounded; private editors do not expose it.
+Native adapters with absolute selection or replacement APIs address the exact
+presented context revision and generation. Marking existing text does not
+change the committed value or selection, and a commit replaces the marked
+range instead of unioning it with selection. Explicit successor ranges are
+validated atomically before publishing the model or rendering the preedit.
+See [the editor contract](internal/scene/IME.md) for native adapter rules.
+This portable contract does not imply that native macOS and Android hosts
+have been implemented or verified.
+
 ## Experimental SDL3 GPU backend
 
 Use `BACKEND=sdl3gpu` with any Make build or run target. The `sdl3gpu` Go

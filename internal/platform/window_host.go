@@ -98,7 +98,7 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 		C.free(unsafe.Pointer(e.payload))
 	}
 	if k == scene.IMEUpdateKind {
-		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta)})
+		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta), ContextRevision: uint64(e.ime_context_revision), RangeFlags: int(e.ime_range_flags), ReplaceStart: int(e.ime_replace_start), ReplaceEnd: int(e.ime_replace_end), MarkStart: int(e.ime_mark_start), MarkEnd: int(e.ime_mark_end), SelectionCursor: int(e.ime_selection_cursor), SelectionAnchor: int(e.ime_selection_anchor)})
 		return ControlInput{Kind: k, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), IMEUpdate: u}, nil
 	}
 	if k == scene.ClipboardResultKind && (!utf8.ValidString(text) || strings.ContainsRune(text, 0)) {
@@ -146,6 +146,10 @@ func (h *nativeWindowHost) inject(e ControlInput) bool {
 		in.ime_delete_before, in.ime_delete_after = C.uint32_t(wire.DeleteBefore), C.uint32_t(wire.DeleteAfter)
 		in.ime_cursor_begin, in.ime_cursor_end = C.int(wire.Begin), C.int(wire.End)
 		in.ime_commit_present, in.ime_caret_mode, in.ime_caret_delta = boolInt(wire.CommitPresent), C.int(wire.CaretMode), C.int(wire.CaretDelta)
+		in.ime_context_revision, in.ime_range_flags = C.uint64_t(wire.ContextRevision), C.int(wire.RangeFlags)
+		in.ime_replace_start, in.ime_replace_end = C.int(wire.ReplaceStart), C.int(wire.ReplaceEnd)
+		in.ime_mark_start, in.ime_mark_end = C.int(wire.MarkStart), C.int(wire.MarkEnd)
+		in.ime_selection_cursor, in.ime_selection_anchor = C.int(wire.SelectionCursor), C.int(wire.SelectionAnchor)
 	}
 	if len(text) >= len(in.text) {
 		if len(text) > scene.MaxClipboardBytes {

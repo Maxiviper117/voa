@@ -542,3 +542,26 @@ class PortableIME:
     def empty_commit(self): return int(self.report["EmptyCommit"])
     def wire_round_trip(self): return int(self.report["WireRoundTrip"])
     def corrupt_wire(self): return int(self.report["CorruptWire"])
+
+
+class IMERanges:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_IME_RANGE_REPORT"]) / "ime-ranges.json").read_text())
+
+    def mark_selection_independent(self): return int(self.report["MarkSelectionIndependent"])
+    def mark_projection(self): return int(self.report["MarkProjection"])
+    def exact_commit(self): return int(self.report["ExactCommit"])
+    def revision_receipt(self): return int(self.report["RevisionReceipt"])
+    def stale_revision(self): return int(self.report["StaleRevision"])
+    def half_surrogate(self): return int(self.report["HalfSurrogate"])
+    def explicit_empty(self): return int(self.report["ExplicitEmpty"])
+    def directed_selection(self): return int(self.report["DirectedSelection"])
+    def atomic_successor(self): return int(self.report["AtomicSuccessor"])
+    def focus_handoff(self): return int(self.report["FocusHandoff"])
+    def private_range(self): return int(self.report["PrivateRange"])
+    def policy_veto(self): return int(self.report["PolicyVeto"])
+    def empty_mark(self): return int(self.report["EmptyMark"])
+    def snapshot_bounds(self): return int(self.report["SnapshotBounds"])
+    def anchored_projection(self): return int(self.report["AnchoredProjection"])

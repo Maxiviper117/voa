@@ -10,8 +10,8 @@ func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
 		if bind.Key != "" {
 			path = bind.Key
 		}
-		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, IMEGeneration: n.IMEGeneration, IMESession: n.IMESession, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY, AllowIMESurrounding: n.AllowIMESurrounding}
-		if n.IMEPreedit != nil && n.IMEPreedit.Text != "" {
+		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, IMEGeneration: n.IMEGeneration, IMERevision: n.IMERevision, IMESession: n.IMESession, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY, AllowIMESurrounding: n.AllowIMESurrounding}
+		if n.IMEPreedit != nil && (n.IMEPreedit.Text != "" || n.IMEPreedit.MarkOnly) {
 			pre := *n.IMEPreedit
 			v.IMEPreedit = &pre
 		}
@@ -64,6 +64,7 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Style = v.Style
 		n.Caret = v.Caret
 		n.IMEGeneration = v.IMEGeneration
+		n.IMERevision = v.IMERevision
 		n.IMESession = v.IMESession
 		if v.IMEGeneration != 0 {
 			if tree.IMEKey != "" || n.Kind != "input" || n.Caret < 0 || v.IMESession == 0 {
@@ -76,7 +77,7 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		if v.IMEPreedit == nil {
 			n.IMEPreedit = nil
 		} else {
-			if v.IMEGeneration == 0 || v.Kind != "input" || !v.IMEPreedit.Valid() {
+			if v.IMEGeneration == 0 || v.Kind != "input" || !v.IMEPreedit.ValidForLabel(v.Label) || (v.IMEPreedit.Anchored && (!v.AllowIMESurrounding || v.IMERevision == 0)) {
 				return nil, fmt.Errorf("invalid IME preedit")
 			}
 			if n.IMEPreedit == nil || *n.IMEPreedit != *v.IMEPreedit {
