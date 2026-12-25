@@ -67,10 +67,9 @@ through SDL/XWayland. Ordinary native Win32/XCB builds remain unchanged.
   cursor surface. A static fallback image is used; animation remains separate.
 
 Client-side decorations, multiple independent seats, pen tablets,
-compositor text-input/IME, native drag/drop, accessibility and
+compositor text-input/IME, drag initiation, accessibility and
 Vulkan Wayland WSI require separate protocol integrations and tests. Direct
 XKB text works with focused editors, but does not claim native IME support.
-Native drop regions fail closed until their dedicated data-device slice.
 Physical input and cursor display remain unverified
 in the restricted cloud; this is not yet full production platform parity.
 
@@ -91,12 +90,34 @@ client's selection event. A stale marker, superseded request, focus loss or
 timeout cannot cause the editor to delete a cut selection. Each destination
 write uses an immutable bounded source snapshot; broken readers cannot kill the
 application via SIGPIPE. Pipe completion participates in the normal native
-poll loop without blocking rendering. Native drag offers remain rejected until
-their separate acceptance and receipt implementation.
+poll loop without blocking rendering. Receive-only native drag/drop uses the same data-device context.
 
 The fixture uses real pipes but injects compositor ownership notifications.
 It is not a cross-application clipboard exchange test; actual compositor
 ownership/clipboard-manager behavior still requires desktop acceptance.
+
+## Wayland external drops
+
+The presented renderer advertises clipped opt-in regions with stable target
+IDs, revisions and supported formats. Native drag enter/motion selects only
+the topmost region and negotiates COPY. An incompatible topmost region cannot
+fall through to a background target. Only after an actual drop with the
+compositor's selected COPY action is the accepted text or URI-list requested.
+Data arrives in a separate bounded nonblocking pipe; clipboard transfers may
+continue independently. A target must remain the same generation throughout
+the read, or the offer is retired.
+
+Go decodes only valid UTF-8 text and local file URI lists without opening files.
+A read result carries the exact presented zone ID/revision and monotonic
+receipt serial. An invalid or stale payload, expired queue entry, or rejected
+actor receipt destroys the offer without reporting success. The compositor
+receives `wl_data_offer.finish` only after an exact accepted actor receipt.
+The destination never negotiates MOVE. A leave event after drop does not
+cancel an already admitted transfer, and receipt expiration remains bounded.
+Dragging out is a separate capability.
+
+The explicit fixture uses real pipes with injected drag actions. Actual
+cross-application Wayland drag/drop still requires desktop acceptance.
 
 ## Verification
 
@@ -105,6 +126,10 @@ go test -tags nativewayland ./internal/platform/wayland -run TestWaylandBufferCo
 bash model/verify-wayland-buffers.sh
 bash model/verify-wayland-seat.sh
 bash model/verify-wayland-clipboard.sh
+bash model/verify-wayland-drop.sh
+go test -tags nativewayland ./internal/platform/wayland -run TestWaylandDropContract -v
+python tools/acceptance/run.py WaylandDrop
+python tools/acceptance/run.py WaylandDrop --negative-control
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandClipboardContract -v
 python tools/acceptance/run.py WaylandClipboard
 python tools/acceptance/run.py WaylandClipboard --negative-control

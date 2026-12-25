@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 
@@ -185,6 +186,15 @@ func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
 		text = C.GoStringN(e.payload, C.int(e.payload_size))
 		C.free(unsafe.Pointer(e.payload))
 	}
+	if int(e.kind) == scene.DropInputKind {
+		d, ok := scene.DecodeDrop(uint64(e.drop_id), uint64(e.drop_revision), uint64(e.drop_serial), scene.DropFormat(e.drop_format), e.drop_uri_list != 0, text)
+		if !ok {
+			h.DropAck(uint64(e.drop_serial), false)
+			return scene.ControlInput{Kind: 3}, true
+		}
+		d.Expires = time.Now().Add(time.Duration(e.drop_deadline) * time.Millisecond)
+		return scene.ControlInput{Kind: scene.DropInputKind, Drop: &d}, true
+	}
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 		if int(e.kind) == scene.ClipboardResultKind {
 			return scene.ControlInput{Kind: scene.ClipboardResultKind, ClipboardID: uint64(e.clipboard_id)}, true
@@ -258,3 +268,31 @@ func (h *Host) fixtureDataRead(id uint64, at int64) int {
 func (h *Host) fixtureDataSend(at int64) int {
 	return int(C.voa_wl_fixture_data_send(h.h, C.int64_t(at)))
 }
+
+// DropZones publishes the exact presented, clipped drop regions.
+func (h *Host) DropZones(z []scene.DropZone) bool {
+	if h.h == nil || len(z) > 256 {
+		return false
+	}
+	if len(z) == 0 {
+		return C.voa_wl_drop_zones(h.h, nil, 0) != 0
+	}
+	native := make([]C.VoaWLDropZone, len(z))
+	for i, p := range z {
+		native[i] = C.VoaWLDropZone{id: C.uint64_t(p.ID), revision: C.uint64_t(p.Revision), formats: C.int(p.Formats), x: C.double(p.Bounds.X), y: C.double(p.Bounds.Y), w: C.double(p.Bounds.W), h: C.double(p.Bounds.H)}
+	}
+	return C.voa_wl_drop_zones(h.h, &native[0], C.size_t(len(native))) != 0
+}
+
+// DropAck acknowledges only an exact, still-pending actor drop receipt.
+func (h *Host) DropAck(serial uint64, accepted bool) bool {
+	return h.h != nil && C.voa_wl_drop_ack(h.h, C.uint64_t(serial), flag(accepted)) != 0
+}
+func (h *Host) fixtureDropEnter(formats scene.DropFormat, copy bool, x, y float64) scene.DropFormat {
+	return scene.DropFormat(C.voa_wl_fixture_drop_enter(h.h, C.int(formats), flag(copy), C.double(x), C.double(y)))
+}
+func (h *Host) fixtureDropBegin(at int64) int {
+	return int(C.voa_wl_fixture_drop_begin(h.h, C.int64_t(at)))
+}
+func (h *Host) fixtureDropLeave()           { C.voa_wl_fixture_drop_leave(h.h) }
+func (h *Host) fixtureDropFinished() uint64 { return uint64(C.voa_wl_fixture_drop_finished(h.h)) }

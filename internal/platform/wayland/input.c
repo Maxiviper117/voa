@@ -81,6 +81,11 @@ int voa_input_next(VoaWLInputState*s,int latest,VoaWLInput*out){
         if(n->kind!=6||n->pointer_id!=out->pointer_id||n->pointer_type!=out->pointer_type)break;
         free(out->payload);*out=*n;s->head=(s->head+1)%s->capacity;s->count--;
     }
+    if(out->kind==13){
+        int remaining=voa_data_drop_remaining(s->data,out->drop_serial,now_ms());
+        if(remaining<=0){free(out->payload);*out=(VoaWLInput){.kind=3};}
+        else out->drop_deadline=(uint64_t)remaining;
+    }
     return out->kind;
 }
 int voa_input_pending(VoaWLInputState*s){return s&&s->count>0;}
@@ -152,7 +157,7 @@ int voa_input_cursor(VoaWLInputState*s,int shape){
     wl_surface_commit(s->cursorSurface);return 1;
 }
 void voa_input_surface(VoaWLInputState*s,struct wl_surface*surface,struct wl_compositor*c,struct wl_shm*shm,int scale){
-    s->surface=surface;s->compositor=c;s->shm=shm;
+    s->surface=surface;s->compositor=c;s->shm=shm;voa_data_surface(s->data,surface);
     if(s->scale120!=scale){s->scale120=scale;if(s->pointerFocused)voa_input_cursor(s,s->cursor);}
 }
 static void p_enter(void*d,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface,wl_fixed_t x,wl_fixed_t y){
@@ -419,3 +424,11 @@ void voa_input_fixture_data_serial(VoaWLInputState*s,uint32_t serial,int64_t at)
 int voa_input_fixture_data_confirm(VoaWLInputState*s,int mode){return voa_data_fixture_confirm(s->data,mode);}
 int voa_input_fixture_data_read(VoaWLInputState*s,uint64_t id,int64_t at){return voa_data_fixture_read(s->data,id,at);}
 int voa_input_fixture_data_send(VoaWLInputState*s,int64_t at){return voa_data_fixture_send(s->data,at);}
+
+void voa_input_drop_suspend(VoaWLInputState*s,int suspended){voa_data_suspend(s->data,suspended);}
+int voa_input_drop_zones(VoaWLInputState*s,const VoaWLDropZone*z,size_t n){return voa_data_drop_zones(s->data,z,n);}
+int voa_input_drop_ack(VoaWLInputState*s,uint64_t serial,int accepted){return voa_data_drop_ack(s->data,serial,accepted,now_ms());}
+int voa_input_fixture_drop_enter(VoaWLInputState*s,int formats,int copy,double x,double y){return voa_data_fixture_drop_enter(s->data,formats,copy,x,y);}
+int voa_input_fixture_drop_begin(VoaWLInputState*s,int64_t at){return voa_data_fixture_drop_begin(s->data,at);}
+void voa_input_fixture_drop_leave(VoaWLInputState*s){voa_data_fixture_drop_leave(s->data);}
+uint64_t voa_input_fixture_drop_finished(VoaWLInputState*s){return voa_data_fixture_drop_finished(s->data);}

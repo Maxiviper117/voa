@@ -102,7 +102,7 @@ static void configure(VoaWL *h,uint32_t serial,int w,int height,int suspended){
     if(w>0)h->lw=w;
     if(height>0)h->lh=height;
     if(!ok_size(h->lw,h->lh)||!ok_size(pixels(h->lw,h->scale120),pixels(h->lh,h->scale120))){h->failed=1;return;}
-    h->acked=serial;h->configured=1;h->suspended=suspended;h->dirty=1;
+    h->acked=serial;h->configured=1;h->suspended=suspended;h->dirty=1;voa_input_drop_suspend(h->input,suspended);
 }
 static void on_ping(void *data,struct xdg_wm_base *wm,uint32_t serial){(void)data;xdg_wm_base_pong(wm,serial);}
 static const struct xdg_wm_base_listener wm_listener={.ping=on_ping};
@@ -243,8 +243,8 @@ int voa_wl_pump(VoaWL *h,int timeout){
     timeout=voa_input_timeout(h->input,timeout,now_ms());
     int f=flush(h);
     if(f<0){wl_display_cancel_read(h->display);return 0;}
-    struct pollfd p[11]={{.fd=wl_display_get_fd(h->display),.events=POLLIN|(f==0?POLLOUT:0)},{.fd=h->pipefd[0],.events=POLLIN}};
-    int extra=voa_input_data_fds(h->input,p+2,9);
+    struct pollfd p[12]={{.fd=wl_display_get_fd(h->display),.events=POLLIN|(f==0?POLLOUT:0)},{.fd=h->pipefd[0],.events=POLLIN}};
+    int extra=voa_input_data_fds(h->input,p+2,10);
     int n=poll(p,(nfds_t)(2+extra),timeout);
     if(n<0){wl_display_cancel_read(h->display);if(errno==EINTR)return 1;h->failed=1;return 0;}
     if(p[0].revents&POLLIN){if(wl_display_read_events(h->display)<0){h->failed=1;return 0;}}
@@ -432,3 +432,10 @@ int voa_wl_fixture_data_request(VoaWL*h,uint64_t id,int write,const char*text,si
 int voa_wl_fixture_data_confirm(VoaWL*h,int mode){return owner(h)&&h->fixture&&voa_input_fixture_data_confirm(h->input,mode);}
 int voa_wl_fixture_data_read(VoaWL*h,uint64_t id,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_data_read(h->input,id,at):-1;}
 int voa_wl_fixture_data_send(VoaWL*h,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_data_send(h->input,at):-1;}
+
+int voa_wl_drop_zones(VoaWL*h,const VoaWLDropZone*z,size_t n){return owner(h)&&!h->closing&&!h->failed&&voa_input_drop_zones(h->input,z,n);}
+int voa_wl_drop_ack(VoaWL*h,uint64_t serial,int accepted){return owner(h)&&voa_input_drop_ack(h->input,serial,accepted);}
+int voa_wl_fixture_drop_enter(VoaWL*h,int formats,int copy,double x,double y){return owner(h)&&h->fixture?voa_input_fixture_drop_enter(h->input,formats,copy,x,y):0;}
+int voa_wl_fixture_drop_begin(VoaWL*h,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_drop_begin(h->input,at):-1;}
+void voa_wl_fixture_drop_leave(VoaWL*h){if(owner(h)&&h->fixture)voa_input_fixture_drop_leave(h->input);}
+uint64_t voa_wl_fixture_drop_finished(VoaWL*h){return owner(h)&&h->fixture?voa_input_fixture_drop_finished(h->input):0;}
