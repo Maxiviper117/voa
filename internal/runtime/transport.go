@@ -84,6 +84,7 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 type Event struct {
 	receipt       chan Delivery
 	Control       *scene.ControlFrame
+	Drop          *scene.DropEvent
 	Seq, Revision uint64
 	Kind          string
 	Target        scene.KeyRef

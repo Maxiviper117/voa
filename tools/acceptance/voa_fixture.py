@@ -197,3 +197,19 @@ class NativeClipboard:
 
     def max_bytes(self):
         return self.report["MaxBytes"]
+
+
+class NativeDrop:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_DROP_REPORT"]) / "drop.json").read_text())
+
+    def outside(self): return self.report["Outside"]
+    def occluded(self): return self.report["Occluded"]
+    def top(self): return self.report["Top"]
+    def serial(self): return self.report["Serial"]
+    def files(self): return self.report["Files"]
+    def oversize(self): return self.report["Oversize"]
+    def retired(self): return self.report["Retired"]
+    def text_bytes(self): return self.report["TextBytes"]

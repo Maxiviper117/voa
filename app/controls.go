@@ -23,6 +23,7 @@ type Controls[M, Msg any] struct {
 	handling       bool
 	since, lastSeq uint64
 	identity       ui.InputIdentity
+	drops          map[string]dropBinding[Msg]
 }
 
 // Send records a typed intent after the control's behavior validation.
@@ -59,6 +60,11 @@ func (c *Controls[M, Msg]) view(v *View[Msg], m M) *ui.Node {
 	}
 	for i, pose := range poses {
 		v.bindings[pose.Node] = ui.Binding{Key: fmt.Sprintf("overlay-%d", i), Row: true, Opacity: pose.Opacity}
+	}
+	for key, d := range c.drops {
+		if c.focus.DropEligible(d.node) {
+			v.DropTarget(key, d.node, d.formats, d.action)
+		}
 	}
 	c.root = root
 	return root

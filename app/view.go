@@ -11,6 +11,7 @@ type View[Msg any] struct {
 	token      uint64
 	navigation map[string]Msg
 	edit       func(string, bool) Msg
+	drops      map[string]dropBinding[Msg]
 }
 
 // Action binds a stable semantic identifier. Change the identifier when a

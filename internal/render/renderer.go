@@ -219,6 +219,9 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		}
 	}
 	r.Displayed = p
+	if err := r.Window.SetDropZones(r.presentedDrops(metrics)); err != nil {
+		return st, err
+	}
 	return st, nil
 }
 

@@ -223,3 +223,41 @@ bash model/verify-native-clipboard.sh
 python tools/acceptance/run.py NativeClipboard
 python tools/acceptance/run.py NativeClipboard --negative-control
 ```
+
+## Native external drag-and-drop (Win32 and X11)
+
+External drops are explicit, typed application intents, not permission to read
+files. A node accepts only the formats declared on its drop target. For example:
+
+```go
+zone := ui.Box("p-4 border rounded-lg", ui.Text("Drop documents here", ""))
+c.DropTarget("documents", zone, app.DropFiles, func(d app.Dropped) Msg {
+    return DocumentsDropped{Paths: d.Files} // inert paths, not file contents
+})
+```
+
+`View.DropTarget` and `View.DropTargetAt` serve ordinary model-driven views;
+`Controls.DropTarget` serves retained control trees and excludes background
+regions when a modal is active. Use a new key for a different semantic target;
+owner mounts, removal and format changes retire the generation. The renderer
+publishes only currently presented clipped rectangles, with transformed
+animated rows and deterministic paint order. Native hit testing is bounded to
+256 active zones (virtualize larger collections). With no registered regions,
+there is no drop-specific geometry traversal or native registration.
+
+Win32 registers an OLE IDropTarget on the owner STA, advertises COPY only,
+queries available CF_HDROP/CF_UNICODETEXT on entry, and retrieves data only on
+Drop. STGMEDIUM is released using ReleaseStgMedium. The native COPY result means
+the transfer was admitted to the ordered queue; the actor may subsequently
+reject a stale target, so MOVE is never advertised. X11 implements XDND v3–5,
+copy-only status, bounded type/action lists, direct and INCR selection transfers
+with a unique reader, and sends XdndFinished success only after the exact actor
+receipt. Rejected, expired or canceled transfers cannot be applied. Payloads
+are capped at 1 MiB and 256 absolute paths; remote URLs, non-file URIs, bad
+UTF-8 and malformed URI lists are rejected. The actor never opens a path.
+
+Only the native Win32/X11 host advertises drop zones in this slice; SDL fallback
+hosts leave the same view usable without native drop support. This is external
+receive-only behavior, not a native outgoing drag source or an intra-app move
+controller. Actual shell/file-manager drag acceptance needs a real desktop;
+headless tests exercise the policy, payload, geometry and actor contracts.
