@@ -78,7 +78,10 @@ func TestNativeKeyboardContract(t *testing.T) {
 	report["AltGr"] = "€"
 	press("AC01", ctrl)
 	press("AC01", alt)
-	expect("")
+	events = expect("")
+	if len(events) != 2 || !events[0].Ctrl || events[1].Ctrl {
+		t.Fatal("clipboard shortcut modifier", events)
+	}
 	report["ShortcutText"] = 0
 	press("TAB", shift)
 	events = expect("")

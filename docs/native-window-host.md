@@ -176,3 +176,50 @@ creation, touch hardware or monitor crossings. Check the desktop using
 Kitchen with a short viewport: drag a scrollbar outside the window and
 release, then interrupt a new drag through focus/capture loss and confirm
 the release cannot activate an unrelated control.
+
+## Clipboard text service (native Win32 and X11)
+
+`ui.TextInput` supports Ctrl+A, Shift+arrow/Home/End selections, Ctrl+C,
+Ctrl+X and Ctrl+V. The focus scope produces a one-shot `ClipboardRequest` on
+an accepted input; the app actor receipts carry it to the locked window owner.
+There is no clipboard I/O during startup, rendering, model projection or focus.
+Cut changes the model only after the OS accepts ownership. Paste and cut
+completion must match the request ID, editor instance, selection revision,
+and the exact committed text. Focus changes cancel pending edits, including
+focus-away/focus-back; model or caret changes invalidate them as well. TextInput
+remains single-line: CRLF, LF, CR and tabs become spaces on paste, other control
+characters and an edit exceeding the 256-rune bound are rejected atomically.
+Empty clipboard text does not delete a selection.
+
+```
+explicit Ctrl+C/X/V → focus scope → actor validated receipt → window owner
+   ← ordered result (request ID, success, bounded UTF-8) ← OS clipboard
+                 → validated selection edit → typed model intent
+```
+
+Native Win32 uses CF_UNICODETEXT and caller-owned movable global memory until
+SetClipboardData succeeds; clipboard contention is retried across event pumps
+for at most 750 ms. X11 owns CLIPBOARD, answers TARGETS and UTF8_STRING, and
+supports bounded incoming/outgoing INCR transfers (1 MiB UTF-8, eight concurrent
+outgoing transfers, two-second absolute deadline). Each paste owns a unique
+requestor window to isolate delayed selection notifications. Closing the host
+releases pending transfers and owned native buffers. X11 selection persistence
+after host exit depends on an external clipboard manager; no persistence is
+claimed. The SDL compatibility host uses its clipboard API only on explicit
+request while it remains available.
+
+`ControlInput` now transports variable-sized owned text atomically rather than
+splitting it into 31-byte events. The native FIFO caps a single payload at 1 MiB
+and total queued payload memory at 4 MiB. This transport also prepares IME and
+drop payloads. Native OS clipboard protocol acceptance is still required on a
+real Win32/X11 session; the headless fixture uses isolated synthetic data only.
+Rich clipboard formats, clipboard history, native drag/drop, full IME, the
+legacy renderer-only editor fixtures and complex bidi selection geometry are
+not part of this text slice.
+
+```sh
+go test ./behavior ./ui ./internal/platform ./app -run 'Clipboard|EditorSelection'
+bash model/verify-native-clipboard.sh
+python tools/acceptance/run.py NativeClipboard
+python tools/acceptance/run.py NativeClipboard --negative-control
+```

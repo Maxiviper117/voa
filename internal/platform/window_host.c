@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -37,10 +38,14 @@ struct VoaHost {
     uintptr_t live;
     uint16_t surrogate;
     VoaHostInput *queue;
-    size_t capacity,head,count;
+    size_t capacity,head,count,payloadBytes;
     VoaContact contacts[64];
     size_t contactCount;
     int pointerOwned,cursorShape;
+    char *clipboardText; size_t clipboardSize;
+    uint64_t clipboardRequest,clipboardDeadline;
+    int clipboardWrite;
+    char *clipboardPending; size_t clipboardPendingSize;
 
 #ifdef _WIN32
     DWORD owner;
@@ -65,6 +70,10 @@ struct VoaHost {
     uint8_t keyEvent,lastRelease,pressed[256],randrEvent,xiOpcode,xiTouch;
     xcb_cursor_t cursor;
     uint32_t releaseTime;
+    xcb_atom_t clipboardAtom,clipboardUTF8,clipboardTargets,clipboardINCR,clipboardProperty;
+    xcb_window_t clipboardReader;
+    int clipboardIncremental;
+    struct {xcb_window_t window; xcb_atom_t property; size_t offset,size; char *data; uint64_t deadline;} clipboardSends[8];
 #endif
 };
 
@@ -88,6 +97,7 @@ static int on_owner(VoaHost *h){
 // Overflow fails closed rather than silently dropping a key or release.
 static int enqueue(VoaHost *h,VoaHostInput e) {
     if(h->closing||h->failed)return 0;
+    if(e.payload_size>1048576||h->payloadBytes+e.payload_size>4194304){h->failed=1;return 0;}
     if(h->count==h->capacity){
         size_t cap=h->capacity?h->capacity*2:64;
         if(cap>65536){h->failed=1;return 0;}
@@ -96,19 +106,53 @@ static int enqueue(VoaHost *h,VoaHostInput e) {
         for(size_t i=0;i<h->count;i++)q[i]=h->queue[(h->head+i)%h->capacity];
         free(h->queue);h->queue=q;h->capacity=cap;h->head=0;
     }
-    h->queue[(h->head+h->count)%h->capacity]=e;h->count++;
+    h->queue[(h->head+h->count)%h->capacity]=e;h->count++;h->payloadBytes+=e.payload_size;
     return 1;
 }
 static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
     if(!h->count)return 0;
     do{
         *out=h->queue[h->head];
-        h->head=(h->head+1)%h->capacity;h->count--;
+        h->head=(h->head+1)%h->capacity;h->count--;h->payloadBytes-=out->payload_size;
     }while(latest&&out->kind==6&&h->count&&h->queue[h->head].kind==6&&
         h->queue[h->head].pointer_id==out->pointer_id&&
         h->queue[h->head].pointer_type==out->pointer_type&&
         h->queue[h->head].primary==out->primary);
     return out->kind;
+}
+// Payload ownership is transferred to the queue only on successful admission.
+static int enqueue_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
+    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12))return 0;
+    e.payload=NULL;e.payload_size=0;
+    if(size){
+        e.payload=malloc(size);if(!e.payload)return 0;
+        memcpy(e.payload,text,size);e.payload_size=size;
+    }
+    if(!enqueue(h,e)){free(e.payload);return 0;}
+    return 1;
+}
+int voa_host_inject_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
+    if(!on_owner(h))return 0;
+    return enqueue_text(h,e,text,size);
+}
+static void clipboard_result(VoaHost *h,uint64_t id,int ok,const char *text,size_t n){
+    VoaHostInput e={0};e.kind=12;e.clipboard_id=id;e.clipboard_ok=ok;
+    if(!enqueue_text(h,e,text,n))h->failed=1;
+}
+static uint64_t clipboard_now(void){
+#ifdef _WIN32
+    return GetTickCount64();
+#else
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+#endif
+}
+static void clipboard_wait_clear(VoaHost *h){
+    free(h->clipboardPending);h->clipboardPending=NULL;h->clipboardPendingSize=0;
+    h->clipboardRequest=0;h->clipboardDeadline=0;
+}
+static void clipboard_done(VoaHost *h,int ok,const char *text,size_t size){
+    if(h->clipboardRequest)clipboard_result(h,h->clipboardRequest,ok,text,size);
+    clipboard_wait_clear(h);
 }
 static void live_frame(VoaHost *h){
     if(!on_owner(h)||!h->armed||h->running||!h->live||h->closing||h->failed||h->suspended)return;
@@ -163,9 +207,9 @@ int voa_host_pointer_fixture(VoaHost *h,int kind,int type,uint64_t id,double x,d
     else return 0;
     return !h->failed;
 }
-static void key(VoaHost *h,int code,int shift,int repeat){
+static void key(VoaHost *h,int code,int shift,int repeat,int ctrl){
     if(!code)return;
-    VoaHostInput e={0};e.kind=5;e.key=code;e.shift=shift;e.repeat=repeat;enqueue(h,e);
+    VoaHostInput e={0};e.kind=5;e.key=code;e.shift=shift;e.repeat=repeat;e.ctrl=ctrl;enqueue(h,e);
 }
 static void unicode(VoaHost *h,uint32_t value){
     if(value<32||value==127||value>0x10ffff||(value>=0xd800&&value<=0xdfff))return;
@@ -304,7 +348,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_KILLFOCUS:
         h->surrogate=0;cancel_contacts(h);h->captured=0;
-        if(GetCapture()==hwnd){ReleaseCapture();}input(h,8,0,0);return 0;
+        if(GetCapture()==hwnd){ReleaseCapture();}input(h,8,0,0);if(h->clipboardRequest)clipboard_done(h,0,NULL,0);return 0;
     case WM_CANCELMODE:
         cancel_contacts(h);h->captured=0;if(GetCapture()==hwnd){ReleaseCapture();}return 0;
     case WM_CAPTURECHANGED:
@@ -313,7 +357,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         POINT p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(hwnd,&p);
         wheel(h,p.x,p.y,-64.0*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA);return 0;
     }
-    case WM_KEYDOWN:key(h,win_key(wp),(GetKeyState(VK_SHIFT)&0x8000)!=0,(lp&(1L<<30))!=0);return 0;
+    case WM_KEYDOWN:key(h,win_key(wp),(GetKeyState(VK_SHIFT)&0x8000)!=0,(lp&(1L<<30))!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0&&(GetKeyState(VK_MENU)&0x8000)==0);return 0;
     // TranslateMessage and the active OS keyboard layout own dead keys and
     // AltGr. A dead-key notification is not committed text.
     case WM_DEADCHAR:case WM_SYSDEADCHAR:h->surrogate=0;return 0;
@@ -325,6 +369,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
+#include "window_clipboard_win.h"
 static int init_wake(VoaHost *h){h->wakeEvent=CreateEventW(NULL,FALSE,FALSE,NULL);return h->wakeEvent!=NULL;}
 VoaHost *voa_host_open(const char *title,int w,int height){
     VoaHost *h=calloc(1,sizeof(*h));if(!h)return NULL;
@@ -353,10 +398,12 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
+    clipboard_wait_clear(h);free(h->clipboardText);
     if(h->hwnd){KillTimer(h->hwnd,1);DestroyWindow(h->hwnd);}
     if(h->registered)UnregisterClassW(h->className,h->instance);
     if(h->previousDPI)SetThreadDpiAwarenessContext(h->previousDPI);
     if(h->wakeEvent)CloseHandle(h->wakeEvent);
+    for(size_t i=0;i<h->count;i++)free(h->queue[(h->head+i)%h->capacity].payload);
     free(h->queue);free(h);
 }
 const char *voa_host_name(VoaHost *h){return h->fixture?"fixture":"win32";}
@@ -388,7 +435,7 @@ int voa_host_pump(VoaHost *h){
         if(m.message==WM_QUIT){h->closing=1;break;}
         TranslateMessage(&m);DispatchMessageW(&m);
     }
-    h->budget=i==256;return !h->failed;
+    h->budget=i==256;win_clipboard_tick(h);return !h->failed;
 }
 static void wait_native(VoaHost *h,int timeout){
     if(h->fixture){if(WaitForSingleObject(h->wakeEvent,timeout)==WAIT_OBJECT_0)h->woken=1;return;}
@@ -402,6 +449,7 @@ static xcb_atom_t atom(VoaHost *h,const char *s){
     xcb_intern_atom_reply_t *r=xcb_intern_atom_reply(h->conn,xcb_intern_atom(h->conn,0,strlen(s),s),NULL);
     xcb_atom_t a=r?r->atom:0;free(r);return a;
 }
+#include "window_clipboard_x11.h"
 static int init_wake(VoaHost *h){
     h->pipefd[0]=h->pipefd[1]=-1;
     if(pipe(h->pipefd)!=0)return 0;
@@ -495,13 +543,16 @@ static int x_shortcut(VoaHost *h,xkb_keycode_t code,const char *name){
 static void x_commit(VoaHost *h,xkb_keycode_t code,int composed){
     int n=composed?xkb_compose_state_get_utf8(h->compose,NULL,0):xkb_state_key_get_utf8(h->keyState,code,NULL,0);
     if(n<=0)return;
-    // The transport's bounded text field is deliberately not silently truncated.
-    if(n>=32){h->failed=1;return;}
+    // Preserve a long Compose result as a single atomic committed text event.
+    if(n>1048576){h->failed=1;return;}
     VoaHostInput e={0};e.kind=4;
-    if(composed)xkb_compose_state_get_utf8(h->compose,e.text,sizeof(e.text));
-    else xkb_state_key_get_utf8(h->keyState,code,e.text,sizeof(e.text));
-    if((unsigned char)e.text[0]<32||(unsigned char)e.text[0]==127)return;
-    enqueue(h,e);
+    char *text=n<(int)sizeof(e.text)?e.text:malloc((size_t)n+1);
+    if(!text){h->failed=1;return;}
+    int written=composed?xkb_compose_state_get_utf8(h->compose,text,(size_t)n+1):xkb_state_key_get_utf8(h->keyState,code,text,(size_t)n+1);
+    if(written==n&&(unsigned char)text[0]>=32&&(unsigned char)text[0]!=127){
+        if(text==e.text)enqueue(h,e);else if(!enqueue_text(h,e,text,(size_t)n))h->failed=1;
+    }
+    if(text!=e.text)free(text);
 }
 static void x_keyboard(VoaHost *h,xcb_key_press_event_t *e){
     if(!h->keyState)return;
@@ -523,7 +574,7 @@ static void x_keyboard(VoaHost *h,xcb_key_press_event_t *e){
     int repeat=h->pressed[code]||(h->lastRelease==code&&h->releaseTime==e->time);
     h->pressed[code]=1;h->lastRelease=0;
     if(x_shortcut(h,code,XKB_MOD_NAME_CTRL)||x_shortcut(h,code,"Mod1")||x_shortcut(h,code,"Mod4")){
-        xkb_compose_state_reset(h->compose);key(h,logical,shift,repeat);return;
+        xkb_compose_state_reset(h->compose);key(h,logical,shift,repeat,x_shortcut(h,code,XKB_MOD_NAME_CTRL)&&!x_shortcut(h,code,"Mod1")&&!x_shortcut(h,code,"Mod4"));return;
     }
     xkb_compose_state_feed(h->compose,sym);
     switch(xkb_compose_state_get_status(h->compose)){
@@ -532,7 +583,7 @@ static void x_keyboard(VoaHost *h,xcb_key_press_event_t *e){
     case XKB_COMPOSE_CANCELLED:xkb_compose_state_reset(h->compose);return;
     default:break;
     }
-    key(h,logical,shift,repeat);
+    key(h,logical,shift,repeat,0);
     x_commit(h,code,0);
 }
 int voa_host_key_fixture(VoaHost *h,const char *layout,const char *variant,const char *options){
@@ -606,9 +657,9 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     h->w=(int)lround(w*h->scale);h->h=(int)lround(height*h->scale);
     if(h->w<1||h->h<1||h->w>16384||h->h>16384)goto fail;
     xcb_window_t window=xcb_generate_id(h->conn);
-    uint32_t mask=XCB_EVENT_MASK_EXPOSURE|XCB_EVENT_MASK_STRUCTURE_NOTIFY|XCB_EVENT_MASK_FOCUS_CHANGE|XCB_EVENT_MASK_POINTER_MOTION|XCB_EVENT_MASK_BUTTON_PRESS|XCB_EVENT_MASK_BUTTON_RELEASE|XCB_EVENT_MASK_KEY_PRESS|XCB_EVENT_MASK_KEY_RELEASE;
+    uint32_t mask=XCB_EVENT_MASK_EXPOSURE|XCB_EVENT_MASK_STRUCTURE_NOTIFY|XCB_EVENT_MASK_FOCUS_CHANGE|XCB_EVENT_MASK_POINTER_MOTION|XCB_EVENT_MASK_BUTTON_PRESS|XCB_EVENT_MASK_BUTTON_RELEASE|XCB_EVENT_MASK_KEY_PRESS|XCB_EVENT_MASK_KEY_RELEASE|XCB_EVENT_MASK_PROPERTY_CHANGE;
     if(!checked(h->conn,xcb_create_window_checked(h->conn,XCB_COPY_FROM_PARENT,window,h->root,0,0,h->w,h->h,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,s.data->root_visual,XCB_CW_EVENT_MASK,&mask)))goto fail;
-    h->window=window;x_pointer_init(h);
+    h->window=window;x_pointer_init(h);x_clipboard_init(h);
     h->protocols=atom(h,"WM_PROTOCOLS");h->deleteWindow=atom(h,"WM_DELETE_WINDOW");
     if(!h->protocols||!h->deleteWindow||!checked(h->conn,xcb_change_property_checked(h->conn,XCB_PROP_MODE_REPLACE,window,h->protocols,XCB_ATOM_ATOM,32,1,&h->deleteWindow)))goto fail;
     xcb_atom_t netName=atom(h,"_NET_WM_NAME"),utf8=atom(h,"UTF8_STRING");
@@ -623,9 +674,11 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
+    x_clipboard_close(h);free(h->clipboardText);
     if(h->conn){if(h->cursor)xcb_free_cursor(h->conn,h->cursor);if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
     x_key_close(h);
     for(int i=0;i<2;i++)if(h->pipefd[i]>=0)close(h->pipefd[i]);
+    for(size_t i=0;i<h->count;i++)free(h->queue[(h->head+i)%h->capacity].payload);
     free(h->queue);free(h);
 }
 const char *voa_host_name(VoaHost *h){return h->fixture?"fixture":"x11";}
@@ -707,7 +760,10 @@ int voa_host_pump(VoaHost *h){
         case XCB_UNMAP_NOTIFY:h->suspended=1;cancel_contacts(h);break;
         case XCB_DESTROY_NOTIFY:h->closing=1;h->window=0;break;
         case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;break;}
-        case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
+        case XCB_SELECTION_REQUEST:x_clipboard_serve(h,(void*)ev);break;
+        case XCB_SELECTION_NOTIFY:x_clipboard_notify(h,(void*)ev);break;
+        case XCB_SELECTION_CLEAR:x_clipboard_lost(h,(void*)ev);break;
+        case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;x_clipboard_property(h,e);if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
         case XCB_MAPPING_NOTIFY:if(!x_keys(h))h->failed=1;break;
         case XCB_GE_GENERIC:x_pointer_event(h,(void*)ev);break;
         case XCB_MOTION_NOTIFY:{xcb_motion_notify_event_t *e=(void*)ev;if(!h->xiOpcode)pointer_event(h,6,VOA_MOUSE,1,e->event_x,e->event_y);break;}
@@ -718,13 +774,13 @@ int voa_host_pump(VoaHost *h){
             else if(down&&(e->detail==4||e->detail==5))wheel(h,e->event_x,e->event_y,e->detail==4?-64:64);
             break;
         }
-        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);cancel_contacts(h);input(h,8,0,0);}break;}
+        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);cancel_contacts(h);input(h,8,0,0);if(h->clipboardRequest)x_clipboard_finish(h,0,NULL,0);}break;}
         case XCB_KEY_RELEASE:{xcb_key_release_event_t *e=(void*)ev;h->pressed[e->detail]=0;h->lastRelease=e->detail;h->releaseTime=e->time;break;}
         case XCB_KEY_PRESS:x_keyboard(h,(void*)ev);break;
         }
         free(ev);if(h->closing||h->failed)break;
     }
-    h->budget=i==256;
+    h->budget=i==256;x_clipboard_tick(h);
     if(xcb_connection_has_error(h->conn))h->failed=1;
     return !h->failed;
 }
@@ -756,6 +812,7 @@ int voa_host_poll(VoaHost *h,int timeout,int latest,VoaHostInput *out){
     if(h->woken){h->woken=0;return 9;}
     int kind=dequeue(h,latest,out);
     if(kind||h->budget||(h->dirty&&!h->suspended)||!timeout)return kind?kind:((h->budget||(h->dirty&&!h->suspended))?3:0);
+    if(h->clipboardRequest&&timeout>20)timeout=20;
     wait_native(h,timeout);
     if(!voa_host_pump(h))return -1;
     poll_wake(h);
@@ -806,3 +863,20 @@ int voa_host_cursor(VoaHost *h,int shape){
     h->cursorShape=shape;return 1;
 }
 int voa_host_cursor_shape(VoaHost *h){return h->cursorShape;}
+
+int voa_host_clipboard(VoaHost *h,uint64_t id,int write,const char *text,size_t size){
+    if(!on_owner(h)||h->closing||h->failed||!id||size>1048576||(!text&&size)||(size&&memchr(text,0,size)))return 0;
+    if(h->fixture){
+        if(write){char *p=malloc(size+1);if(!p)return 0;if(size)memcpy(p,text,size);p[size]=0;
+            free(h->clipboardText);h->clipboardText=p;h->clipboardSize=size;}
+        clipboard_result(h,id,h->clipboardText!=NULL,write?NULL:h->clipboardText,write?0:h->clipboardSize);return !h->failed;
+    }
+#ifdef _WIN32
+    if(h->clipboardRequest)clipboard_done(h,0,NULL,0);
+    h->clipboardRequest=id;h->clipboardDeadline=clipboard_now()+750;h->clipboardWrite=write;
+    if(write&&size){h->clipboardPending=malloc(size);if(!h->clipboardPending){clipboard_done(h,0,NULL,0);return 1;}memcpy(h->clipboardPending,text,size);h->clipboardPendingSize=size;}
+    return 1;
+#else
+    return x_clipboard_start(h,id,write,text,size);
+#endif
+}

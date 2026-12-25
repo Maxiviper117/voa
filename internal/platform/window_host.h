@@ -1,10 +1,14 @@
 #ifndef VOA_WINDOW_HOST_H
 #define VOA_WINDOW_HOST_H
 #include <stdint.h>
+#include <stddef.h>
 #include "cpu_surface.h"
 typedef struct VoaHost VoaHost;
 typedef struct {
-    int kind, key, shift, repeat;
+    int kind, key, shift, repeat, ctrl, clipboard_ok;
+ uint64_t clipboard_id;
+ char *payload;
+ size_t payload_size;
     uint64_t pointer_id;
     int pointer_type, primary;
     double x,y,wheel;
@@ -29,6 +33,8 @@ void voa_host_arm(VoaHost *h,int armed);
 int voa_host_expose(VoaHost *h);
 int voa_host_wake(VoaHost *h);
 int voa_host_inject(VoaHost *h,VoaHostInput input);
+int voa_host_clipboard(VoaHost*,uint64_t,int,const char*,size_t);
+int voa_host_inject_text(VoaHost*,VoaHostInput,const char*,size_t);
 int voa_host_cursor(VoaHost *h,int shape);
 int voa_host_cursor_shape(VoaHost *h);
 int voa_host_pointer_fixture(VoaHost *h,int kind,int type,uint64_t id,double x,double y);

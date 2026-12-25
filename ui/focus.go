@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/behavior"
+	"github.com/Maxiviper117/voa/internal/scene"
 	"time"
 )
 
@@ -22,6 +23,9 @@ type FocusScope struct {
 	dragging                *Control
 	scrollDrag              *scrollDrag
 	revision                uint64
+	clipboardID             uint64
+	clipboardRequest        ClipboardRequest
+	clipboardPending        pendingClipboard
 }
 
 // NewFocusScope registers the supplied controls for input dispatch within root.
@@ -72,6 +76,9 @@ func (f *FocusScope) visibleControls() []*Control {
 
 // Focus sets the active control and whether to show its focus indicator.
 func (f *FocusScope) Focus(c *Control, visible bool) {
+	if f.Focused != c {
+		f.cancelClipboard()
+	}
 	if visible && c != nil {
 		f.Reveal(c.Root)
 	}
@@ -332,6 +339,8 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		f.Focus(nil, false)
 	}
 	switch e.Kind {
+	case scene.ClipboardResultKind:
+		return f.clipboardResult(e)
 	case 10: // native scroll delta in logical pixels
 		if f.modal != nil || f.dragging != nil || f.scrollDrag != nil {
 			return false
@@ -454,6 +463,9 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 		}
 		return f.groupNavigate(e)
 	case 5:
+		if f.clipboardShortcut(e) {
+			return true
+		}
 		if e.Key == 27 && (f.dragging != nil || f.scrollDrag != nil) {
 			f.cancelDrag()
 			return true

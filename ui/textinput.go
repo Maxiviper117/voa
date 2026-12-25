@@ -1,79 +1,113 @@
 package ui
 
+import "github.com/Maxiviper117/voa/behavior"
+
+// editorClipboard exposes only immutable selection snapshots and validated edit
+// callbacks to the focus scope. The clipboard itself belongs to the OS thread.
+type editorClipboard struct {
+	snapshot func() editorSnapshot
+	replace  func(string, bool) bool
+}
+type editorSnapshot struct {
+	value     string
+	selection behavior.EditorSelection
+}
+
 // TextInput binds a single-line editor to a string signal.
 func TextInput(s *Scope, label string, value *Signal[string], opts ControlOptions) *Control {
 	n := makeNode("input", "", "")
 	c := &Control{Root: n, semantics: Semantics{Role: "textbox", Name: label}}
-	caret := 0
+	var selection behavior.EditorSelection
 	focused := false
-	c.focus = func(v bool) {
-		focused = v
+	observed := value.Peek()
+	observedDisabled := false
+	render := func() {
+		oldCaret, oldStart, oldEnd := n.Caret, n.SelectionStart, n.SelectionEnd
 		if focused {
-			caret = len([]rune(value.Peek()))
-			n.Caret = caret
+			n.Caret = selection.Caret
+			n.SelectionStart, n.SelectionEnd = selection.Range()
 		} else {
 			n.Caret = -1
+			n.SelectionStart, n.SelectionEnd = 0, 0
+		}
+		if oldCaret != n.Caret || oldStart != n.SelectionStart || oldEnd != n.SelectionEnd {
+			c.revision++
 		}
 	}
-	c.activate = func(float64, float64) {}
-	write := func(v string) {
-		caret = min(caret, len([]rune(v)))
-		value.Set(v)
-		if focused {
-			n.Caret = caret
+	reconcile := func(v string) {
+		if v != observed || c.state.Disabled != observedDisabled {
+			observedDisabled = c.state.Disabled
+			observed = v
+			selection.Revision++
+			selection.Clamp(v)
 		}
 	}
-	c.text = func(v string) bool {
-		old := []rune(value.Peek())
-		i := min(caret, len(old))
-		add := []rune(v)
-		if len(old)+len(add) > 256 {
+	c.focus = func(v bool) { focused = v; selection.Move(len([]rune(value.Peek())), false, value.Peek()); render() }
+	c.activate = func(float64, float64) { selection.Move(selection.Caret, false, value.Peek()); render() }
+	replace := func(text string, paste bool) bool {
+		old := value.Peek()
+		reconcile(old)
+		next, ok := selection.Replace(old, text, 256, paste)
+		if !ok {
 			return false
 		}
-		a := append([]rune{}, old[:i]...)
-		a = append(a, add...)
-		a = append(a, old[i:]...)
-		caret = i + len(add)
-		write(string(a))
+		value.Set(next)
+		render()
 		return true
 	}
+	c.text = func(v string) bool { return replace(v, false) }
+	c.editor = &editorClipboard{snapshot: func() editorSnapshot { v := value.Peek(); reconcile(v); return editorSnapshot{v, selection} }, replace: replace}
 	c.key = func(e ControlInput) bool {
-		old := []rune(value.Peek())
-		i := min(caret, len(old))
+		old := value.Peek()
+		reconcile(old)
+		selection.Clamp(old)
+		a, b := selection.Range()
+		length := len([]rune(old))
+		if e.Ctrl {
+			if e.Key == 'a' || e.Key == 'A' {
+				selection.Move(0, false, old)
+				selection.Move(length, true, old)
+				render()
+				return true
+			}
+			return false
+		}
+		move := func(to int) { selection.Move(to, e.Shift, old); render() }
 		switch e.Key {
 		case 8:
-			if i > 0 {
-				caret = i - 1
-				write(string(append(append([]rune{}, old[:i-1]...), old[i:]...)))
+			if a == b && a > 0 {
+				selection.Move(a-1, true, old)
+			}
+			if a != b || a > 0 {
+				return replace("", false)
 			}
 		case 127:
-			if i < len(old) {
-				write(string(append(append([]rune{}, old[:i]...), old[i+1:]...)))
+			if a == b && b < length {
+				selection.Move(b+1, true, old)
+			}
+			if a != b || b < length {
+				return replace("", false)
 			}
 		case 1073741904:
-			caret = max(0, i-1)
-			n.Caret = caret
+			if !e.Shift && a != b {
+				move(a)
+			} else {
+				move(selection.Caret - 1)
+			}
 		case 1073741903:
-			caret = min(len(old), i+1)
-			n.Caret = caret
+			if !e.Shift && a != b {
+				move(b)
+			} else {
+				move(selection.Caret + 1)
+			}
 		case 1073741898:
-			caret = 0
-			n.Caret = caret
+			move(0)
 		case 1073741901:
-			caret = len(old)
-			n.Caret = caret
+			move(length)
 		default:
 			return false
 		}
 		return true
 	}
-	return attach(s, c, opts, map[string]slot{"root": {n, "h-9 px-3 text-sm", "bg-white border border-zinc-300 rounded-lg text-zinc-950 hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:bg-zinc-100 disabled:text-zinc-400"}}, func(r Read) {
-		v := value.Get(r)
-		n.Label = v
-		c.semantics.Value = v
-		caret = min(caret, len([]rune(v)))
-		if focused {
-			n.Caret = caret
-		}
-	})
+	return attach(s, c, opts, map[string]slot{"root": {n, "h-9 px-3 text-sm", "bg-white border border-zinc-300 rounded-lg text-zinc-950 hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-blue-500 disabled:bg-zinc-100 disabled:text-zinc-400"}}, func(r Read) { v := value.Get(r); reconcile(v); n.Label = v; c.semantics.Value = v; render() })
 }

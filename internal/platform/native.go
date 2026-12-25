@@ -24,6 +24,7 @@ type Window struct {
 	state             *presentation
 	host              windowHost
 	hostErr           error
+	clipboardResults  []ControlInput
 	closed            bool
 	frameWake         *FrameWake
 	cpuPresent        *cpuPresentation

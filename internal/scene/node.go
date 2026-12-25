@@ -10,20 +10,21 @@ type Rect = layout.Rect
 
 // Node is a retained element with layout, styling, children and optional interaction.
 type Node struct {
-	Label, Class   string
-	Style          style.Style
-	Children       []*Node
-	Bounds         Rect
-	Action         func()
-	Kind           string
-	Bound          bool
-	Caret          int
-	MeasuredWidth  float64
-	MeasuredHeight float64
-	Absolute       *Rect // renderer-local anchored overlay geometry
-	Scrollable     bool
-	ScrollY        float64 // requested logical offset, clamped during layout
-	Clip           *Rect   // derived ancestor viewport, never exported
+	Label, Class                 string
+	Style                        style.Style
+	Children                     []*Node
+	Bounds                       Rect
+	Action                       func()
+	Kind                         string
+	Bound                        bool
+	Caret                        int
+	SelectionStart, SelectionEnd int
+	MeasuredWidth                float64
+	MeasuredHeight               float64
+	Absolute                     *Rect // renderer-local anchored overlay geometry
+	Scrollable                   bool
+	ScrollY                      float64 // requested logical offset, clamped during layout
+	Clip                         *Rect   // derived ancestor viewport, never exported
 }
 
 // MakeNode constructs an element and resolves its utility classes.

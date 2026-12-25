@@ -10,7 +10,7 @@ func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
 		if bind.Key != "" {
 			path = bind.Key
 		}
-		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY}
+		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY}
 		if n.Absolute != nil {
 			rect := *n.Absolute
 			v.Absolute = &rect
@@ -57,6 +57,7 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Label = v.Label
 		n.Style = v.Style
 		n.Caret = v.Caret
+		n.SelectionStart, n.SelectionEnd = v.SelectionStart, v.SelectionEnd
 		n.Action = nil
 		n.Absolute = nil
 		n.Scrollable, n.ScrollY, n.Clip = v.Scrollable, v.ScrollY, nil

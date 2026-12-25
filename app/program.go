@@ -295,7 +295,15 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 			} else {
 				inputErr = fmt.Errorf("obsolete input %d", event.Seq)
 			}
-			event.Acknowledge(a.revision, inputErr)
+			if event.Control != nil && a.controls != nil {
+				request := a.controls.focus.TakeClipboardRequest()
+				if inputErr != nil {
+					request = ui.ClipboardRequest{}
+				}
+				event.AcknowledgeControl(a.revision, inputErr, request)
+			} else {
+				event.Acknowledge(a.revision, inputErr)
+			}
 			if inputErr != nil && a.p.Fault != nil {
 				a.p.Fault(inputErr)
 			}
@@ -455,6 +463,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			select {
 			case ack := <-awaiting:
 				barrier = ack.Revision
+				if ack.Err == nil && ack.Clipboard.ID != 0 {
+					w.RequestClipboard(ack.Clipboard)
+				}
 				awaiting = nil
 			default:
 			}
@@ -499,6 +510,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				case <-pulse:
 				case ack := <-awaiting:
 					barrier = ack.Revision
+					if ack.Err == nil && ack.Clipboard.ID != 0 {
+						w.RequestClipboard(ack.Clipboard)
+					}
 					awaiting = nil
 				case <-timer.C:
 				}
