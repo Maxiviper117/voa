@@ -2,11 +2,6 @@
 
 package platform
 
-/*
-#include "native.h"
-*/
-import "C"
-
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/style"
@@ -97,25 +92,7 @@ func (w *Window) queryMetrics() (DisplayMetrics, bool) {
 		}
 		return m, ok
 	}
-	var nw, nh, pw, ph C.int
-	C.SDL_GetWindowSize(w.w, &nw, &nh)
-	if w.cpuPresent != nil {
-		width, height, ok := w.cpuPresent.target.size()
-		if !ok {
-			return DisplayMetrics{}, false
-		}
-		pw, ph = C.int(width), C.int(height)
-	} else if C.voa_GetRendererOutputSize(w.r, &pw, &ph) != 0 {
-		return DisplayMetrics{}, false
-	}
-	if nw <= 0 || nh <= 0 || pw <= 0 || ph <= 0 {
-		return DisplayMetrics{}, false
-	}
-	scale := float64(C.voa_display_scale(w.w))
-	if w.fixtureScale != 0 {
-		scale = w.fixtureScale
-	}
-	return NewDisplayMetrics(int(nw), int(nh), int(pw), int(ph), scale), true
+	return w.queryLegacyMetrics()
 }
 func (w *Window) setMetrics(m DisplayMetrics) {
 	w.metrics = m
@@ -151,8 +128,7 @@ func (w *Window) SetDisplayScaleFixture(scale float64) error {
 			return err
 		}
 	} else {
-		C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
-		C.SDL_PumpEvents()
+		w.resizeLegacyWindow(nw, nh)
 	}
 	w.metricsDirty = true
 	return nil

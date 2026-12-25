@@ -3,15 +3,18 @@
 #include "cpu_surface.h"
 #include <stdlib.h>
 #include <string.h>
+#ifndef VOA_NATIVE_ONLY
 #ifdef VOA_SDL3_GPU
 #include <SDL3/SDL.h>
 #else
 #include <SDL2/SDL_syswm.h>
 #endif
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
 struct VoaCPUSurface { HWND hwnd; };
+#ifndef VOA_NATIVE_ONLY
 VoaCPUSurface *voa_cpu_open(void *window) {
     HWND hwnd = NULL;
 #ifdef VOA_SDL3_GPU
@@ -22,6 +25,7 @@ VoaCPUSurface *voa_cpu_open(void *window) {
 #endif
     return voa_cpu_open_handle((uintptr_t)hwnd,NULL);
 }
+#endif
 VoaCPUSurface *voa_cpu_open_handle(uintptr_t window,const char *display) {
     (void)display;
     if(!window) return NULL;
@@ -111,6 +115,7 @@ static int allocate_buffer(VoaCPUSurface *s,int w,int h){
     if(!ok){shmdt(p);return 0;}
     s->seg=seg;s->memory=p;s->w=w;s->h=h;return 1;
 }
+#ifndef VOA_NATIVE_ONLY
 VoaCPUSurface *voa_cpu_open(void *window){
     Display *d=NULL;unsigned long xid=0;
 #ifdef VOA_SDL3_GPU
@@ -127,6 +132,7 @@ VoaCPUSurface *voa_cpu_open(void *window){
     XSync(d,False); // establish the SDL-created window on the independent connection
     return voa_cpu_open_handle((uintptr_t)xid,DisplayString(d));
 }
+#endif
 VoaCPUSurface *voa_cpu_open_handle(uintptr_t xid,const char *display){
     if(!xid)return NULL;
     // Dedicated connection: presentation can never consume host events.

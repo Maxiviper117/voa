@@ -1,4 +1,4 @@
-//go:build (linux || (windows && amd64)) && !sdl3gpu
+//go:build !nativeonly && (linux || (windows && amd64)) && !sdl3gpu
 
 package platform
 

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include "native_geometry.h"
+#ifndef VOA_NATIVE_ONLY
 #ifdef VOA_SDL3_GPU
 #include "native_sdl3.h"
 #else
@@ -33,6 +35,8 @@ static void voa_cursor_free(SDL_Cursor *cursor){
     SDL_FreeCursor(cursor);
 #endif
 }
+
+#endif /* VOA_NATIVE_ONLY */
 
 typedef struct _cairo cairo_t;
 typedef struct _cairo_surface cairo_surface_t;

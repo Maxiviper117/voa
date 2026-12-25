@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/bridge"
 	"github.com/Maxiviper117/voa/demo/pages"
+	renderengine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/internal/threadid"
 	"github.com/Maxiviper117/voa/motion"
 	"github.com/Maxiviper117/voa/ui"
@@ -148,7 +149,11 @@ func main() {
 	poses := func() []ui.LayerPose {
 		return []ui.LayerPose{{Node: page.Thumb, X: x.Value(), Scale: 1, Opacity: 1}, {Node: page.Spinner, Scale: 1, Opacity: 1, Angle: angle.Value()}}
 	}
-	render := func(path string) ui.AtlasStats { v, e := atlas.MotionFrame(poses(), path); must(e); return v }
+	render := func(path string) ui.AtlasStats {
+		v, e := renderengine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.MotionFrame(poses(), path) })
+		must(e)
+		return v
+	}
 	var cur bridge.Cursor
 	if *out != "" {
 		must(os.MkdirAll(*out, 0755))

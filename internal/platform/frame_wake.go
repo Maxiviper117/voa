@@ -2,17 +2,6 @@
 
 package platform
 
-/*
-#include "native.h"
-static int post_frame_wake(uint32_t kind) {
-    SDL_Event e;
-    memset(&e, 0, sizeof(e));
-    e.type = kind;
-    return SDL_PushEvent(&e);
-}
-*/
-import "C"
-
 import (
 	"sync"
 	"sync/atomic"
@@ -21,7 +10,7 @@ import (
 // FrameWake is a coalesced thread-safe advisory notification for a window owner.
 // Register it on the owner thread. Stop serializes teardown with producers.
 type FrameWake struct {
-	kind    C.uint32_t
+	kind    uint32
 	mu      sync.Mutex
 	host    windowHost
 	stopped bool
@@ -38,10 +27,7 @@ func (w *Window) NewFrameWake() *FrameWake {
 		w.frameWake = &FrameWake{kind: 1, host: w.host}
 		return w.frameWake
 	}
-	kind := C.SDL_RegisterEvents(1)
-	if uint32(kind) == ^uint32(0) {
-		kind = 0
-	}
+	kind := legacyWakeKind()
 	w.frameWake = &FrameWake{kind: kind}
 	return w.frameWake
 }
@@ -56,7 +42,7 @@ func (f *FrameWake) Notify() {
 		if f.host != nil {
 			ok = f.host.wake()
 		} else {
-			ok = C.post_frame_wake(f.kind) == 1
+			ok = postLegacyWake(f.kind)
 		}
 		if !ok {
 			f.queued.Store(false)

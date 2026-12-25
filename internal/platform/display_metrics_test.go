@@ -68,7 +68,7 @@ func TestNativeDPITransitions(t *testing.T) {
 	root := scene.Box("bg-white p-4 gap-3", heading, title, scene.Text("Accents: café · São Paulo", "text-sm text-zinc-700"), scene.Text("العربية — हिंदी — Ελληνικά", "text-sm text-zinc-900"), button)
 	logicalW, logicalH := w.Metrics().LogicalSize()
 	before := title.Style
-	original := w.w
+	original := legacyTestIdentity(w)
 	if _, err = a.PrepareMotionScene(root); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestNativeDPITransitions(t *testing.T) {
 		}
 		m := w.Metrics()
 		lw, lh := m.LogicalSize()
-		if lw != logicalW || lh != logicalH || m.Scale != scale || w.w != original {
+		if lw != logicalW || lh != logicalH || m.Scale != scale || legacyTestIdentity(w) != original {
 			t.Fatal("logical viewport changed or window replaced", m, lw, lh)
 		}
 		if w.Width != int(math.Round(float64(logicalW)*scale)) || w.Height != int(math.Round(float64(logicalH)*scale)) {

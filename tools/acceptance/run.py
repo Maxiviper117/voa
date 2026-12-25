@@ -41,10 +41,15 @@ def pinned(name, url, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("page", choices=PAGES)
+    parser.add_argument("--native-only", action="store_true", help="Build the acceptance fixture without SDL")
     parser.add_argument("--negative-control", action="store_true",
                         help="Require one genuine wrong answer on the first measured value")
     args = parser.parse_args()
     package, test, variable, checks, tags = PAGES[args.page]
+    if args.native_only:
+        if any("sdl3gpu" in tag or "blend2d" in tag for tag in tags):
+            parser.error("this comparative fixture requires a legacy backend")
+        tags = ["-tags=nativeonly,nativevulkan"]
     CACHE.mkdir(parents=True, exist_ok=True)
     jar = pinned("agnesse-20261120-standalone.jar",
                  "https://github.com/unclebob/agnesse/releases/download/20261120/agnesse-20261120-standalone.jar",

@@ -34,13 +34,6 @@ type nativeCPUSurface struct {
 	rects  []C.VoaDamage
 }
 
-func openNativeCPUSurface(window unsafe.Pointer) cpuSurface {
-	h := C.voa_cpu_open(window)
-	if h == nil {
-		return nil
-	}
-	return &nativeCPUSurface{handle: h}
-}
 func (p *nativeCPUSurface) name() string { return C.GoString(C.voa_cpu_name(p.handle)) }
 func (p *nativeCPUSurface) size() (int, int, bool) {
 	var w, h C.int

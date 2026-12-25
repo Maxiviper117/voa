@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Maxiviper117/voa/demo/pages"
+	engine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/ui"
 	"log"
 	"os"
@@ -34,7 +35,7 @@ func main() {
 		}
 	}
 	frame := func(root *ui.Node, layout bool, path string) ui.AtlasStats {
-		s, e := atlas.Frame(root, layout, path)
+		s, e := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.Frame(root, layout, path) })
 		must(e)
 		return s
 	}

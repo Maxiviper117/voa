@@ -41,7 +41,7 @@ func TestWindowHostContract(t *testing.T) {
 			w.Close()
 		}
 	}()
-	report := hostReport{NoSDL: w.w == nil && w.r == nil && w.t == nil && a.tex == nil && w.state.watch == nil, SameThread: true, WarmGlyphs: true, PixelExact: true}
+	report := hostReport{NoSDL: !legacyTestResources(w, a), SameThread: true, WarmGlyphs: true, PixelExact: true}
 	if !report.NoSDL {
 		t.Fatal("allocated SDL resources")
 	}
@@ -222,8 +222,12 @@ func TestNativeHostSelection(t *testing.T) {
 		t.Fatal("accepted invalid host")
 	}
 	t.Setenv("VOA_WINDOW_HOST", "native")
-	if _, _, e := OpenRenderer("unsupported", 320, 240, GPU); e == nil {
-		t.Fatal("native GPU not implemented")
+	if w, a, e := OpenRenderer("native GPU selection", 320, 240, GPU); e == nil {
+		if name, _ := w.Backend(); name != "native Vulkan" {
+			t.Fatal(name)
+		}
+		a.Close()
+		w.Close()
 	}
 	t.Setenv("VOA_CPU_PRESENT", "sdl")
 	if _, _, e := OpenRenderer("conflict", 320, 240, CPU); e == nil {
@@ -240,6 +244,14 @@ func TestNativeHostSelection(t *testing.T) {
 		}
 		t.Setenv("VOA_WINDOW_HOST", "auto")
 		w, a, e := OpenRenderer("fallback", 320, 240, CPU)
+		if !legacySDL {
+			if e == nil {
+				a.Close()
+				w.Close()
+				t.Fatal("native-only build fell back without native host")
+			}
+			return
+		}
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -265,7 +277,7 @@ func TestNativeWindowHostDesktop(t *testing.T) {
 	}
 	defer w.Close()
 	defer a.Close()
-	if w.HostBackend() == "sdl" || w.w != nil || w.r != nil || w.t != nil || a.tex != nil {
+	if w.HostBackend() == "sdl" || legacyTestResources(w, a) {
 		t.Fatal("SDL resources allocated")
 	}
 	root := scene.Box("bg-white", scene.Text("Native Window", "text-lg"))

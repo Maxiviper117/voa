@@ -75,7 +75,7 @@ jobs:
         env:
           MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
         run: |
-          ./windows/build.ps1 -MSYS2 $env:MSYS_ROOT
+          ./windows/build.ps1 -SDL2Legacy -MSYS2 $env:MSYS_ROOT
           foreach ($key in 'CC','CGO_CFLAGS','CGO_LDFLAGS') {
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
@@ -85,6 +85,40 @@ jobs:
       - name: Compile optional native Vulkan backend
         shell: pwsh
         run: go test -tags nativevulkan -run '^$' ./...
+
+      - name: Compile and audit native-only Linux executables
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-sdl-headers/SDL2" "$RUNNER_TEMP/no-sdl-headers/SDL3"
+          for header in SDL.h SDL2/SDL.h SDL2/SDL_syswm.h SDL3/SDL.h; do
+            printf '#error SDL header forbidden in native-only build\n' > "$RUNNER_TEMP/no-sdl-headers/$header"
+          done
+          export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
+          go build -tags nativeonly,nativevulkan -o "$RUNNER_TEMP/native-commands/" ./cmd/...
+          for exe in "$RUNNER_TEMP/native-commands/"*; do
+            if readelf -d "$exe" | grep -i SDL; then exit 1; fi
+            if ldd "$exe" | grep -Ei "SDL|not found"; then exit 1; fi
+          done
+
+      - name: Build and audit SDL-free Windows distribution
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          ./windows/build.ps1 -MSYS2 $env:MSYS_ROOT
+          if (Get-ChildItem dist/windows-native/bin -Filter '*SDL*.dll') {
+            throw 'Native distribution contains SDL'
+          }
+          $runtime = Import-Csv dist/windows-native/runtime.csv
+          if ($runtime.File -match 'SDL') { throw 'Native manifest contains SDL' }
+
+      - name: Test native-only CPU host contracts
+        shell: pwsh
+        run: |
+          go test -tags nativeonly,nativevulkan -run '^$' ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -tags nativeonly,nativevulkan -run 'TestWindowHostContract|TestCPUPresentationContract|TestNativeCPUSurfaceClose|TestNativeKeyboardContract|TestNativePointerContract|TestNativeClipboardContract|TestNativeDropContract|TestNativeIMEContract|TestAtlasJournal|TestPacerDeferred' ./internal/platform ./internal/platform/vulkan ./internal/render
 
       - name: Build all commands, test and vet
         shell: pwsh

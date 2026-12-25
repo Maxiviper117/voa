@@ -11,7 +11,6 @@ import (
 	"math"
 	"sort"
 	"time"
-	"unsafe"
 )
 
 // LayerPose specifies a layer's transform and opacity relative to its prepared geometry.
@@ -192,25 +191,9 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		st.Submit = start.elapsed() - st.Prepare
 		return st, nil
 	}
-	if shot != "" {
-		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
-		defer C.cairo_surface_destroy(surf)
-		C.cairo_surface_flush(surf)
-		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
-			return st, sdlError("motion capture")
-		}
-		C.cairo_surface_mark_dirty(surf)
-		p := C.CString(shot)
-		defer C.free(unsafe.Pointer(p))
-		if C.cairo_surface_write_to_png(surf, p) != 0 {
-			return st, fmt.Errorf("motion capture failed")
-		}
+	if err := a.presentLegacy(shot, &st); err != nil {
+		return st, err
 	}
-	presentStart := motionClock(time.Now())
-	if C.voa_present(a.w.r) != 0 {
-		return st, sdlError("present")
-	}
-	st.Present = presentStart.elapsed()
 	st.Submit = start.elapsed() - st.Prepare
 	return st, nil
 }

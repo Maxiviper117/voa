@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/Maxiviper117/voa/behavior"
+	engine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/ui"
 	"log"
 	"os"
@@ -42,7 +43,10 @@ func main() {
 	atlas, e := ui.NewAtlasRenderer(w)
 	must(e)
 	defer atlas.Close()
-	frame := func(path string) { _, err := atlas.Frame(f.Root, true, path); must(err) }
+	frame := func(path string) {
+		_, err := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.Frame(f.Root, true, path) })
+		must(err)
+	}
 	frame("")
 	must(os.MkdirAll(*out, 0755))
 	frame(filepath.Join(*out, "behavior-lab.png"))

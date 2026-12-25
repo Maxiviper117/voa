@@ -44,9 +44,10 @@ make run DEMO=kitchen ARGS="-capture dist/kitchen-check"
 ```
 
 Use `build-<name>` or `run-<name>` with any name from `make help`.
-Make reads `go env GOHOSTOS`. Linux builds go to `dist/linux/bin/`.
+Make builds the SDL-free native CPU/Vulkan distribution by default using
+`nativeonly,nativevulkan`. Linux builds go to `dist/linux-native/bin/`.
 On Windows, Make calls [the PowerShell build](windows/build.ps1) to put
-the selected executables and their DLLs in `dist/windows/bin/`. For a custom
+the selected executables and their DLLs in `dist/windows-native/bin/`. For a custom
 MSYS2 location, use `make build MSYS2=D:/msys64`. The PowerShell environment
 changes stay inside Make's child process.
 
@@ -57,19 +58,19 @@ Install Windows Go 1.27+ and [MSYS2](https://www.msys2.org/) at C:\msys64. In an
 ```sh
 pacman -Syu
 # If prompted, reopen UCRT64 and repeat pacman -Syu.
-pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,vulkan-headers}
 ```
 
 From the repository root in PowerShell, run the following. Close each window to continue to the next command.
 
 ```powershell
 .\windows\build.ps1
-.\dist\windows\bin\kitchen.exe
-.\dist\windows\bin\behaviorlab.exe
-.\dist\windows\bin\unified.exe
+.\dist\windows-native\bin\kitchen.exe
+.\dist\windows-native\bin\behaviorlab.exe
+.\dist\windows-native\bin\unified.exe
 ```
 
-For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -o dist/windows/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
+For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -tags nativeonly,nativevulkan -o dist/windows-native/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
 
 ### Native shape rendering
 
@@ -116,16 +117,16 @@ The build checks the local pacman cache first and downloads missing UCRT64 archi
 
 The build compiles [libtiff 4.7.1](https://download.osgeo.org/libtiff/tiff-4.7.1.tar.gz) from pinned source with JBIG disabled. JBIG-compressed TIFFs are unsupported in this Windows bundle. The other TIFF codecs remain enabled. The script checks the required codecs and rejects JBIG imports across the packaged executables and DLLs.
 
-For local testing, copy **the entire dist/windows directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries). Keep these paths together.
+For local testing, copy **the entire dist/windows-native directory**. Before sharing binaries, review the [Windows redistribution requirements](THIRD_PARTY_NOTICES.md#redistributing-binaries). Keep these paths together.
 
 - `bin/` contains the executables and all 43 required non-system DLLs. [runtime.csv](windows/runtime.csv) pins the prebuilt DLLs and identifies the source archive for libtiff. Its DLL hash is blank until compilation.
-- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. Direct imports include SDL2.dll, libcairo-2.dll, libfreetype-6.dll, libharfbuzz-0.dll, libpango-1.0-0.dll, libpangocairo-1.0-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
+- `runtime.csv` in the distribution records the actual SHA-256 of every DLL, including the locally compiled libtiff. The legacy SDL2 distribution (use `-SDL2Legacy`) imports SDL2.dll; native distribution excludes SDL. Other imports include libcairo-2.dll, libfreetype-6.dll, libharfbuzz-0.dll, libpango-1.0-0.dll, libpangocairo-1.0-0.dll, librsvg-2-2.dll, libgobject-2.0-0.dll and libfontconfig-1.dll.
 - `LICENSE` and `THIRD_PARTY_NOTICES.txt` contain Voa’s MIT license and the notices generated for this build.
-- `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. SDL chooses the accelerated driver, tested with Direct3D.
+- `etc/fonts/fonts.conf` lets Fontconfig locate Windows fonts. The atlas uses Segoe UI and Consolas through FreeType. The native build probes Vulkan at runtime; explicit legacy builds use SDL.
 
 ### Verification
 
-Run in the same PowerShell session after the build. Captures open real windows and inject SDL events, so use an interactive desktop. The unified fixture checks thread separation, stale input, resize and animation during an application stall.
+Run in the same PowerShell session after the build. Native captures open real windows and inject native events, so use an interactive desktop. The legacy full suite requires the explicit SDL2Legacy SDK build; native-only verification uses the nativeonly,nativevulkan tags. The unified fixture checks thread separation, stale input, resize and animation during an application stall.
 
 ```powershell
 go test ./...
@@ -141,10 +142,11 @@ go vet ./...
 On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
-sudo apt install build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
-go run ./cmd/kitchen
-go run ./cmd/behaviorlab
-SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
+sudo apt install build-essential libvulkan-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
+go run -tags nativeonly,nativevulkan ./cmd/kitchen
+go run -tags nativeonly,nativevulkan ./cmd/behaviorlab
+# Actual native desktop capture
+go run -tags nativeonly,nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
@@ -371,3 +373,24 @@ the native Win32/XCB Vulkan GPU path. The loader is discovered at runtime.
 falls back to CPU). Auto policy can use the native CPU renderer when the GPU
 isn't qualified. Existing SDL builds remain available during migration.
 See [native Vulkan verification and requirements](internal/platform/vulkan/README.md).
+
+
+### SDL-free native build and legacy comparison
+
+Build all production executables without SDL headers, linker libraries, or
+runtime DLLs:
+
+```sh
+go build -tags nativeonly,nativevulkan ./cmd/...
+```
+
+Omit `nativevulkan` for a CPU-only native build. With both tags Auto tries
+qualified Vulkan hardware and falls back to native CPU (not SDL); an explicit
+GPU request never silently falls back. Vulkan is loaded from the installed
+graphics runtime on demand. The native build accepts Win32 and XCB hosts.
+Use `make BACKEND=sdl2`, `windows/build.ps1 -SDL2Legacy` or `BACKEND=sdl3gpu`
+only for legacy comparative paths; the untagged Go build still uses the
+transitional SDL-compatible path. Legacy packages are kept in separate
+directories and never mixed into the native runtime manifest.
+
+For SDL-only comparison fixtures on Linux, install `libsdl2-dev` separately and select `BACKEND=sdl2`; the native package does not require it.

@@ -252,27 +252,5 @@ func (o *ownCPU) finish(w *Window, st *AtlasStats) error {
 		st.PresentationBytes = 4 * pixels
 		return err
 	}
-	if C.voa_SetTextureBlendMode(w.t, 0) != 0 {
-		return sdlError("own CPU texture mode")
-	}
-	s := o.canvas.Surface
-	for _, r := range result.Dirty {
-		if r.Empty() {
-			continue
-		}
-		rect := C.NativeRect{x: C.int(r.Min.X), y: C.int(r.Min.Y), w: C.int(r.Dx()), h: C.int(r.Dy())}
-		if C.voa_UpdateTexture(w.t, unsafe.Pointer(&rect), unsafe.Pointer(&s.Pixels[r.Min.Y*s.W+r.Min.X]), C.int(4*s.W)) != 0 {
-			return sdlError("own CPU framebuffer upload")
-		}
-		st.DirtyPixels += r.Dx() * r.Dy()
-		st.PresentationBytes += 4 * r.Dx() * r.Dy()
-	}
-	st.TextureUpload = time.Since(start)
-	start = time.Now()
-	// SDL only copies the retained, fully composited opaque pixel buffer.
-	if C.voa_RenderCopy(w.r, w.t, nil, nil) != 0 {
-		return sdlError("own CPU framebuffer copy")
-	}
-	st.SDLDraw = time.Since(start)
-	return nil
+	return o.finishLegacy(w, st, result.Dirty, start)
 }
