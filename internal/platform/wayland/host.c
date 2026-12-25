@@ -50,6 +50,7 @@ struct VoaWL {
     struct wl_registry *registry;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
+    struct wl_data_device_manager *dataManager;
     struct wl_surface *surface;
     struct xdg_wm_base *wm;
     struct xdg_surface *xdg;
@@ -152,6 +153,7 @@ static void registry_global(void *data,struct wl_registry *r,uint32_t name,const
     else if(!strcmp(interface,wp_viewporter_interface.name)&&!h->viewporter)h->viewporter=wl_registry_bind(r,name,&wp_viewporter_interface,1);
     else if(!strcmp(interface,wp_fractional_scale_manager_v1_interface.name)&&!h->fractionalManager)h->fractionalManager=wl_registry_bind(r,name,&wp_fractional_scale_manager_v1_interface,1);
     else if(!strcmp(interface,zxdg_decoration_manager_v1_interface.name)&&!h->decorationManager)h->decorationManager=wl_registry_bind(r,name,&zxdg_decoration_manager_v1_interface,1);
+    else if(!strcmp(interface,wl_data_device_manager_interface.name)&&!h->dataManager){h->dataManager=wl_registry_bind(r,name,&wl_data_device_manager_interface,min_i(version,3));if(h->dataManager)voa_input_data_manager(h->input,h->dataManager);}
     else if(!strcmp(interface,wl_seat_interface.name)){if(!voa_input_bind(h->input,r,name,version))h->failed=1;}
     else if(!strcmp(interface,wl_output_interface.name)&&version>=2){
         for(int i=0;i<OUTPUT_COUNT;i++)if(!h->outputs[i].proxy){
@@ -241,8 +243,9 @@ int voa_wl_pump(VoaWL *h,int timeout){
     timeout=voa_input_timeout(h->input,timeout,now_ms());
     int f=flush(h);
     if(f<0){wl_display_cancel_read(h->display);return 0;}
-    struct pollfd p[2]={{.fd=wl_display_get_fd(h->display),.events=POLLIN|(f==0?POLLOUT:0)},{.fd=h->pipefd[0],.events=POLLIN}};
-    int n=poll(p,2,timeout);
+    struct pollfd p[11]={{.fd=wl_display_get_fd(h->display),.events=POLLIN|(f==0?POLLOUT:0)},{.fd=h->pipefd[0],.events=POLLIN}};
+    int extra=voa_input_data_fds(h->input,p+2,9);
+    int n=poll(p,(nfds_t)(2+extra),timeout);
     if(n<0){wl_display_cancel_read(h->display);if(errno==EINTR)return 1;h->failed=1;return 0;}
     if(p[0].revents&POLLIN){if(wl_display_read_events(h->display)<0){h->failed=1;return 0;}}
     else wl_display_cancel_read(h->display);
@@ -309,6 +312,7 @@ void voa_wl_close(VoaWL *h){
     if(h->fractionalManager)wp_fractional_scale_manager_v1_destroy(h->fractionalManager);
     if(h->viewporter)wp_viewporter_destroy(h->viewporter);
     if(h->wm)xdg_wm_base_destroy(h->wm);
+    if(h->dataManager)wl_data_device_manager_destroy(h->dataManager);
     if(h->shm)wl_shm_destroy(h->shm);
     if(h->compositor)wl_compositor_destroy(h->compositor);
     if(h->registry)wl_registry_destroy(h->registry);
@@ -419,3 +423,12 @@ void voa_wl_fixture_tick(VoaWL*h,int64_t now){if(owner(h)&&h->fixture)voa_input_
 int voa_wl_fixture_wheel(VoaWL*h,double x,double y,double axis,int32_t discrete,int32_t value120){return owner(h)&&h->fixture&&voa_input_fixture_wheel(h->input,x,y,axis,discrete,value120);}
 
 void voa_wl_fixture_touch_cancel(VoaWL*h){if(owner(h)&&h->fixture)voa_input_fixture_touch_cancel(h->input);}
+
+int voa_wl_clipboard(VoaWL*h,uint64_t id,int write,const char*text,size_t size){return owner(h)&&voa_input_clipboard(h->input,id,write,text,size,now_ms());}
+void voa_wl_fixture_data_enable(VoaWL*h){if(owner(h)&&h->fixture)voa_input_fixture_data_enable(h->input);}
+void voa_wl_fixture_data_focus(VoaWL*h,int focused){if(owner(h)&&h->fixture)voa_input_fixture_data_focus(h->input,focused);}
+void voa_wl_fixture_data_serial(VoaWL*h,uint32_t serial,int64_t at){if(owner(h)&&h->fixture)voa_input_fixture_data_serial(h->input,serial,at);}
+int voa_wl_fixture_data_request(VoaWL*h,uint64_t id,int write,const char*text,size_t size,int64_t at){return owner(h)&&h->fixture&&voa_input_clipboard(h->input,id,write,text,size,at);}
+int voa_wl_fixture_data_confirm(VoaWL*h,int mode){return owner(h)&&h->fixture&&voa_input_fixture_data_confirm(h->input,mode);}
+int voa_wl_fixture_data_read(VoaWL*h,uint64_t id,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_data_read(h->input,id,at):-1;}
+int voa_wl_fixture_data_send(VoaWL*h,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_data_send(h->input,at):-1;}
