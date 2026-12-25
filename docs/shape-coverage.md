@@ -49,7 +49,7 @@ go test ./internal/ownraster -run '^TestRoundedCoverage'
 SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software VOA_SHAPE_BACKEND=own \
   go test ./internal/platform -run '^TestNative(RoundedShapeMorph|ShapeMotionCoverage)$' -v
 SDL_VIDEODRIVER=offscreen SDL_RENDER_DRIVER=opengl VOA_SHAPE_BACKEND=gl \
-  go test ./internal/platform -run '^TestNative(RoundedShapeMorph|ShapeMotionCoverage)$' -v
+  go test -tags legacysdl ./internal/platform -run '^TestNative(RoundedShapeMorph|ShapeMotionCoverage)$' -v
 ```
 
 Set `VOA_SHAPE_CAPTURE_DIR` to preserve the full 181-state morph captures.

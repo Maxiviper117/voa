@@ -1,7 +1,7 @@
 # Voa's native CPU renderer
 
 `ui.CPU` and the software fallback of `ui.Auto` select the Voa-owned
-retained CPU canvas, with either SDL2 or SDL3 window integration. Blend2D
+retained CPU canvas, with native Win32/XCB window integration by default. SDL2 and SDL3 are explicit legacy comparison adapters. Blend2D
 is now an explicit comparison backend rather than a production requirement.
 The ordinary app/program interface, events, focus, modal/input ordering,
 scene revisions, renderer-thread ownership and DPI lifecycle are unchanged.
@@ -51,13 +51,13 @@ native font/icon services, not an off-the-shelf whole-scene painter.
 
 ```sh
 # SDL2 or SDL3; no Blend2D required for ordinary CPU rendering.
-SDL_VIDEODRIVER=dummy go run ./cmd/kitchen -capture artifacts/kitchen-own
-SDL_VIDEODRIVER=dummy go run ./cmd/behaviorlab -capture artifacts/behavior-own
-SDL_VIDEODRIVER=dummy go run ./cmd/saas -capture artifacts/saas-own
-SDL_VIDEODRIVER=dummy go run ./cmd/motionlab -renderer cpu -capture artifacts/motion-own -no-frame-capture
-SDL_VIDEODRIVER=dummy go run ./cmd/unified -renderer cpu -capture artifacts/unified-own
-VOA_ACTOR_NATIVE=cpu SDL_VIDEODRIVER=dummy go test ./app -run '^TestNativeDragBurst$' -v
-VOA_SHAPE_BACKEND=own SDL_VIDEODRIVER=dummy go test ./internal/platform -run '^Test(ProductionOwnCPU|NativeRoundedShapeMorph|NativeShapeMotionCoverage)' -v
+SDL_VIDEODRIVER=dummy go run -tags legacysdl ./cmd/kitchen -capture artifacts/kitchen-own
+SDL_VIDEODRIVER=dummy go run -tags legacysdl ./cmd/behaviorlab -capture artifacts/behavior-own
+SDL_VIDEODRIVER=dummy go run -tags legacysdl ./cmd/saas -capture artifacts/saas-own
+SDL_VIDEODRIVER=dummy go run -tags legacysdl ./cmd/motionlab -renderer cpu -capture artifacts/motion-own -no-frame-capture
+SDL_VIDEODRIVER=dummy go run -tags legacysdl ./cmd/unified -renderer cpu -capture artifacts/unified-own
+VOA_ACTOR_NATIVE=cpu SDL_VIDEODRIVER=dummy go test -tags legacysdl ./app -run '^TestNativeDragBurst$' -v
+VOA_SHAPE_BACKEND=own SDL_VIDEODRIVER=dummy go test -tags legacysdl ./internal/platform -run '^Test(ProductionOwnCPU|NativeRoundedShapeMorph|NativeShapeMotionCoverage)' -v
 go test ./internal/ownraster -run '^Test(RetainedCanvas|RoundedCoverage)'
 ```
 

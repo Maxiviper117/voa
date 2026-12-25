@@ -14,23 +14,27 @@ flowchart LR
     SDL["SDL host + GPU or CPU fallback"] -. "alternative" .-> Loop
 ```
 
-The SDL host remains the compatibility path (and existing GPU host). The
-new host interface isolates window lifetime, metrics, input pumping,
-redraw, suspension and advisory frame wakeups. Neither native CPU host calls
-SDL initialization, creates an SDL window, or creates SDL textures/renderers.
-The binary still links SDL for the compatibility and GPU paths; this is
-runtime independence, not an SDL-free distribution yet.
+The host interface isolates window lifetime, metrics, input pumping, redraw,
+suspension and advisory frame wakeups. Ordinary builds have no SDL symbols
+or linked SDL libraries. Native Vulkan is available with `nativevulkan`; the
+SDL2 and SDL3 hosts remain explicit legacy comparison adapters.
 
 | Mode | Behavior |
 | --- | --- |
-| unset / `VOA_WINDOW_HOST=sdl` | Existing SDL host, including prior CPU presentation policy |
-| `VOA_WINDOW_HOST=auto` | Auto renderer tries qualified GPU; CPU tries native host then SDL fallback |
-| `VOA_WINDOW_HOST=native` | Native CPU required; error if unsupported, no silent fallback |
+| Unset, ordinary build | Native Win32/XCB host; own CPU rendering; qualified native Vulkan if compiled |
+| `VOA_WINDOW_HOST=native` | Native host required, no SDL fallback |
+| `VOA_WINDOW_HOST=auto` | Native GPU/CPU selection; SDL fallback only when a legacy adapter is compiled |
+| `VOA_WINDOW_HOST=sdl` | Explicitly requires `legacysdl` or `sdl3gpu` |
 
-Required native mode rejects GPU and an explicit SDL CPU presenter. Startup
-fallback is transactional: the attempted native host is destroyed before the
-SDL window is created. A native host connection/presentation failure after
-startup is surfaced, not silently rehosted mid-session.
+GPU policy requires a supported GPU backend and never silently selects CPU.
+An explicit SDL presenter requires a legacy build. Startup fallback in legacy
+comparison builds is transactional; native resources are destroyed before
+opening another host. A connection or presentation failure after startup is
+surfaced rather than silently rehosting.
+
+Desktop acceptance is still pending; ordinary unit tests may explicitly
+construct the native C host fixture and memory target, which never substitutes
+for a real desktop at startup.
 
 ## Implementation
 
@@ -96,8 +100,7 @@ Win32 modal border drag, monitor transition or physical keyboard/IME test.
 
 Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
 `libx11-dev libxcb1-dev libxcb-shm0-dev`. No new Windows runtime DLL is
-introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host
-remains opt-in until real desktop acceptance has passed.
+introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host is the default build; real desktop acceptance remains a distinct gate.
 
 
 ## Layout-aware keyboard translation

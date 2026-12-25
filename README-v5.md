@@ -11,9 +11,9 @@ The deliberate app stall is CPU work for 1.2 real wall-clock seconds with a chec
     go test -race ./...
     go vet ./...
     go run ./cmd/isolation
-    SDL_VIDEODRIVER=offscreen go run ./cmd/isolation -out artifacts/bench
-    SDL_VIDEODRIVER=offscreen go run ./cmd/isolation -out artifacts/probes -probes
-    SDL_VIDEODRIVER=offscreen go run ./cmd/isolation -out artifacts/clip -video
+    SDL_VIDEODRIVER=offscreen go run -tags legacysdl ./cmd/isolation -out artifacts/bench
+    SDL_VIDEODRIVER=offscreen go run -tags legacysdl ./cmd/isolation -out artifacts/probes -probes
+    SDL_VIDEODRIVER=offscreen go run -tags legacysdl ./cmd/isolation -out artifacts/clip -video
     python3 check_probes.py artifacts/probes/isolation.json
     bash model/verify-isolation.sh
 

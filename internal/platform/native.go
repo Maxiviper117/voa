@@ -4,6 +4,7 @@ package platform
 
 /*
 #cgo nativeonly CFLAGS: -DVOA_NATIVE_ONLY
+#cgo !legacysdl,!sdl3gpu CFLAGS: -DVOA_NATIVE_ONLY
 #cgo LDFLAGS: -lcairo -lharfbuzz -lrsvg-2 -lgobject-2.0 -lm
 #cgo windows LDFLAGS: -lfontconfig
 #include "native.h"

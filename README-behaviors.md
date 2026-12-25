@@ -47,8 +47,8 @@ unified mailbox.
 go test -race ./...
 go vet ./...
 go test -race -count=10 ./behavior ./ui
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/kitchen -capture artifacts/behavior-kitchen
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/behaviorlab -capture artifacts/behavior-lab
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/kitchen -capture artifacts/behavior-kitchen
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/behaviorlab -capture artifacts/behavior-lab
 bash model/verify-controls.sh
 bash model/verify-behavior-bridge.sh
 ```

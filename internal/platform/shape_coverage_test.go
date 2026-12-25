@@ -26,7 +26,7 @@ func openShapeFixture(t *testing.T, w, h int) (*Window, *AtlasRenderer) {
 		if os.Getenv("VOA_SHAPE_BACKEND") == "gpu" {
 			policy = GPU
 		}
-		window, a, e := OpenRenderer("Native shape coverage", w, h, policy)
+		window, a, e := openDefaultTestRenderer(t, "Native shape coverage", w, h, policy)
 		if e != nil {
 			t.Fatal(e)
 		}
