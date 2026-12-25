@@ -14,6 +14,7 @@ import "C"
 import (
 	"fmt"
 	"image"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -186,6 +187,19 @@ func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
 		text = C.GoStringN(e.payload, C.int(e.payload_size))
 		C.free(unsafe.Pointer(e.payload))
 	}
+	if int(e.kind) == scene.IMEUpdateKind {
+		u := scene.IMEUpdate{DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after)}
+		n := int(e.ime_commit_size)
+		if n < 0 || n > len(text) {
+			u.Preedit = scene.IMEPreedit{CursorBegin: -2, CursorEnd: -2}
+		} else {
+			u.Commit = text[:n]
+			u.Preedit = scene.IMEPreedit{Text: text[n:], CursorBegin: int(e.ime_cursor_begin), CursorEnd: int(e.ime_cursor_end)}
+		}
+		// Invalid batches reach the editor as invalid transactions, so it
+		// retires the context rather than leaving stale preedit visible.
+		return scene.ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), IMEUpdate: u}, true
+	}
 	if int(e.kind) == scene.DropInputKind {
 		d, ok := scene.DecodeDrop(uint64(e.drop_id), uint64(e.drop_revision), uint64(e.drop_serial), scene.DropFormat(e.drop_format), e.drop_uri_list != 0, text)
 		if !ok {
@@ -211,7 +225,18 @@ func (h *Host) Inject(e scene.ControlInput) bool {
 		return false
 	}
 	in := C.VoaWLInput{kind: C.int(e.Kind), key: C.int(e.Key), shift: flag(e.Shift), repeat: flag(e.Repeat), ctrl: flag(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: flag(e.ClipboardOK), ime_generation: C.uint64_t(e.IMEGeneration), ime_serial: C.uint64_t(e.IMESerial), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: flag(e.Primary), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
-	return C.voa_wl_input_inject(h.h, in, (*C.char)(unsafe.Pointer(unsafe.StringData(e.Text))), C.size_t(len(e.Text))) != 0
+	text := e.Text
+	if e.Kind == scene.IMEUpdateKind {
+		u := e.IMEUpdate
+		if !u.Valid() || len(u.Commit)+len(u.Preedit.Text) > scene.MaxClipboardBytes {
+			return false
+		}
+		text = u.Commit + u.Preedit.Text
+		in.ime_commit_size = C.uint32_t(len(u.Commit))
+		in.ime_delete_before, in.ime_delete_after = C.uint32_t(u.DeleteBefore), C.uint32_t(u.DeleteAfter)
+		in.ime_cursor_begin, in.ime_cursor_end = C.int(u.Preedit.CursorBegin), C.int(u.Preedit.CursorEnd)
+	}
+	return C.voa_wl_input_inject(h.h, in, (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text))) != 0
 }
 
 // Cursor selects a system cursor theme shape using the current pointer-enter serial.
@@ -322,3 +347,64 @@ func (h *Host) PrepareGPU(w, height int) (bool, error) {
 		return false, fmt.Errorf("Wayland GPU geometry unavailable")
 	}
 }
+
+// IMEFocus sends the presented editor's surface-local rectangle and (only
+// when explicitly permitted) bounded committed surrounding text.
+func (h *Host) IMEFocus(f scene.IMEFocus) bool {
+	if h.h == nil {
+		return false
+	}
+	b := f.Caret
+	valid := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -1<<30 && v <= 1<<30 }
+	if f.Generation != 0 && (!valid(b.X) || !valid(b.Y) || !valid(b.W) || !valid(b.H) || b.W < 0 || b.H < 0) {
+		return false
+	}
+	var text string
+	var cursor, anchor int
+	offered := f.Surrounding != nil
+	if offered {
+		v := f.Surrounding
+		if len(v.Text) > 4000 || !scene.ValidIMEText(v.Text) || !scene.ByteBoundary(v.Text, v.Cursor) || !scene.ByteBoundary(v.Text, v.Anchor) {
+			return false
+		}
+		text, cursor, anchor = v.Text, v.Cursor, v.Anchor
+	}
+	return C.voa_wl_ime_focus(h.h, C.uint64_t(f.Session), C.uint64_t(f.Generation),
+		C.int(math.Floor(b.X)), C.int(math.Floor(b.Y)), C.int(max(1, math.Ceil(b.W))), C.int(max(1, math.Ceil(b.H))),
+		(*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)), flag(offered), C.int(cursor), C.int(anchor)) != 0
+}
+
+// IMEReady releases the actor receipt barrier before the next native event.
+func (h *Host) IMEReady() {
+	if h.h != nil {
+		C.voa_wl_ime_ready(h.h)
+	}
+}
+
+type imeStats struct {
+	Serial                                                    uint32
+	Generation, Enables, Disables, Commits, Batches, Rejected uint64
+	Entered, Mismatch, Offered                                bool
+	X, Y, W, H, Cursor, Anchor                                int
+}
+
+func (h *Host) imeStats() imeStats {
+	s := C.voa_wl_ime_stats(h.h)
+	return imeStats{uint32(s.serial), uint64(s.generation), uint64(s.enables), uint64(s.disables), uint64(s.commits), uint64(s.batches), uint64(s.rejected),
+		s.entered != 0, s.mismatch != 0, s.offered != 0, int(s.x), int(s.y), int(s.w), int(s.h), int(s.cursor), int(s.anchor)}
+}
+func (h *Host) fixtureIME(op int) { C.voa_wl_fixture_ime(h.h, C.int(op)) }
+func (h *Host) fixtureIMEPreedit(text string, a, b int) {
+	s := C.CString(text)
+	defer C.free(unsafe.Pointer(s))
+	C.voa_wl_fixture_ime_preedit(h.h, s, C.int(a), C.int(b))
+}
+func (h *Host) fixtureIMECommit(text string) {
+	s := C.CString(text)
+	defer C.free(unsafe.Pointer(s))
+	C.voa_wl_fixture_ime_commit(h.h, s)
+}
+func (h *Host) fixtureIMEDelete(a, b uint32) {
+	C.voa_wl_fixture_ime_delete(h.h, C.uint32_t(a), C.uint32_t(b))
+}
+func (h *Host) fixtureIMEDone(serial uint32) { C.voa_wl_fixture_ime_done(h.h, C.uint32_t(serial)) }

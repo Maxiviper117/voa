@@ -127,10 +127,10 @@ func (h *waylandWindowHost) dropAck(serial uint64, accepted bool) bool {
 	return h.h.DropAck(serial, accepted)
 }
 
-// Direct XKB text works for a focused input. Wayland text-input protocol
-// negotiation is a separate slice; no native IME session is claimed.
-func (h *waylandWindowHost) imeFocus(scene.IMEFocus) bool { return true }
-func (h *waylandWindowHost) imeReady()                    {}
+// Direct XKB handles unconsumed keys; the compositor text-input-v3
+// protocol supplies native composition batches when available.
+func (h *waylandWindowHost) imeFocus(f scene.IMEFocus) bool { return h.h.IMEFocus(f) }
+func (h *waylandWindowHost) imeReady()                      { h.h.IMEReady() }
 func (h *waylandWindowHost) inject(e ControlInput) bool {
 	if uint64(threadid.Current()) != h.owner || h.closing() {
 		return false

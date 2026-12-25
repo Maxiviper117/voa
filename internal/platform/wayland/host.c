@@ -4,6 +4,7 @@
 #include "host.h"
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -156,6 +157,7 @@ static void registry_global(void *data,struct wl_registry *r,uint32_t name,const
     else if(!strcmp(interface,wp_fractional_scale_manager_v1_interface.name)&&!h->fractionalManager)h->fractionalManager=wl_registry_bind(r,name,&wp_fractional_scale_manager_v1_interface,1);
     else if(!strcmp(interface,zxdg_decoration_manager_v1_interface.name)&&!h->decorationManager)h->decorationManager=wl_registry_bind(r,name,&zxdg_decoration_manager_v1_interface,1);
     else if(!strcmp(interface,wl_data_device_manager_interface.name)&&!h->dataManager){h->dataManager=wl_registry_bind(r,name,&wl_data_device_manager_interface,min_i(version,3));if(h->dataManager)voa_input_data_manager(h->input,h->dataManager);}
+    else if(!strcmp(interface,zwp_text_input_manager_v3_interface.name)){if(!voa_ime_bind(voa_input_ime(h->input),r,name))h->failed=1;}
     else if(!strcmp(interface,wl_seat_interface.name)){if(!voa_input_bind(h->input,r,name,version))h->failed=1;}
     else if(!strcmp(interface,wl_output_interface.name)&&version>=2){
         for(int i=0;i<OUTPUT_COUNT;i++)if(!h->outputs[i].proxy){
@@ -461,3 +463,14 @@ int voa_wl_fixture_drop_enter(VoaWL*h,int formats,int copy,double x,double y){re
 int voa_wl_fixture_drop_begin(VoaWL*h,int64_t at){return owner(h)&&h->fixture?voa_input_fixture_drop_begin(h->input,at):-1;}
 void voa_wl_fixture_drop_leave(VoaWL*h){if(owner(h)&&h->fixture)voa_input_fixture_drop_leave(h->input);}
 uint64_t voa_wl_fixture_drop_finished(VoaWL*h){return owner(h)&&h->fixture?voa_input_fixture_drop_finished(h->input):0;}
+
+int voa_wl_ime_focus(VoaWL*h,uint64_t session,uint64_t generation,int x,int y,int w,int height,const char*t,size_t len,int offered,int cursor,int anchor){
+    return owner(h)&&voa_ime_focus(voa_input_ime(h->input),session,generation,x,y,w,height,t,len,offered,cursor,anchor);
+}
+void voa_wl_ime_ready(VoaWL*h){if(owner(h))voa_ime_ready(voa_input_ime(h->input));}
+void voa_wl_fixture_ime(VoaWL*h,int op){if(owner(h)&&h->fixture)voa_ime_fixture(voa_input_ime(h->input),op);}
+void voa_wl_fixture_ime_preedit(VoaWL*h,const char*t,int a,int b){if(owner(h)&&h->fixture)voa_ime_fixture_preedit(voa_input_ime(h->input),t,a,b);}
+void voa_wl_fixture_ime_commit(VoaWL*h,const char*t){if(owner(h)&&h->fixture)voa_ime_fixture_commit(voa_input_ime(h->input),t);}
+void voa_wl_fixture_ime_delete(VoaWL*h,uint32_t a,uint32_t b){if(owner(h)&&h->fixture)voa_ime_fixture_delete(voa_input_ime(h->input),a,b);}
+void voa_wl_fixture_ime_done(VoaWL*h,uint32_t serial){if(owner(h)&&h->fixture)voa_ime_fixture_done(voa_input_ime(h->input),serial);}
+VoaWLIMEStats voa_wl_ime_stats(VoaWL*h){return owner(h)&&h->fixture?voa_ime_stats(voa_input_ime(h->input)):(VoaWLIMEStats){0};}

@@ -73,10 +73,40 @@ make run-studio BACKEND=wayland-gpu
   cursor surface. A static fallback image is used; animation remains separate.
 
 Client-side decorations, multiple independent seats, pen tablets,
-compositor text-input/IME, drag initiation and accessibility require separate protocol integrations and tests. Direct
-XKB text works with focused editors, but does not claim native IME support.
+drag initiation and accessibility require separate protocol integrations and tests.
 Physical input and cursor display remain unverified
 in the restricted cloud; this is not yet full production platform parity.
+
+## Native Wayland text input
+
+When the compositor advertises text-input-v3, Voa binds the text-input object
+for its native seat. Surface enter enables the presented editor; changing
+editor generations disables the old context before enabling the next one.
+Surface leave clears preedit without sending requests to the departed surface.
+
+Preedit, commit and surrounding deletion callbacks accumulate until `done`;
+then one atomic immutable editor input travels through the ordinary seat
+FIFO. A bounded history associates compositor commit serials with their
+editor generations and offered surrounding-window limits. Different batches
+can legitimately share a protocol serial. An older serial for the same
+editor may still deliver a batch, but pending state updates wait until
+matching `done`; older editor generations and evicted serials are rejected.
+Actor receipts and presented geometry gate subsequent surrounding/rectangle
+updates, including two batches received during one protocol dispatch.
+
+Surrounding text is private by default (sensitive-data hint); only explicit
+editor opt-in sends the bounded committed snapshot. Malformed UTF-8,
+partial-byte indexes, unauthorized deletion and oversized composing payloads
+are rejected atomically by the editor contract. The cursor rectangle is in
+surface-local units. Ordinary compositor-unconsumed keyboard events still
+travel through XKB, including when text-input-v3 is unavailable.
+
+See [native input-method composition](ime-composition.md) for the shared
+CPU/GPU editor projection. The native fixture exercises actual callback
+handling, serialization, ordered FIFO and lifetime rules, not a real
+compositor or IBus/Fcitx interaction. Physical candidate placement, IME
+input, private/sensitive hints and compositor differences remain acceptance
+requirements.
 
 ## Wayland clipboard
 
@@ -159,6 +189,9 @@ bash model/verify-wayland-seat.sh
 bash model/verify-wayland-clipboard.sh
 bash model/verify-wayland-drop.sh
 bash model/verify-wayland-gpu.sh
+bash model/verify-wayland-ime.sh
+python tools/acceptance/run.py WaylandIME
+python tools/acceptance/run.py WaylandIME --negative-control
 python tools/acceptance/run.py WaylandGPUGeometry
 python tools/acceptance/run.py WaylandGPUGeometry --negative-control
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandDropContract -v
@@ -185,7 +218,7 @@ interactive resize/seat input, monitor transitions and compositor scanout remain
 separate acceptance requirements.
 
 Protocol sources: [Wayland client API](https://wayland.freedesktop.org/docs/html/apb.html)
-and wayland-protocols 1.44 (XDG shell, viewporter, fractional scale, XDG decoration).
+and wayland-protocols 1.44 (XDG shell, viewporter, fractional scale, XDG decoration, text-input-v3).
 The generated client declarations/private protocol code retain upstream notices.
 To regenerate use `wayland-scanner client-header` and `private-code` on the
 corresponding installed XML, then restore the Linux/nativewayland Go build constraint

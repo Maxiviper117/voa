@@ -435,3 +435,36 @@ class IMEComposition:
     def clear_restores(self): return int(self.report["ClearRestores"])
     def scene_valid(self): return int(self.report["SceneValid"])
     def changed_pixels(self): return self.report["ChangedPixels"]
+
+
+class WaylandIME:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_IME_REPORT"]) / "ime.json").read_text())
+
+    def before_enter(self): return int(self.report["BeforeEnter"])
+    def atomic(self): return int(self.report["Atomic"])
+    def private_default(self): return int(self.report["PrivateDefault"])
+    def actor_barrier(self): return int(self.report["ActorBarrier"])
+    def same_serial(self): return int(self.report["SameSerial"])
+    def same_generation_mismatch(self): return int(self.report["SameGenerationMismatch"])
+    def deferred_state(self): return int(self.report["DeferredState"])
+    def matching_done(self): return int(self.report["MatchingDone"])
+    def retired_generation(self): return int(self.report["RetiredGeneration"])
+    def offered_context(self): return int(self.report["OfferedContext"])
+    def invalid_delete(self): return int(self.report["InvalidDelete"])
+    def leave_clears(self): return int(self.report["LeaveClears"])
+    def reenter(self): return int(self.report["Reenter"])
+    def long_payload(self): return int(self.report["LongPayload"])
+    def bounded_history(self): return int(self.report["BoundedHistory"])
+    def unconsumed_keys(self): return int(self.report["XKBUnconsumed"])
+    def repeated_state(self): return int(self.report["RepeatedState"])
+    def queued_barrier(self): return int(self.report["QueuedBarrier"])
+    def invalid_context(self): return int(self.report["InvalidContext"])
+    def oversize(self): return int(self.report["Oversize"])
+    def enables(self): return int(self.report["Enables"])
+    def disables(self): return int(self.report["Disables"])
+    def commits(self): return int(self.report["Commits"])
+    def batches(self): return int(self.report["Batches"])
+    def rejected(self): return int(self.report["Rejected"])

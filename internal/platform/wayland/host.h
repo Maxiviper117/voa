@@ -2,6 +2,7 @@
 #define VOA_WAYLAND_HOST_H
 #include <stdint.h>
 #include "input.h"
+#include "ime.h"
 typedef struct VoaWL VoaWL;
 typedef struct {int x,y,w,h;} VoaWLRect;
 typedef struct {int lw,lh,pw,ph,scale120,refresh,suspended,configured;} VoaWLMetrics;
@@ -27,6 +28,14 @@ int voa_wl_fixture_configure(VoaWL*,uint32_t,int,int,int);
 int voa_wl_fixture_scale(VoaWL*,int);
 int voa_wl_fixture_release(VoaWL*,int);
 int voa_wl_input_next(VoaWL*,int,VoaWLInput*);
+int voa_wl_ime_focus(VoaWL*,uint64_t,uint64_t,int,int,int,int,const char*,size_t,int,int,int);
+void voa_wl_ime_ready(VoaWL*);
+void voa_wl_fixture_ime(VoaWL*,int);
+void voa_wl_fixture_ime_preedit(VoaWL*,const char*,int,int);
+void voa_wl_fixture_ime_commit(VoaWL*,const char*);
+void voa_wl_fixture_ime_delete(VoaWL*,uint32_t,uint32_t);
+void voa_wl_fixture_ime_done(VoaWL*,uint32_t);
+VoaWLIMEStats voa_wl_ime_stats(VoaWL*);
 int voa_wl_input_inject(VoaWL*,VoaWLInput,const char*,size_t);
 int voa_wl_cursor(VoaWL*,int);
 int voa_wl_drop_zones(VoaWL*,const VoaWLDropZone*,size_t);
