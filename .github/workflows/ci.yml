@@ -95,7 +95,7 @@ jobs:
           done
           export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
           go build -o "$RUNNER_TEMP/native-cpu-commands/" ./cmd/...
-          go build -tags nativevulkan -o "$RUNNER_TEMP/native-commands/" ./cmd/...
+          go build -tags nativewayland,nativevulkan -o "$RUNNER_TEMP/native-commands/" ./cmd/...
           for exe in "$RUNNER_TEMP/native-cpu-commands/"* "$RUNNER_TEMP/native-commands/"*; do
             if readelf -d "$exe" | grep -i SDL; then exit 1; fi
             if ldd "$exe" | grep -Ei "SDL|not found"; then exit 1; fi
@@ -158,7 +158,7 @@ jobs:
           export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
           go test -tags nativewayland ./internal/platform/wayland ./internal/platform
           go test -race -tags nativewayland ./internal/platform/wayland
-          go test -tags nativewayland,nativevulkan -run '^Test(NativeSurfacePolicy|WaylandGPUGeometryContract)$' ./internal/platform/vulkan ./internal/platform/wayland
+          go test -tags nativewayland,nativevulkan -run '^Test(NativeSurfacePolicy|WaylandGPUGeometryContract|WaylandPreferenceContract|WaylandAutomaticUnavailable|NativeVulkanStartupSameHostFallback)$' ./internal/platform/vulkan ./internal/platform/wayland ./internal/platform
           go build -tags nativewayland -o "$RUNNER_TEMP/wayland-commands/" ./cmd/...
           go build -tags nativewayland,nativevulkan -o "$RUNNER_TEMP/wayland-vulkan-commands/" ./cmd/...
           for exe in "$RUNNER_TEMP/wayland-commands/"* "$RUNNER_TEMP/wayland-vulkan-commands/"*; do
@@ -180,7 +180,7 @@ jobs:
             sleep .1
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          VOA_WAYLAND_DESKTOP=1 go test -count=1 -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
+          VOA_WAYLAND_DESKTOP=1 go test -count=1 -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop|AutomaticDesktop)$' -v ./internal/platform/wayland ./internal/platform
 
       - name: Check Windows distribution notices
         if: runner.os == 'Windows'

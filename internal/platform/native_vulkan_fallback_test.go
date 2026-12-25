@@ -80,3 +80,48 @@ func TestHeadlessVulkanPortableCPUFallback(t *testing.T) {
 		}()
 	}
 }
+
+func TestNativeVulkanStartupSameHostFallback(t *testing.T) {
+	for _, policy := range []Renderer{Auto, GPU} {
+		func() {
+			runtime.LockOSThread()
+			native := newNativeHostFixture(320, 240)
+			if native == nil {
+				runtime.UnlockOSThread()
+				t.Fatal("host fixture unavailable")
+			}
+			h := &vulkanFallbackHost{native}
+			// Invalid explicit surface triggers the same qualification failure
+			// branch without touching physical hardware or real desktop sessions.
+			w, a, e := pairVulkanHost(h, vulkan.Surface{Kind: vulkan.SurfaceKind(99)}, policy)
+			if policy == GPU {
+				if e == nil {
+					a.Close()
+					w.Close()
+					t.Fatal("explicit GPU silently fell back")
+				}
+				if native.handle != nil {
+					t.Fatal("failed GPU host leaked")
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer w.Close()
+			defer a.Close()
+			if w.host != h || w.vulkan != nil || !a.OwnCPU() || w.state.policy != Auto {
+				t.Fatal("CPU did not retain exact native owner")
+			}
+			root := scene.Box("bg-white p-4", scene.Text("Same owner", "text-lg"))
+			st, e := a.Frame(root, true, "")
+			if e != nil || st.Deferred || st.PresentationBytes != 320*240*4 {
+				t.Fatal(st, e)
+			}
+			out := ownraster.New(w.Width, w.Height)
+			if e = w.cpuPresent.target.read(out); e != nil || !slices.Equal(out.Pixels, a.own.canvas.Surface.Pixels) {
+				t.Fatal("CPU result differs", e)
+			}
+		}()
+	}
+}

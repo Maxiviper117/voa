@@ -21,36 +21,10 @@ type waylandWindowHost struct {
 	requestedClose bool
 }
 
+func waylandCompiled() bool { return true }
+
 func openWaylandRenderer(title string, w, h int, policy Renderer) (*Window, *AtlasRenderer, error) {
-	if policy != CPU && vulkan.Compiled() {
-		runtime.LockOSThread()
-		native, err := wayland.Open(title, w, h)
-		if err != nil {
-			runtime.UnlockOSThread()
-			return nil, nil, err
-		}
-		host := &waylandWindowHost{h: native, owner: uint64(threadid.Current())}
-		d, s, ok := native.GPUHandles()
-		if ok {
-			win, atlas, e := pairVulkanHost(host, vulkan.Surface{Kind: vulkan.SurfaceWayland, Connection: d, Window: s}, policy)
-			if e == nil {
-				return win, atlas, nil
-			}
-			// pairVulkanHost owns teardown and the OS-thread lock on failure.
-			if policy == GPU {
-				return nil, nil, e
-			}
-		} else {
-			host.close()
-			runtime.UnlockOSThread()
-			if policy == GPU {
-				return nil, nil, fmt.Errorf("Wayland Vulkan surface handles unavailable")
-			}
-		}
-		// Auto probes a fresh CPU host only after the failed GPU owner has
-		// been fully disposed.
-	}
-	if policy == GPU {
+	if policy == GPU && !vulkan.Compiled() {
 		return nil, nil, fmt.Errorf("Wayland GPU requires the nativevulkan build tag")
 	}
 	runtime.LockOSThread()
@@ -59,10 +33,20 @@ func openWaylandRenderer(title string, w, h int, policy Renderer) (*Window, *Atl
 		runtime.UnlockOSThread()
 		return nil, nil, err
 	}
-	return pairWayland(native, policy)
-}
-func pairWayland(h *wayland.Host, policy Renderer) (*Window, *AtlasRenderer, error) {
-	host := &waylandWindowHost{h: h, owner: uint64(threadid.Current())}
+	host := &waylandWindowHost{h: native, owner: uint64(threadid.Current())}
+	if policy != CPU && vulkan.Compiled() {
+		d, s, ok := native.GPUHandles()
+		if ok {
+			// Auto qualification failure uses the very same native owner,
+			// including when WAYLAND_SOCKET is an inherited one-shot fd.
+			return pairVulkanHost(host, vulkan.Surface{Kind: vulkan.SurfaceWayland, Connection: d, Window: s}, policy)
+		}
+		if policy == GPU {
+			host.close()
+			runtime.UnlockOSThread()
+			return nil, nil, fmt.Errorf("Wayland Vulkan surface handles unavailable")
+		}
+	}
 	return pairNativeHost(host, host.cpuSurface(), policy)
 }
 func (h *waylandWindowHost) cpuSurface() cpuSurface                 { return &waylandCPUSurface{host: h} }

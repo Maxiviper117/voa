@@ -235,6 +235,9 @@ func TestNativeHostSelection(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" {
 		t.Setenv("DISPLAY", "")
+		t.Setenv("WAYLAND_DISPLAY", "")
+		t.Setenv("WAYLAND_SOCKET", "")
+		t.Setenv("XDG_SESSION_TYPE", "")
 		t.Setenv("SDL_VIDEODRIVER", "dummy")
 		t.Setenv("VOA_CPU_PRESENT", "auto")
 		if w, a, e := OpenRenderer("required", 320, 240, CPU); e == nil {
@@ -269,7 +272,11 @@ func TestNativeWindowHostDesktop(t *testing.T) {
 	if os.Getenv("VOA_HOST_DESKTOP") != "1" {
 		t.Skip("requires real X11 or Win32 desktop")
 	}
-	t.Setenv("VOA_WINDOW_HOST", "native")
+	if runtime.GOOS == "linux" {
+		t.Setenv("VOA_WINDOW_HOST", "x11")
+	} else {
+		t.Setenv("VOA_WINDOW_HOST", "native")
+	}
 	t.Setenv("VOA_CPU_PRESENT", "native")
 	w, a, e := OpenRenderer("Voa native host acceptance", 400, 300, CPU)
 	if e != nil {

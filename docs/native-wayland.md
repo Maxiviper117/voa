@@ -1,4 +1,4 @@
-# Native Wayland CPU window and seat host (opt-in)
+# Native Wayland window, seat and rendering host
 
 Wayland is a native Linux display protocol, not a renderer. Voa owns its
 application, window connection, XDG shell surface, retained CPU raster and
@@ -19,16 +19,23 @@ Build on Linux with the ordinary font and XCB prerequisites plus
 `libwayland-dev` (Wayland client headers 1.22+).
 
 ```sh
-make run-studio BACKEND=wayland
+make run-studio # automatic Wayland/X11 + GPU/CPU policy
+make run-studio BACKEND=wayland # strict Wayland CPU
 # Or select the host directly:
 VOA_WINDOW_HOST=wayland go run -tags nativewayland ./cmd/studio
 ```
 
-This is explicitly opt-in until native input and GPU parity are verified.
-The CPU-only tag uses native CPU. With both `nativewayland,nativevulkan`,
-Auto tries a qualified Vulkan device and falls back transactionally to native
-Wayland CPU. Explicit GPU never silently falls back or routes through SDL/XWayland.
-Ordinary native Win32/XCB builds remain unchanged.
+The default Linux make build includes both native hosts and Vulkan support.
+With `nativewayland` compiled, native/auto chooses Wayland when WAYLAND_DISPLAY,
+WAYLAND_SOCKET or a Wayland XDG_SESSION_TYPE indicates that session. It can
+fall back to X11 when DISPLAY is available, not to SDL in a native build.
+Explicit VOA_WINDOW_HOST=wayland or x11 requires that host. The CPU-only
+tag uses Voa CPU; with both nativewayland,nativevulkan, Auto tries qualified
+Vulkan and preserves the same native owner on CPU fallback, including
+one-shot inherited WAYLAND_SOCKET connections. Explicit GPU never silently
+falls back to CPU. The ordinary untagged Win32/XCB build stays available.
+Actual compositor/GPU/input acceptance is still required; the automatic
+host selector is tested separately from real desktop interoperability.
 
 ```sh
 make run-studio BACKEND=wayland-gpu
@@ -234,6 +241,9 @@ bash model/verify-wayland-drop.sh
 bash model/verify-wayland-gpu.sh
 bash model/verify-wayland-ime.sh
 bash model/verify-wayland-decoration.sh
+bash model/verify-native-host-selection.sh
+python tools/acceptance/run.py NativeHostPreference
+python tools/acceptance/run.py NativeHostPreference --negative-control
 python tools/acceptance/run.py WaylandDecoration
 python tools/acceptance/run.py WaylandDecoration --negative-control
 python tools/acceptance/run.py WaylandIME
@@ -252,7 +262,7 @@ python tools/acceptance/run.py WaylandSeat --negative-control
 python tools/acceptance/run.py WaylandBuffers
 python tools/acceptance/run.py WaylandBuffers --negative-control
 # With an actual Wayland compositor (including a CI Weston headless backend):
-VOA_WAYLAND_DESKTOP=1 go test -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
+VOA_WAYLAND_DESKTOP=1 go test -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop|AutomaticDesktop)$' -v ./internal/platform/wayland ./internal/platform
 ```
 
 The C fixture runs the same configure, slot selection, release, damage catchup,
