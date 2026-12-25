@@ -21,6 +21,24 @@ func (n *Window) PointerEvent(timeout int) (kind int, x, y float64) {
 // TimedPointerEvent also returns the SDL queue timestamp in milliseconds.
 // Subtract timestamps as uint32 before converting to a duration to handle wraparound.
 func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks uint32) {
+	if n.host != nil {
+		e := n.pollHost(timeout, false)
+		switch e.Kind {
+		case 7:
+			kind = 2
+		case 6:
+			kind = 3
+		case 2:
+			kind = 4
+		case 1:
+			kind = 1
+		case 0:
+			kind = 0
+		default:
+			kind = 5
+		}
+		return kind, e.X, e.Y, uint32(time.Since(nativeClockStart).Milliseconds())
+	}
 	var cx, cy C.int
 	var stamp C.uint32_t
 	kind = int(C.wait_pointer(&cx, &cy, &stamp, C.int(timeout)))
@@ -29,6 +47,21 @@ func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks u
 }
 
 func (n *Window) queuePointer(kind int, x, y float64) error {
+	if n.host != nil {
+		k := 0
+		switch kind {
+		case 2:
+			k = 7
+		case 3:
+			k = 6
+		case 4:
+			k = 2
+		}
+		if k == 0 || !n.queueHost(ControlInput{Kind: k, X: x, Y: y}) {
+			return fmt.Errorf("native pointer queue failed")
+		}
+		return nil
+	}
 	x, y = n.inputMetrics().LogicalToNative(x, y)
 	if C.push_pointer(n.w, C.int(kind), C.int(x), C.int(y)) != 1 {
 		return sdlError("pointer queue")
@@ -70,12 +103,21 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 			return w.state.failed
 		}
 		nw, nh := w.Metrics().NativeSizeForLogical(width, height)
-		C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
-		C.SDL_PumpEvents()
+		if w.host != nil {
+			if !w.host.resize(nw, nh) {
+				return fmt.Errorf("native host resize failed")
+			}
+			if err := w.host.pump(); err != nil {
+				return err
+			}
+		} else {
+			C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
+			C.SDL_PumpEvents()
+		}
 		w.metricsDirty = true
 		m, ok := w.queryMetrics()
 		if !ok {
-			return sdlError("drawable size")
+			return fmt.Errorf("drawable size unavailable")
 		}
 		return a.rebuildMetrics(false, m)
 	}
@@ -136,6 +178,14 @@ type NativeInput struct {
 
 // PollInput waits up to the specified timeout for native input.
 func (n *Window) PollInput(timeout int) NativeInput {
+	if n.host != nil {
+		e := n.pollHost(timeout, false)
+		k := e.Kind
+		if k > 5 {
+			k = 3
+		}
+		return NativeInput{Kind: k, X: e.X, Y: e.Y, Key: e.Key, Text: e.Text}
+	}
 	defer n.armLivePump()()
 	var x, y C.double
 	var key C.int
@@ -155,6 +205,18 @@ func (n *Window) PollInput(timeout int) NativeInput {
 
 // InjectInput sends an event through SDL and returns the decoded native input.
 func (n *Window) InjectInput(input NativeInput) (NativeInput, error) {
+	if n.host != nil {
+		if !n.queueHost(ControlInput{Kind: input.Kind, X: input.X, Y: input.Y, Key: input.Key, Text: input.Text}) {
+			return NativeInput{}, fmt.Errorf("native injection failed")
+		}
+		for until := time.Now().Add(time.Second); time.Now().Before(until); {
+			e := n.PollInput(50)
+			if e.Kind == input.Kind {
+				return e, nil
+			}
+		}
+		return NativeInput{}, fmt.Errorf("native input timed out")
+	}
 	var rc C.int
 	switch input.Kind {
 	case 2:
@@ -193,6 +255,9 @@ func (n *Window) PollLatestControl(timeout int) ControlInput {
 }
 
 func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
+	if n.host != nil {
+		return n.pollHost(timeout, latest != 0)
+	}
 	defer n.armLivePump()()
 	var x, y, wheel C.double
 	var key, mod, repeat C.int
@@ -212,6 +277,18 @@ func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
 
 // InjectControl round-trips control input through the native event queue.
 func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
+	if n.host != nil {
+		if !n.queueHost(e) {
+			return ControlInput{}, fmt.Errorf("native injection failed")
+		}
+		for until := time.Now().Add(time.Second); time.Now().Before(until); {
+			v := n.PollControl(50)
+			if v.Kind == e.Kind {
+				return v, nil
+			}
+		}
+		return ControlInput{}, fmt.Errorf("native input timed out")
+	}
 	var rc C.int
 	x, y := n.inputMetrics().LogicalToNative(e.X, e.Y)
 	switch e.Kind {
@@ -253,3 +330,5 @@ func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 
 // QueuePointerFixture leaves a press (2), move (3) or release (4) for the native event pump.
 func QueuePointerFixture(w *Window, kind int, x, y float64) error { return w.queuePointer(kind, x, y) }
+
+var nativeClockStart = time.Now()

@@ -19,9 +19,12 @@ import (
 	"unsafe"
 )
 
-// Window owns the SDL window and rendering resources on the calling OS thread.
+// Window owns its platform host and rendering resources on the calling OS thread.
 type Window struct {
 	state             *presentation
+	host              windowHost
+	hostErr           error
+	closed            bool
 	frameWake         *FrameWake
 	cpuPresent        *cpuPresentation
 	nativeCPUFallback bool
@@ -136,12 +139,21 @@ func sdlError(s string) error {
 
 // Close releases the window and its native drawing resources.
 func (n *Window) Close() {
+	if n.closed {
+		return
+	}
+	n.closed = true
 	n.stopWatch()
+	if n.frameWake != nil {
+		n.frameWake.stop()
+	}
 	if n.cpuPresent != nil {
 		n.cpuPresent.target.close()
 		n.cpuPresent = nil
 	}
-	C.voa_stop_text(n.w)
+	if n.host == nil {
+		C.voa_stop_text(n.w)
+	}
 	if n.c != nil {
 		C.cairo_destroy(n.c)
 	}
@@ -157,9 +169,45 @@ func (n *Window) Close() {
 	if n.w != nil {
 		C.SDL_DestroyWindow(n.w)
 	}
-	C.SDL_Quit()
+	if n.host != nil {
+		n.host.close()
+		n.host = nil
+	} else {
+		C.SDL_Quit()
+	}
 	runtime.UnlockOSThread()
 }
 
 // RefreshRate returns the current display frequency in Hz or zero when unavailable.
-func (n *Window) RefreshRate() int { return int(C.window_refresh(n.w)) }
+func (n *Window) RefreshRate() int {
+	if n.host != nil {
+		return n.host.refresh()
+	}
+	return int(C.window_refresh(n.w))
+}
+
+// The caller holds the OS thread lock. Both host and target are transferred,
+// including on error. The real native path never initializes SDL.
+func pairNativeHost(h windowHost, target cpuSurface, policy Renderer) (*Window, *AtlasRenderer, error) {
+	w := &Window{host: h, cpuPresent: &cpuPresentation{target: target}, state: &presentation{policy: policy}}
+	m, ok := w.queryMetrics()
+	if !ok {
+		w.Close()
+		return nil, nil, fmt.Errorf("native host metrics unavailable")
+	}
+	w.setMetrics(m)
+	w.surface = C.cairo_image_surface_create(0, 1, 1)
+	w.c = C.cairo_create(w.surface)
+	a, err := NewAtlasRenderer(w)
+	if err == nil {
+		err = a.UseOwnCPU()
+	}
+	if err != nil {
+		if a != nil {
+			a.Close()
+		}
+		w.Close()
+		return nil, nil, err
+	}
+	return w, a, nil
+}

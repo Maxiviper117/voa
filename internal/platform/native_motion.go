@@ -53,14 +53,10 @@ func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
 	}
 }
 
-// The Windows wall clock can round a whole preparation interval to zero.
-// Use the same high-resolution SDL clock for both parts of a frame.
-type motionClock uint64
+// Go's monotonic clock is independent of the window host.
+type motionClock time.Time
 
-func (start motionClock) elapsed() time.Duration {
-	ticks := uint64(C.SDL_GetPerformanceCounter()) - uint64(start)
-	return time.Duration(float64(ticks) * float64(time.Second) / float64(C.SDL_GetPerformanceFrequency()))
-}
+func (start motionClock) elapsed() time.Duration { return time.Since(time.Time(start)) }
 
 // motionFrame animates non-overlapping layer roots from cached vertices.
 // Frame(root,true,...) must be called when layout/style/content changes.
@@ -85,7 +81,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 	if !a.ready {
 		return st, fmt.Errorf("prepare a scene first")
 	}
-	start := motionClock(C.SDL_GetPerformanceCounter())
+	start := motionClock(time.Now())
 	var spans, textSpans []vertexSpan
 	var preciseMotion bool
 	for _, p := range poses {
@@ -131,7 +127,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		}
 		st.Prepare = start.elapsed()
 
-		rasterStart := motionClock(C.SDL_GetPerformanceCounter())
+		rasterStart := motionClock(time.Now())
 		if err := a.beginGeometry(); err != nil {
 			return st, err
 		}
@@ -196,7 +192,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 			return st, fmt.Errorf("motion capture failed")
 		}
 	}
-	presentStart := motionClock(C.SDL_GetPerformanceCounter())
+	presentStart := motionClock(time.Now())
 	if C.voa_present(a.w.r) != 0 {
 		return st, sdlError("present")
 	}

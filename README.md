@@ -141,7 +141,7 @@ go vet ./...
 On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
-sudo apt install build-essential libsdl2-dev libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
+sudo apt install build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
 go run ./cmd/kitchen
 go run ./cmd/behaviorlab
 SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
@@ -202,7 +202,7 @@ defer atlas.Close()
   Opt into direct X11 shared-memory or Win32 DIB presentation with
   `VOA_CPU_PRESENT=auto` (SDL fallback) or `VOA_CPU_PRESENT=native` (required).
   See [native CPU presentation](docs/native-cpu-presentation.md). Linux needs
-  `libx11-dev libxcb1-dev libxcb-shm0-dev` as well as SDL development headers.
+  `libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev` as well as SDL development headers.
 - `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
   Low-level constructors and explicit legacy benchmark flags remain available
   for comparisons; ordinary application and demo selection uses `ui.Auto`.
@@ -349,3 +349,14 @@ Icons, fonts and third-party libraries retain their own licenses. See [Third-par
 The optional [Blend2D CPU prototype](docs/cpu-renderer.md) uses the SDL3
 software window and is selected explicitly at runtime. It has separate native
 dependencies, build instructions, and documented correctness limitations.
+
+
+### Native window host (opt-in)
+
+Voa can run its own CPU renderer and native framebuffer presentation with a
+Win32 or X11 window that Voa creates and owns, with no SDL initialization.
+Set `VOA_WINDOW_HOST=native` and select CPU (Auto also selects CPU in this
+required mode). `VOA_WINDOW_HOST=auto` prefers qualified GPU hardware when
+Auto rendering is selected, otherwise probes the native CPU host and falls
+back to the existing SDL host on startup failure. The default remains SDL.
+See [native window host](docs/native-window-host.md) for coverage and limits.

@@ -55,3 +55,43 @@ class CPUPresentation:
 
     def no_sdl_resources(self):
         return int(self.report["NoSDLResources"])
+
+
+class WindowHost:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_HOST_REPORT"]) / "host.json").read_text())
+
+    def frames(self):
+        return self.report["Frames"]
+
+    def ordered_events(self):
+        return self.report["OrderedEvents"]
+
+    def wake_events(self):
+        return self.report["WakeEvents"]
+
+    def depth(self):
+        return self.report["LiveDepth"]
+
+    def same_thread(self):
+        return int(self.report["SameThread"])
+
+    def pixel_exact(self):
+        return int(self.report["PixelExact"])
+
+    def warm_glyphs(self):
+        return int(self.report["WarmGlyphs"])
+
+    def no_sdl(self):
+        return int(self.report["NoSDL"])
+
+    def suspended(self):
+        return int(self.report["Suspended"])
+
+    def close_first(self):
+        return int(self.report["CloseFirst"])
+
+    def safe_stop(self):
+        return int(self.report["SafeStop"])

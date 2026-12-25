@@ -36,7 +36,7 @@ type motionGPU struct {
 }
 
 func (g *motionGPU) enabled(w *Window) bool {
-	return g.handle != nil || C.SDL_GetGPURendererDevice(w.r) != nil
+	return g.handle != nil || (w.r != nil && C.SDL_GetGPURendererDevice(w.r) != nil)
 }
 func (g *motionGPU) resize(w *Window, width, height int) error {
 	if g.handle == nil {

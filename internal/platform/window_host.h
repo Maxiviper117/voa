@@ -1,0 +1,30 @@
+#ifndef VOA_WINDOW_HOST_H
+#define VOA_WINDOW_HOST_H
+#include <stdint.h>
+#include "cpu_surface.h"
+typedef struct VoaHost VoaHost;
+typedef struct {
+    int kind, key, shift, repeat;
+    double x,y,wheel;
+    char text[32];
+} VoaHostInput;
+VoaHost *voa_host_open(const char *title,int w,int h);
+VoaHost *voa_host_fixture(int w,int h);
+void voa_host_close(VoaHost *h);
+const char *voa_host_name(VoaHost *h);
+VoaCPUSurface *voa_host_surface(VoaHost *h);
+int voa_host_metrics(VoaHost *h,int *w,int *height,double *scale);
+int voa_host_refresh(VoaHost *h);
+int voa_host_resize(VoaHost *h,int w,int height);
+int voa_host_pump(VoaHost *h);
+int voa_host_poll(VoaHost *h,int timeout,int latest,VoaHostInput *out);
+int voa_host_changed(VoaHost *h,int consume);
+int voa_host_closing(VoaHost *h);
+int voa_host_suspended(VoaHost *h);
+void voa_host_suspend_fixture(VoaHost *h,int suspended);
+void voa_host_live(VoaHost *h,uintptr_t live);
+void voa_host_arm(VoaHost *h,int armed);
+int voa_host_expose(VoaHost *h);
+int voa_host_wake(VoaHost *h);
+int voa_host_inject(VoaHost *h,VoaHostInput input);
+#endif

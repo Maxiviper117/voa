@@ -42,7 +42,7 @@ fixtures. The paired `OpenRenderer` is used by applications.
   `StretchDIBits` for dirty rectangles. Finish with `GdiFlush`; acquire/release
   the window DC within a submit. No extra retained SDL texture.
 
-Linux builds need `libx11-dev libxcb1-dev libxcb-shm0-dev libsdl2-dev` in
+Linux builds need `libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libsdl2-dev` in
 addition to the existing text stack. SDL3 builds use SDL3 headers instead.
 Win32 uses the SDK's SDL headers and system GDI/User32, not extra bundled DLLs.
 Native Wayland and Android `ANativeWindow` targets are future host integrations;

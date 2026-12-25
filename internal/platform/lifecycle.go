@@ -55,6 +55,13 @@ import "C"
 // Window watches flag exposure and resize. SDL3 also reports device changes.
 func PumpLifecycle(w *Window) (bool, error) {
 	defer w.armLivePump()()
+	if w.host != nil {
+		err := w.host.pump()
+		if err != nil {
+			w.hostErr = err
+		}
+		return w.host.closing(), err
+	}
 	n := C.pump_lifecycle()
 	if n < 0 {
 		return false, sdlError("lifecycle pump")
@@ -63,7 +70,12 @@ func PumpLifecycle(w *Window) (bool, error) {
 }
 
 // QueueWindowClose posts a close request for one native window.
-func QueueWindowClose(w *Window) bool { return C.queue_close(w.w) == 1 }
+func QueueWindowClose(w *Window) bool {
+	if w.host != nil {
+		return w.host.inject(ControlInput{Kind: 1})
+	}
+	return C.queue_close(w.w) == 1
+}
 
 // QueueQuit enqueues native quit for owner-thread lifecycle fixtures.
 func QueueQuit() bool { return C.queue_quit() == 1 }
@@ -72,20 +84,37 @@ func QueueQuit() bool { return C.queue_quit() == 1 }
 func QueueExpose(w *Window) bool { return w.injectChange(false) }
 
 // QueueKey enqueues a native key without consuming earlier pending input.
-func QueueKey(w *Window, key int) bool { return C.push_key(w.w, C.int(key)) == 1 }
+func QueueKey(w *Window, key int) bool {
+	if w.host != nil {
+		return w.host.inject(ControlInput{Kind: 5, Key: key})
+	}
+	return C.push_key(w.w, C.int(key)) == 1
+}
 
 // QueueFixtureText leaves a fixed text event in SDL for ordered delivery tests.
 // Its static storage outlives the SDL3 event even on early shutdown.
-func QueueFixtureText(w *Window) bool { return C.queue_fixture_text(w.w) == 1 }
+func QueueFixtureText(w *Window) bool {
+	if w.host != nil {
+		return w.host.inject(ControlInput{Kind: 4, Text: "abc"})
+	}
+	return C.queue_fixture_text(w.w) == 1
+}
 
 // ResizeFixture requests a real native drawable resize on the owning thread.
 func ResizeFixture(w *Window, width, height int) {
+	if w.host != nil {
+		w.host.resize(width, height)
+		return
+	}
 	C.SDL_SetWindowSize(w.w, C.int(width), C.int(height))
 }
 
 // QueueLogicalClickFixture posts a click at a logical UI coordinate using the
 // native window's current unit transform. It is left for the normal event pump.
 func QueueLogicalClickFixture(w *Window, x, y float64) bool {
+	if w.host != nil {
+		return w.queueHost(ControlInput{Kind: 2, X: x, Y: y})
+	}
 	nx, ny := w.Metrics().LogicalToNative(x, y)
 	return C.push_click(w.w, C.int(nx), C.int(ny)) == 1
 }
