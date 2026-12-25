@@ -3,7 +3,7 @@
 package platform
 
 /*
-#cgo linux LDFLAGS: -lxcb-randr -lxcb-xkb -lxkbcommon-x11 -lxkbcommon -pthread
+#cgo linux LDFLAGS: -lxcb-randr -lxcb-xinput -lxcb-xkb -lxkbcommon-x11 -lxkbcommon -pthread
 #include <stdlib.h>
 #include "window_host.h"
 */
@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"runtime"
 	"unsafe"
+
+	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 // windowHost is the native CPU host boundary. It owns event delivery and
@@ -32,6 +34,7 @@ type windowHost interface {
 	arm(bool)
 	expose() bool
 	wake() bool
+	setCursor(Cursor) bool
 	inject(ControlInput) bool
 	close()
 }
@@ -75,7 +78,7 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 	if k < 0 {
 		return ControlInput{}, fmt.Errorf("%s event wait failed", h.name())
 	}
-	return ControlInput{Kind: k, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: C.GoString(&e.text[0])}, nil
+	return ControlInput{Kind: k, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: C.GoString(&e.text[0])}, nil
 }
 func boolInt(b bool) C.int {
 	if b {
@@ -93,7 +96,7 @@ func (h *nativeWindowHost) arm(v bool)        { C.voa_host_arm(h.handle, boolInt
 func (h *nativeWindowHost) expose() bool      { return C.voa_host_expose(h.handle) != 0 }
 func (h *nativeWindowHost) wake() bool        { return C.voa_host_wake(h.handle) != 0 }
 func (h *nativeWindowHost) inject(e ControlInput) bool {
-	in := C.VoaHostInput{kind: C.int(e.Kind), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
+	in := C.VoaHostInput{kind: C.int(e.Kind), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
 	if len(e.Text) >= len(in.text) {
 		return false
 	}
@@ -187,4 +190,15 @@ func (h *nativeWindowHost) utf16Fixture(unit uint16) bool {
 }
 func (h *nativeWindowHost) resetKeyFixture() bool {
 	return C.voa_host_key_reset_fixture(h.handle) != 0
+}
+
+func (h *nativeWindowHost) pointerFixture(kind int, typ scene.PointerType, id uint64, x, y float64) bool {
+	return C.voa_host_pointer_fixture(h.handle, C.int(kind), C.int(typ), C.uint64_t(id), C.double(x), C.double(y)) != 0
+}
+
+func (h *nativeWindowHost) setCursor(shape Cursor) bool {
+	return C.voa_host_cursor(h.handle, C.int(shape)) != 0
+}
+func (h *nativeWindowHost) cursorFixture() Cursor {
+	return Cursor(C.voa_host_cursor_shape(h.handle))
 }

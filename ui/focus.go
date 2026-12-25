@@ -319,6 +319,11 @@ func (f *FocusScope) cancelDrag() {
 
 // Handle dispatches an input event and reports whether it was handled.
 func (f *FocusScope) Handle(e ControlInput) bool {
+	// Existing controls own one primary interaction; secondary contacts stay
+	// available to future gesture consumers without clicking these controls.
+	if e.PointerType != 0 && !e.Primary {
+		return false
+	}
 	root, _ := f.active()
 	if c := f.dragging; c != nil && (!contains(root, c.Root) || c.state.Disabled) {
 		f.cancelDrag()
@@ -341,6 +346,9 @@ func (f *FocusScope) Handle(e ControlInput) bool {
 			return true
 		}
 		return false
+	case 11:
+		f.cancelDrag()
+		return true
 	case 8:
 		f.cancelDrag()
 		f.Focus(nil, false)

@@ -14,6 +14,8 @@
 #include <xcb/randr.h>
 #include <X11/keysym.h>
 #include <xcb/xkb.h>
+#include <xcb/xinput.h>
+#include <X11/cursorfont.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-x11.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -27,6 +29,8 @@
 
 extern void voaLiveFrame(uintptr_t handle);
 
+enum { VOA_MOUSE=1, VOA_TOUCH=2, VOA_PEN=3 };
+typedef struct { uint64_t id; int type,primary; double x,y; } VoaContact;
 struct VoaHost {
     int w,h,dirty,closing,failed,fixture,armed,running,woken,suspended,budget;
     double scale;
@@ -34,6 +38,10 @@ struct VoaHost {
     uint16_t surrogate;
     VoaHostInput *queue;
     size_t capacity,head,count;
+    VoaContact contacts[64];
+    size_t contactCount;
+    int pointerOwned,cursorShape;
+
 #ifdef _WIN32
     DWORD owner;
     HWND hwnd;
@@ -42,6 +50,7 @@ struct VoaHost {
     int modal,registered,captured;
     WCHAR className[64];
     HANDLE wakeEvent;
+    HCURSOR cursor;
 #else
     pthread_t owner;
     xcb_connection_t *conn;
@@ -53,7 +62,8 @@ struct VoaHost {
     struct xkb_state *keyState;
     struct xkb_compose_state *compose;
     int32_t keyDevice;
-    uint8_t keyEvent,lastRelease,pressed[256],randrEvent;
+    uint8_t keyEvent,lastRelease,pressed[256],randrEvent,xiOpcode,xiTouch;
+    xcb_cursor_t cursor;
     uint32_t releaseTime;
 #endif
 };
@@ -94,7 +104,10 @@ static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
     do{
         *out=h->queue[h->head];
         h->head=(h->head+1)%h->capacity;h->count--;
-    }while(latest&&out->kind==6&&h->count&&h->queue[h->head].kind==6);
+    }while(latest&&out->kind==6&&h->count&&h->queue[h->head].kind==6&&
+        h->queue[h->head].pointer_id==out->pointer_id&&
+        h->queue[h->head].pointer_type==out->pointer_type&&
+        h->queue[h->head].primary==out->primary);
     return out->kind;
 }
 static void live_frame(VoaHost *h){
@@ -108,6 +121,47 @@ static void size_changed(VoaHost *h,int w,int height){
 }
 static void input(VoaHost *h,int kind,int x,int y){
     VoaHostInput e={0};e.kind=kind;e.x=x;e.y=y;enqueue(h,e);
+}
+// The native host owns pointer lifetime before queue delivery. A late up
+// after focus/capture loss must never become a click in the existing UI.
+static VoaContact *find_contact(VoaHost *h,int type,uint64_t id){
+    for(size_t i=0;i<h->contactCount;i++)if(h->contacts[i].type==type&&h->contacts[i].id==id)return &h->contacts[i];
+    return NULL;
+}
+static void pointer_event(VoaHost *h,int kind,int type,uint64_t id,double x,double y){
+    VoaContact *p=find_contact(h,type,id);
+    if(kind==7){
+        if(p)return;
+        if(h->contactCount==sizeof(h->contacts)/sizeof(*h->contacts)){h->failed=1;return;}
+        p=&h->contacts[h->contactCount++];*p=(VoaContact){id,type,!h->pointerOwned,x,y};
+        if(p->primary)h->pointerOwned=1;
+    }else if(!p&&(kind!=6||type!=VOA_MOUSE))return;
+    VoaHostInput e={0};e.kind=kind;e.pointer_type=type;e.pointer_id=id;
+    e.primary=p?p->primary:!h->pointerOwned;e.x=x;e.y=y;
+    if(p){p->x=x;p->y=y;}
+    if(kind==2||kind==11){
+        if(p->primary)h->pointerOwned=0;
+        size_t i=(size_t)(p-h->contacts);
+        h->contacts[i]=h->contacts[--h->contactCount];
+    }
+    enqueue(h,e);
+}
+static void cancel_contact(VoaHost *h,int type,uint64_t id){
+    VoaContact *p=find_contact(h,type,id);
+    if(p)pointer_event(h,11,type,id,p->x,p->y);
+}
+static void cancel_contacts(VoaHost *h){
+    while(h->contactCount){
+        VoaContact p=h->contacts[h->contactCount-1];cancel_contact(h,p.type,p.id);
+    }
+}
+int voa_host_pointer_fixture(VoaHost *h,int kind,int type,uint64_t id,double x,double y){
+    if(!h->fixture||!on_owner(h)||type<VOA_MOUSE||type>VOA_PEN)return 0;
+    if(kind==8){cancel_contacts(h);input(h,8,0,0);}
+    else if(kind==11)cancel_contact(h,type,id);
+    else if(kind==2||kind==6||kind==7)pointer_event(h,kind,type,id,x,y);
+    else return 0;
+    return !h->failed;
 }
 static void key(VoaHost *h,int code,int shift,int repeat){
     if(!code)return;
@@ -131,13 +185,13 @@ static void utf16(VoaHost *h,uint16_t unit){
         value=0x10000+((h->surrogate-0xd800)<<10)+(unit-0xdc00);
     h->surrogate=0;unicode(h,value);
 }
-static void wheel(VoaHost *h,int x,int y,double delta){
+static void wheel(VoaHost *h,double x,double y,double delta){
     VoaHostInput e={0};e.kind=10;e.x=x;e.y=y;e.wheel=delta;enqueue(h,e);
 }
 int voa_host_changed(VoaHost *h,int consume){int d=h->dirty;if(consume)h->dirty=0;return d;}
 int voa_host_closing(VoaHost *h){return h->closing;}
 int voa_host_suspended(VoaHost *h){return h->suspended;}
-void voa_host_suspend_fixture(VoaHost *h,int suspended){if(h->fixture){h->suspended=suspended;if(!suspended)expose(h);}}
+void voa_host_suspend_fixture(VoaHost *h,int suspended){if(h->fixture){h->suspended=suspended;if(suspended)cancel_contacts(h);else expose(h);}}
 void voa_host_live(VoaHost *h,uintptr_t live){h->live=live;}
 void voa_host_arm(VoaHost *h,int armed){h->armed=armed;}
 int voa_host_expose(VoaHost *h){if(!on_owner(h)||h->closing||h->failed)return 0;expose(h);return 1;}
@@ -195,6 +249,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_CLOSE:h->closing=1;return 0;
     case WM_DESTROY:h->closing=1;return 0;
     case WM_NCDESTROY:SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);break;
+    case WM_SETCURSOR:if(LOWORD(lp)==HTCLIENT&&h->cursor){SetCursor(h->cursor);return TRUE;}break;
     case WM_ERASEBKGND:return 1; // Voa owns every client pixel.
     case WM_PAINT:{
         PAINTSTRUCT ps;BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);
@@ -203,6 +258,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_SIZE:
         h->suspended=wp==SIZE_MINIMIZED;
+        if(h->suspended){cancel_contacts(h);h->captured=0;if(GetCapture()==hwnd)ReleaseCapture();}
         if(!h->suspended){win_metrics(h);expose(h);}
         return 0;
     case WM_DPICHANGED:{
@@ -218,12 +274,41 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_TIMER:if(wp==1&&h->modal){live_frame(h);return 0;}break;
     case VOA_WAKE:
         h->woken=1;live_frame(h);return 0;
-    case WM_MOUSEMOVE:input(h,6,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
-    case WM_LBUTTONDOWN:SetCapture(hwnd);h->captured=1;input(h,7,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));return 0;
-    case WM_LBUTTONUP:h->captured=0;input(h,2,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));if(GetCapture()==hwnd)ReleaseCapture();return 0;
-    case WM_KILLFOCUS:h->surrogate=0;input(h,8,0,0);return 0;
-    case WM_CANCELMODE:h->captured=0;if(GetCapture()==hwnd)ReleaseCapture();input(h,8,0,0);return 0;
-    case WM_CAPTURECHANGED:if(h->captured){h->captured=0;input(h,8,0,0);}return 0;
+    case WM_MOUSEMOVE:
+        if(((ULONG_PTR)GetMessageExtraInfo()&0xffffff00u)!=0xff515700u)
+            pointer_event(h,6,VOA_MOUSE,1,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+        return 0;
+    case WM_LBUTTONDOWN:
+        if(((ULONG_PTR)GetMessageExtraInfo()&0xffffff00u)==0xff515700u)return 0;
+        pointer_event(h,7,VOA_MOUSE,1,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+        SetCapture(hwnd);h->captured=GetCapture()==hwnd;
+        if(!h->captured)cancel_contact(h,VOA_MOUSE,1);
+        return 0;
+    case WM_LBUTTONUP:
+        if(((ULONG_PTR)GetMessageExtraInfo()&0xffffff00u)==0xff515700u)return 0;
+        h->captured=0;pointer_event(h,2,VOA_MOUSE,1,GET_X_LPARAM(lp),GET_Y_LPARAM(lp));
+        if(GetCapture()==hwnd){ReleaseCapture();}return 0;
+    case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:{
+        POINTER_INFO pi;UINT32 id=GET_POINTERID_WPARAM(wp);
+        if(!GetPointerInfo(id,&pi))return DefWindowProcW(hwnd,msg,wp,lp);
+        int type=pi.pointerType==PT_TOUCH?VOA_TOUCH:pi.pointerType==PT_PEN?VOA_PEN:0;
+        if(!type)return DefWindowProcW(hwnd,msg,wp,lp);
+        if(pi.pointerFlags&POINTER_FLAG_CANCELED){cancel_contact(h,type,id);return 0;}
+        POINT p=pi.ptPixelLocation;ScreenToClient(hwnd,&p);
+        pointer_event(h,msg==WM_POINTERDOWN?7:msg==WM_POINTERUP?2:6,type,id,p.x,p.y);
+        return 0;
+    }
+    case WM_POINTERCAPTURECHANGED:{
+        uint64_t id=GET_POINTERID_WPARAM(wp);
+        cancel_contact(h,VOA_TOUCH,id);cancel_contact(h,VOA_PEN,id);return 0;
+    }
+    case WM_KILLFOCUS:
+        h->surrogate=0;cancel_contacts(h);h->captured=0;
+        if(GetCapture()==hwnd){ReleaseCapture();}input(h,8,0,0);return 0;
+    case WM_CANCELMODE:
+        cancel_contacts(h);h->captured=0;if(GetCapture()==hwnd){ReleaseCapture();}return 0;
+    case WM_CAPTURECHANGED:
+        h->captured=0;cancel_contact(h,VOA_MOUSE,1);return 0;
     case WM_MOUSEWHEEL:{
         POINT p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(hwnd,&p);
         wheel(h,p.x,p.y,-64.0*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA);return 0;
@@ -467,6 +552,39 @@ int voa_host_key_named(VoaHost *h,const char *name,unsigned state,int down,uint3
     }else{h->pressed[code]=0;h->lastRelease=code;h->releaseTime=time;}
     return !h->failed;
 }
+static void x_pointer_init(VoaHost *h){
+    const xcb_query_extension_reply_t *ext=xcb_get_extension_data(h->conn,&xcb_input_id);
+    if(!ext||!ext->present)return;
+    xcb_input_xi_query_version_reply_t *version=xcb_input_xi_query_version_reply(h->conn,xcb_input_xi_query_version(h->conn,2,2),NULL);
+    if(!version)return;
+    int touch=version->major_version>2||(version->major_version==2&&version->minor_version>=2);
+    int pointer=version->major_version>=2;free(version);if(!pointer)return;
+    struct {xcb_input_event_mask_t header;uint32_t bits;} mask={.header={XCB_INPUT_DEVICE_ALL_MASTER,1},
+        .bits=XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS|XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE|XCB_INPUT_XI_EVENT_MASK_MOTION};
+    if(touch)mask.bits|=XCB_INPUT_XI_EVENT_MASK_TOUCH_BEGIN|XCB_INPUT_XI_EVENT_MASK_TOUCH_UPDATE|XCB_INPUT_XI_EVENT_MASK_TOUCH_END;
+    if(checked(h->conn,xcb_input_xi_select_events_checked(h->conn,h->window,1,&mask.header))){h->xiOpcode=ext->major_opcode;h->xiTouch=touch;}
+}
+static void x_pointer_event(VoaHost *h,xcb_ge_generic_event_t *ge){
+    if(ge->extension!=h->xiOpcode||!h->xiOpcode)return;
+    switch(ge->event_type){
+    case XCB_INPUT_TOUCH_BEGIN:case XCB_INPUT_TOUCH_UPDATE:case XCB_INPUT_TOUCH_END:{
+        xcb_input_touch_begin_event_t *e=(void*)ge;
+        uint64_t id=((uint64_t)e->sourceid<<32)|e->detail;
+        pointer_event(h,ge->event_type==XCB_INPUT_TOUCH_BEGIN?7:ge->event_type==XCB_INPUT_TOUCH_END?2:6,VOA_TOUCH,id,e->event_x/65536.0,e->event_y/65536.0);break;
+    }
+    case XCB_INPUT_BUTTON_PRESS:case XCB_INPUT_BUTTON_RELEASE:case XCB_INPUT_MOTION:{
+        xcb_input_button_press_event_t *e=(void*)ge;
+        double x=e->event_x/65536.0,y=e->event_y/65536.0;
+        if(ge->event_type==XCB_INPUT_BUTTON_PRESS&&(e->detail==4||e->detail==5)){wheel(h,x,y,e->detail==4?-64:64);break;}
+        // XI2 direct touch is delivered explicitly; suppress the duplicate
+        // emulated pointer click/motion, while retaining emulated scroll.
+        if(h->xiTouch&&(e->flags&XCB_INPUT_POINTER_EVENT_FLAGS_POINTER_EMULATED))break;
+        if(ge->event_type==XCB_INPUT_MOTION)pointer_event(h,6,VOA_MOUSE,e->deviceid,x,y);
+        else if(e->detail==1)pointer_event(h,ge->event_type==XCB_INPUT_BUTTON_PRESS?7:2,VOA_MOUSE,e->deviceid,x,y);
+        break;
+    }
+    }
+}
 VoaHost *voa_host_open(const char *title,int w,int height){
     VoaHost *h=calloc(1,sizeof(*h));if(!h)return NULL;
     record_owner(h);h->w=w;h->h=height;h->scale=1;h->dirty=1;
@@ -490,7 +608,7 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     xcb_window_t window=xcb_generate_id(h->conn);
     uint32_t mask=XCB_EVENT_MASK_EXPOSURE|XCB_EVENT_MASK_STRUCTURE_NOTIFY|XCB_EVENT_MASK_FOCUS_CHANGE|XCB_EVENT_MASK_POINTER_MOTION|XCB_EVENT_MASK_BUTTON_PRESS|XCB_EVENT_MASK_BUTTON_RELEASE|XCB_EVENT_MASK_KEY_PRESS|XCB_EVENT_MASK_KEY_RELEASE;
     if(!checked(h->conn,xcb_create_window_checked(h->conn,XCB_COPY_FROM_PARENT,window,h->root,0,0,h->w,h->h,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,s.data->root_visual,XCB_CW_EVENT_MASK,&mask)))goto fail;
-    h->window=window;
+    h->window=window;x_pointer_init(h);
     h->protocols=atom(h,"WM_PROTOCOLS");h->deleteWindow=atom(h,"WM_DELETE_WINDOW");
     if(!h->protocols||!h->deleteWindow||!checked(h->conn,xcb_change_property_checked(h->conn,XCB_PROP_MODE_REPLACE,window,h->protocols,XCB_ATOM_ATOM,32,1,&h->deleteWindow)))goto fail;
     xcb_atom_t netName=atom(h,"_NET_WM_NAME"),utf8=atom(h,"UTF8_STRING");
@@ -505,7 +623,7 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
-    if(h->conn){if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
+    if(h->conn){if(h->cursor)xcb_free_cursor(h->conn,h->cursor);if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
     x_key_close(h);
     for(int i=0;i<2;i++)if(h->pipefd[i]>=0)close(h->pipefd[i]);
     free(h->queue);free(h);
@@ -586,19 +704,21 @@ int voa_host_pump(VoaHost *h){
         case XCB_EXPOSE:expose(h);break;
         case XCB_CONFIGURE_NOTIFY:{xcb_configure_notify_event_t *e=(void*)ev;size_changed(h,e->width,e->height);break;}
         case XCB_MAP_NOTIFY:h->suspended=0;expose(h);break;
-        case XCB_UNMAP_NOTIFY:h->suspended=1;break;
+        case XCB_UNMAP_NOTIFY:h->suspended=1;cancel_contacts(h);break;
         case XCB_DESTROY_NOTIFY:h->closing=1;h->window=0;break;
         case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;break;}
         case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
         case XCB_MAPPING_NOTIFY:if(!x_keys(h))h->failed=1;break;
-        case XCB_MOTION_NOTIFY:{xcb_motion_notify_event_t *e=(void*)ev;input(h,6,e->event_x,e->event_y);break;}
+        case XCB_GE_GENERIC:x_pointer_event(h,(void*)ev);break;
+        case XCB_MOTION_NOTIFY:{xcb_motion_notify_event_t *e=(void*)ev;if(!h->xiOpcode)pointer_event(h,6,VOA_MOUSE,1,e->event_x,e->event_y);break;}
         case XCB_BUTTON_PRESS:case XCB_BUTTON_RELEASE:{
             xcb_button_press_event_t *e=(void*)ev;int down=(ev->response_type&0x7f)==XCB_BUTTON_PRESS;
-            if(e->detail==1)input(h,down?7:2,e->event_x,e->event_y);
+            if(h->xiOpcode)break;
+            if(e->detail==1)pointer_event(h,down?7:2,VOA_MOUSE,1,e->event_x,e->event_y);
             else if(down&&(e->detail==4||e->detail==5))wheel(h,e->event_x,e->event_y,e->detail==4?-64:64);
             break;
         }
-        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);input(h,8,0,0);}break;}
+        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);cancel_contacts(h);input(h,8,0,0);}break;}
         case XCB_KEY_RELEASE:{xcb_key_release_event_t *e=(void*)ev;h->pressed[e->detail]=0;h->lastRelease=e->detail;h->releaseTime=e->time;break;}
         case XCB_KEY_PRESS:x_keyboard(h,(void*)ev);break;
         }
@@ -657,3 +777,32 @@ int voa_host_key_reset_fixture(VoaHost *h){
 #endif
     input(h,8,0,0);return !h->failed;
 }
+
+int voa_host_cursor(VoaHost *h,int shape){
+    if(!on_owner(h)||h->closing||h->failed||shape<0||shape>11)return 0;
+    if(shape==h->cursorShape)return 1;
+    if(h->fixture){h->cursorShape=shape;return 1;}
+#ifdef _WIN32
+    static const int ids[]={32512,32513,32514,32515,32650,32642,32643,32644,32645,32646,32648,32649};
+    HCURSOR next=LoadCursorW(NULL,MAKEINTRESOURCEW(ids[shape]));
+    if(!next)return 0;
+    h->cursor=next;SetCursor(next); // Shared system resource; never destroy it.
+#else
+    // X core cursor font is available independent of the user's X theme.
+    static const uint16_t glyphs[]={XC_left_ptr,XC_xterm,XC_watch,XC_crosshair,XC_watch,XC_top_left_corner,XC_top_right_corner,XC_sb_h_double_arrow,XC_sb_v_double_arrow,XC_fleur,XC_X_cursor,XC_hand2};
+    xcb_font_t font=xcb_generate_id(h->conn);
+    if(!checked(h->conn,xcb_open_font_checked(h->conn,font,6,"cursor")))return 0;
+    xcb_cursor_t next=xcb_generate_id(h->conn);
+    uint16_t glyph=glyphs[shape];
+    int ok=checked(h->conn,xcb_create_glyph_cursor_checked(h->conn,next,font,font,glyph,glyph+1,0,0,0,65535,65535,65535));
+    xcb_close_font(h->conn,font);if(!ok)return 0;
+    uint32_t v=next;
+    if(!checked(h->conn,xcb_change_window_attributes_checked(h->conn,h->window,XCB_CW_CURSOR,&v))){
+        xcb_free_cursor(h->conn,next);return 0;
+    }
+    if(h->cursor)xcb_free_cursor(h->conn,h->cursor);
+    h->cursor=next;xcb_flush(h->conn);
+#endif
+    h->cursorShape=shape;return 1;
+}
+int voa_host_cursor_shape(VoaHost *h){return h->cursorShape;}

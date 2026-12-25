@@ -135,3 +135,34 @@ class NativeKeyboard:
 
     def group(self):
         return self.report["Group"]
+
+
+class NativePointer:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_POINTER_REPORT"]) / "pointer.json").read_text())
+
+    def normal_release(self):
+        return self.report["NormalRelease"]
+
+    def cancel(self):
+        return self.report["Cancel"]
+
+    def stale_release(self):
+        return self.report["StaleRelease"]
+
+    def identity(self):
+        return self.report["Identity"]
+
+    def no_promotion(self):
+        return self.report["NoPromotion"]
+
+    def focus_cancel(self):
+        return self.report["FocusCancel"]
+
+    def cursors(self):
+        return self.report["Cursors"]
+
+    def fresh_contact(self):
+        return self.report["FreshContact"]

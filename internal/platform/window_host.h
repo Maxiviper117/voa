@@ -5,6 +5,8 @@
 typedef struct VoaHost VoaHost;
 typedef struct {
     int kind, key, shift, repeat;
+    uint64_t pointer_id;
+    int pointer_type, primary;
     double x,y,wheel;
     char text[32];
 } VoaHostInput;
@@ -27,6 +29,9 @@ void voa_host_arm(VoaHost *h,int armed);
 int voa_host_expose(VoaHost *h);
 int voa_host_wake(VoaHost *h);
 int voa_host_inject(VoaHost *h,VoaHostInput input);
+int voa_host_cursor(VoaHost *h,int shape);
+int voa_host_cursor_shape(VoaHost *h);
+int voa_host_pointer_fixture(VoaHost *h,int kind,int type,uint64_t id,double x,double y);
 int voa_host_utf16_fixture(VoaHost *h,uint16_t unit);
 int voa_host_key_reset_fixture(VoaHost *h);
 #ifndef _WIN32

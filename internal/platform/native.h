@@ -11,6 +11,29 @@
 #include "native_sdl2.h"
 #endif
 
+#ifndef VOA_SDL3_GPU
+typedef struct SDL_Cursor SDL_Cursor;
+SDL_Cursor *SDL_CreateSystemCursor(int);
+void SDL_SetCursor(SDL_Cursor*);
+void SDL_FreeCursor(SDL_Cursor*);
+#endif
+static SDL_Cursor *voa_cursor(int shape){
+#ifdef VOA_SDL3_GPU
+    SDL_Cursor *c=SDL_CreateSystemCursor((SDL_SystemCursor)shape);
+    if(c&&!SDL_SetCursor(c)){SDL_DestroyCursor(c);return NULL;}
+#else
+    SDL_Cursor *c=SDL_CreateSystemCursor(shape);if(c)SDL_SetCursor(c);
+#endif
+    return c;
+}
+static void voa_cursor_free(SDL_Cursor *cursor){
+#ifdef VOA_SDL3_GPU
+    SDL_DestroyCursor(cursor);
+#else
+    SDL_FreeCursor(cursor);
+#endif
+}
+
 typedef struct _cairo cairo_t;
 typedef struct _cairo_surface cairo_surface_t;
 typedef struct {double x_bearing,y_bearing,width,height,x_advance,y_advance;} text_extents;

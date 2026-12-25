@@ -94,7 +94,7 @@ The test compares actual drawable pixels against the Voa framebuffer at ten
 sizes and exercises native wait/wake. It does not substitute for a manual
 Win32 modal border drag, monitor transition or physical keyboard/IME test.
 
-Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
+Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
 `libx11-dev libxcb1-dev libxcb-shm0-dev`. No new Windows runtime DLL is
 introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host
 remains opt-in until real desktop acceptance has passed.
@@ -131,3 +131,48 @@ python tools/acceptance/run.py NativeKeyboard --negative-control
 
 The Linux fixture requires `xkb-data`. The model checks five injected
 state/commit faults; it does not model the external XKB/Win32 implementations.
+
+## Pointer contacts and system cursors
+
+The native host tracks contact identity and lifecycle before input reaches the
+ordered FIFO. ControlInput carries PointerID, PointerType, and Primary
+(zero type remains compatible with SDL and synthetic events). On a normal
+release, the host retires the contact before OS capture-change notifications.
+On cancellation/focus loss/unmapping, it retires the contact and emits kind 11
+once; subsequent stale releases are discarded. Adjacent motion only coalesces
+for the same contact and primary status. Existing controls handle one primary
+contact at a time; secondary contacts remain visible to low-level input
+consumers and are not silently promoted into a click or drag.
+
+Win32 uses SetCapture for mouse input, WM_POINTER messages for touch and pen,
+and capture loss/cancellation messages. It suppresses promoted mouse duplicates
+from touch/pen. X11 negotiates XInput2; on XI 2.2 it selects direct touch
+events alongside pointer events, retains emulated wheel input and discards
+duplicate pointer-emulated touch input. If XI2 is unavailable the primary
+core mouse path remains available. X11 currently classifies ordinary XI2
+pointer devices as mouse (no per-device stylus classification). Touch
+contacts are independent; pinch/zoom and touch-scrolling gestures are not yet
+part of existing control behavior. Horizontal/smooth wheel valuator and
+non-primary mouse button actions remain separate from the existing primary
+control contract.
+
+Window.SetCursor is a render-thread platform API with twelve system cursor
+shapes. The Win32 host uses shared system cursor resources; the X11 host
+uses glyph cursors and frees retired resources. SDL fallback uses the same
+shape enumeration; normal UI code can continue to use the default. Declarative
+per-element cursor styling is a future UI feature.
+
+```sh
+go test -count=1 ./internal/platform ./ui -run '^TestNativePointer'
+bash model/verify-native-pointer.sh
+python tools/acceptance/run.py NativePointer
+python tools/acceptance/run.py NativePointer --negative-control
+```
+
+The fixture tests the real shared C contact/FIFO implementation and cursor
+selection contract, and the Go UI fixture exercises actual scrollbar
+dragging. It does not validate native window-system traffic, OS resource
+creation, touch hardware or monitor crossings. Check the desktop using
+Kitchen with a short viewport: drag a scrollbar outside the window and
+release, then interrupt a new drag through focus/capture loss and confirm
+the release cannot activate an unrelated control.

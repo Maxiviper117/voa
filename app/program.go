@@ -47,6 +47,7 @@ type Program[M, Msg any] struct {
 }
 
 type actor[M, Msg any] struct {
+	ctx         context.Context
 	p           Program[M, Msg]
 	controls    *Controls[M, Msg]
 	template    func(*View[Msg]) *ui.Node
@@ -64,7 +65,7 @@ type actor[M, Msg any] struct {
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
-	return &actor[M, Msg]{fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
+	return &actor[M, Msg]{ctx: ctx, fatal: make(chan error, 1), p: p, projections: newProjections[M](), input: transport.NewQueue(capacity), jobs: newScheduler(ctx, p.Service, capacity)}
 }
 
 func (a *actor[M, Msg]) close() {
@@ -75,7 +76,17 @@ func (a *actor[M, Msg]) close() {
 	a.projections.scope.Dispose()
 }
 
+func (a *actor[M, Msg]) admissionErr() error {
+	if err := a.ctx.Err(); err != nil {
+		return err
+	}
+	return a.jobs.ctx.Err()
+}
+
 func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
+	if err = a.admissionErr(); err != nil {
+		return err
+	}
 	if !initial && a.controls != nil {
 		defer func() {
 			if err != nil {
@@ -172,13 +183,21 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 	}
 	root, patches := a.projections.patch(scene.Root, rebuild)
 	scene.Root = root
-	if err = a.jobs.ctx.Err(); err != nil {
+	// The worker context is a child; parent Done may be closed before
+	// cancellation has propagated to that child. Admission uses the
+	// actor's own lifetime, not the scheduler's observation of it.
+	if err = a.admissionErr(); err != nil {
 		return err
 	}
 	// The actor is the only writer. Serialization and all user callbacks must
 	// succeed before either the model or a renderable revision can change.
 	publish, err := a.mail.Stage(scene)
 	if err != nil {
+		return err
+	}
+	// Serialization can outlive cancellation. Do not mutate committed
+	// model/projections or publish if the actor was stopped while staging.
+	if err = a.admissionErr(); err != nil {
 		return err
 	}
 	before := a.model

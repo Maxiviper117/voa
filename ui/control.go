@@ -3,10 +3,23 @@ package ui
 import (
 	"github.com/Maxiviper117/voa/behavior"
 	"github.com/Maxiviper117/voa/internal/platform"
+	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 // ControlInput carries native input into the control dispatch path.
 type ControlInput = platform.ControlInput
+
+// PointerType identifies the source of a native pointer contact.
+type PointerType = scene.PointerType
+
+const (
+	// PointerMouse is a mouse or trackpad.
+	PointerMouse = scene.PointerMouse
+	// PointerTouch is a touchscreen contact.
+	PointerTouch = scene.PointerTouch
+	// PointerPen is a stylus contact.
+	PointerPen = scene.PointerPen
+)
 
 // Semantics describes a control's role, accessible name, value and interaction state.
 type Semantics struct {
