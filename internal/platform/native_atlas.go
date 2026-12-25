@@ -98,6 +98,9 @@ type AtlasRenderer struct {
 // NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	a := &AtlasRenderer{w: w, fontEpoch: fontGeneration.Add(1), entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
+	if w.cpuPresent != nil {
+		return a, nil
+	}
 	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
 	if a.tex == nil {
 		return nil, sdlError("create atlas")
@@ -627,20 +630,20 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	if err := a.beginGeometry(); err != nil {
 		return a.stats, err
 	}
-	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, i []C.int) error {
+	draw := func(textured bool, v []C.GPUVertex, i []C.int) error {
 		if len(v) == 0 || len(i) == 0 {
 			return nil
 		}
-		if err := a.drawGeometry(texture, v, i); err != nil {
+		if err := a.drawGeometry(textured, v, i); err != nil {
 			return err
 		}
 		a.stats.GeometryCalls++
 		return nil
 	}
-	if err := draw(nil, a.solid, a.solidIndices); err != nil {
+	if err := draw(false, a.solid, a.solidIndices); err != nil {
 		return a.stats, err
 	}
-	if err := draw(a.tex, a.textured, a.texturedIndices); err != nil {
+	if err := draw(true, a.textured, a.texturedIndices); err != nil {
 		return a.stats, err
 	}
 	if a.blend.enabled() {
@@ -648,6 +651,15 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	}
 	if err := a.finishGeometry(&a.stats); err != nil {
 		return a.stats, err
+	}
+	if a.w.cpuPresent != nil {
+		if shot != "" {
+			if err := a.w.cpuPresent.capture(shot, a.w.Width, a.w.Height); err != nil {
+				return a.stats, err
+			}
+		}
+		a.stats.Submit = time.Since(t)
+		return a.stats, nil
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))

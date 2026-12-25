@@ -139,7 +139,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 			if len(v) == 0 || len(i) == 0 {
 				return nil
 			}
-			if err := a.drawGeometry(texture, v, i); err != nil {
+			if err := a.drawGeometry(texture != nil, v, i); err != nil {
 				return err
 			}
 			st.GeometryCalls++
@@ -172,6 +172,15 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if err := a.finishGeometry(&st); err != nil {
 			return st, err
 		}
+	}
+	if a.w.cpuPresent != nil {
+		if shot != "" {
+			if err := a.w.cpuPresent.capture(shot, a.w.Width, a.w.Height); err != nil {
+				return st, err
+			}
+		}
+		st.Submit = start.elapsed() - st.Prepare
+		return st, nil
 	}
 	if shot != "" {
 		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))

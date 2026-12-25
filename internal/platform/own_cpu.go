@@ -40,9 +40,9 @@ type ownCPU struct {
 const cpuMaskBudget = 24 << 20
 const cpuMaskEntries = 4096
 
-// UseOwnCPU selects Voa's own retained software renderer. SDL is used only
-// for the window, input, final framebuffer transfer and presentation; no
-// shape/glyph geometry is sent to SDL or Blend2D for rasterization.
+// UseOwnCPU selects Voa's own retained software renderer. Presentation uses
+// a native CPU surface when available, otherwise SDL. No shape or glyph
+// geometry is sent to SDL or Blend2D for rasterization.
 func (a *AtlasRenderer) UseOwnCPU() error {
 	if a.ready || len(a.entries) != 0 || a.blend.enabled() {
 		return fmt.Errorf("select own CPU before preparing a scene")
@@ -245,6 +245,13 @@ func (o *ownCPU) finish(w *Window, st *AtlasStats) error {
 		st.FullRepaint = 1
 	}
 	start = time.Now()
+	if w.cpuPresent != nil {
+		pixels, err := w.cpuPresent.submit(o.canvas.Surface, result.Dirty)
+		st.Present = time.Since(start)
+		st.DirtyPixels = pixels
+		st.PresentationBytes = 4 * pixels
+		return err
+	}
 	if C.voa_SetTextureBlendMode(w.t, 0) != 0 {
 		return sdlError("own CPU texture mode")
 	}

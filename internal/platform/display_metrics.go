@@ -92,7 +92,16 @@ func (w *Window) inputMetrics() DisplayMetrics {
 func (w *Window) queryMetrics() (DisplayMetrics, bool) {
 	var nw, nh, pw, ph C.int
 	C.SDL_GetWindowSize(w.w, &nw, &nh)
-	if C.voa_GetRendererOutputSize(w.r, &pw, &ph) != 0 || nw <= 0 || nh <= 0 || pw <= 0 || ph <= 0 {
+	if w.cpuPresent != nil {
+		width, height, ok := w.cpuPresent.target.size()
+		if !ok {
+			return DisplayMetrics{}, false
+		}
+		pw, ph = C.int(width), C.int(height)
+	} else if C.voa_GetRendererOutputSize(w.r, &pw, &ph) != 0 {
+		return DisplayMetrics{}, false
+	}
+	if nw <= 0 || nh <= 0 || pw <= 0 || ph <= 0 {
 		return DisplayMetrics{}, false
 	}
 	scale := float64(C.voa_display_scale(w.w))

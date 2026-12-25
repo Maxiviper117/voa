@@ -144,6 +144,7 @@ import (
 	"runtime/cgo"
 	"slices"
 	"strings"
+	"unsafe"
 )
 
 // Renderer selects a startup policy for a retained atlas.
@@ -203,11 +204,15 @@ func hardware(driver, name string) bool {
 
 // OpenRenderer creates a paired window and atlas on the calling OS thread.
 func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *AtlasRenderer, error) {
+	return openRenderer(title, width, height, policy, openNativeCPUSurface)
+}
+
+func openRenderer(title string, width, height int, policy Renderer, openNative func(unsafe.Pointer) cpuSurface) (*Window, *AtlasRenderer, error) {
 	if policy > GPU {
 		return nil, nil, fmt.Errorf("invalid renderer %d", policy)
 	}
 	open := func(accel bool) (*Window, *AtlasRenderer, error) {
-		w, err := OpenBackend(title, width, height, accel)
+		w, err := openBackend(title, width, height, accel, openNative)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -326,6 +331,16 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 	w := a.w
 	s := w.state
 	s.valid = false
+	if w.cpuPresent != nil {
+		if lost && w.nativeCPUFallback {
+			w.cpuPresent.target.close()
+			w.cpuPresent = nil
+			w.nativeCPUFallback = false
+		} else {
+			w.cpuPresent.invalidate()
+			lost = false
+		}
+	}
 	s.failed = nil
 	defer func() {
 		if err != nil {
@@ -340,10 +355,14 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 	}
 	a.Close()
 	*a = AtlasRenderer{w: w}
-	C.SDL_DestroyTexture(w.t)
+	if w.t != nil {
+		C.SDL_DestroyTexture(w.t)
+	}
 	w.t = nil
 	if lost {
-		C.SDL_DestroyRenderer(w.r)
+		if w.r != nil {
+			C.SDL_DestroyRenderer(w.r)
+		}
 		w.accelerated = false
 		w.r = C.voa_renderer(w.w, 0)
 		if w.r == nil {
@@ -359,11 +378,17 @@ func (a *AtlasRenderer) rebuildMetrics(lost bool, m DisplayMetrics) (err error) 
 	width, height := w.Width, w.Height
 	C.cairo_destroy(w.c)
 	C.cairo_surface_destroy(w.surface)
-	w.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
+	cw, ch := width, height
+	if w.cpuPresent != nil {
+		cw, ch = 1, 1
+	}
+	w.surface = C.cairo_image_surface_create(0, C.int(cw), C.int(ch))
 	w.c = C.cairo_create(w.surface)
-	w.t = C.SDL_CreateTexture(w.r, pixelFormat, 1, C.int(width), C.int(height))
-	if w.t == nil {
-		return sdlError("replacement texture")
+	if w.cpuPresent == nil {
+		w.t = C.SDL_CreateTexture(w.r, pixelFormat, 1, C.int(width), C.int(height))
+		if w.t == nil {
+			return sdlError("replacement texture")
+		}
 	}
 	next, err := NewAtlasRenderer(w)
 	if err != nil {
@@ -398,16 +423,20 @@ func (a *AtlasRenderer) resizeSameScale(m DisplayMetrics) error {
 		} else if e := a.gpu.resize(w, width, height); e != nil {
 			return e
 		}
-		texture := C.SDL_CreateTexture(w.r, pixelFormat, 1, C.int(width), C.int(height))
-		if texture == nil {
-			return sdlError("resize presentation texture")
+		if w.cpuPresent == nil {
+			texture := C.SDL_CreateTexture(w.r, pixelFormat, 1, C.int(width), C.int(height))
+			if texture == nil {
+				return sdlError("resize presentation texture")
+			}
+			C.SDL_DestroyTexture(w.t)
+			w.t = texture
 		}
-		C.SDL_DestroyTexture(w.t)
-		w.t = texture
-		C.cairo_destroy(w.c)
-		C.cairo_surface_destroy(w.surface)
-		w.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
-		w.c = C.cairo_create(w.surface)
+		if w.cpuPresent == nil {
+			C.cairo_destroy(w.c)
+			C.cairo_surface_destroy(w.surface)
+			w.surface = C.cairo_image_surface_create(0, C.int(width), C.int(height))
+			w.c = C.cairo_create(w.surface)
+		}
 	}
 	w.setMetrics(m)
 	a.ready = false
@@ -432,11 +461,14 @@ func (a *AtlasRenderer) checkDrawable() error {
 		consume = 2
 	}
 	change := C.changes(s.watch, consume)
-	if change == 2 {
+	if change == 2 && w.cpuPresent == nil {
 		return a.rebuild(true, w.Width, w.Height)
 	}
 	if change != 0 || w.metricsDirty {
 		s.valid = false
+		if w.cpuPresent != nil {
+			w.cpuPresent.invalidate()
+		}
 		// Minimized or transient zero/invalid outputs keep the last valid
 		// drawable. A future native event or periodic query retries.
 		if m, ok := w.queryMetrics(); ok {
@@ -462,7 +494,7 @@ type renderError struct{ error }
 
 func (a *AtlasRenderer) recoverable(err error) bool {
 	var native renderError
-	return a.w.state != nil && a.w.state.policy == Auto && a.w.accelerated && errors.As(err, &native)
+	return a.w.state != nil && ((a.w.state.policy == Auto && a.w.accelerated) || a.w.nativeCPUFallback) && errors.As(err, &native)
 }
 
 // MotionFrame presents a prepared scene. A skipped frame issues no draw

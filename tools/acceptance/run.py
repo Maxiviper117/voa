@@ -10,7 +10,11 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
-PAGES = {"Borders": ("demo/pages", "TestNativeBorders", "VOA_BORDER_DIR", 24)}
+PAGES = {
+    "Borders": ("demo/pages", "TestNativeBorders", "VOA_BORDER_DIR", 24, ["-tags=sdl3gpu,blend2d"]),
+    "CPUPresentation": ("internal/platform", "TestCPUPresentationContract", "VOA_CPU_PRESENT_REPORT", 7, []),
+    "CPUDesktop": ("internal/platform", "TestNativeCPUPresentationDesktop", "VOA_CPU_PRESENT_REPORT", 7, []),
+}
 
 
 def pinned(name, url, digest):
@@ -30,9 +34,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("page", choices=PAGES)
     parser.add_argument("--negative-control", action="store_true",
-                        help="Require one genuine wrong answer on the first CPU corner")
+                        help="Require one genuine wrong answer on the first measured value")
     args = parser.parse_args()
-    package, test, variable, checks = PAGES[args.page]
+    package, test, variable, checks, tags = PAGES[args.page]
     CACHE.mkdir(parents=True, exist_ok=True)
     jar = pinned("agnesse-20261120-standalone.jar",
                  "https://github.com/unclebob/agnesse/releases/download/20261120/agnesse-20261120-standalone.jar",
@@ -43,8 +47,10 @@ def main():
     out = Path(tempfile.mkdtemp(prefix=args.page, dir=CACHE))
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     env[variable] = str(out)
+    if args.page == "CPUDesktop":
+        env["VOA_NATIVE_CPU_DESKTOP"] = "1"
     print(out, flush=True)
-    subprocess.run(["go", "test", "-tags=sdl3gpu,blend2d", "-count=1", "-run",
+    subprocess.run(["go", "test", *tags, "-count=1", "-run",
                     "^" + test + "$", "./" + package], cwd=ROOT, env=env, check=True)
     result = out / "results.json"
     specs = out / "Specs"
@@ -52,7 +58,8 @@ def main():
     page = args.page + ".md"
     source = (ROOT / package / "Specs" / page).read_text(encoding="utf-8")
     if args.negative_control:
-        source = source.replace("<=0.04", "<=0.001", 1)
+        old, new = ("<=0.04", "<=0.001") if args.page == "Borders" else ("480000", "479999")
+        source = source.replace(old, new, 1)
     (specs / page).write_text(source, encoding="utf-8")
     run = subprocess.run(["java", "-jar", str(jar), "-r", str(specs.relative_to(ROOT)), "-c",
                           args.page + "?test", "-b", str(result)], cwd=ROOT, env=env)
@@ -60,16 +67,19 @@ def main():
     counts = report["counts"]
     print(counts)
     wrong = int(args.negative_control)
+    cell_errors = [cell["error"] for block in report["blocks"] for row in block.get("rows", [])
+                   for cell in row["cells"] if cell.get("error")]
     if (report["path"] != args.page or counts["wrong"] != wrong
             or counts["right"] != checks - wrong or counts["ignored"]
-            or counts["exceptions"] or counts["tableFailures"]
+            or counts["exceptions"] or counts["tableFailures"] or cell_errors
             or run.returncode != wrong):
         raise SystemExit("Unexpected acceptance results")
     if args.negative_control:
         failures = [(cell["row"], cell["column"], cell["expected"])
                     for block in report["blocks"] for row in block["rows"]
                     for cell in row["cells"] if cell["status"] == "fail"]
-        if failures != [(3, 3, "<=0.001")]:
+        expected = [(3, 3, "<=0.001")] if args.page == "Borders" else [(3, 2, "479999")]
+        if failures != expected:
             raise SystemExit(f"Unexpected negative control failures: {failures}")
 
 

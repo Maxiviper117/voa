@@ -49,12 +49,16 @@ func (a *AtlasRenderer) beginGeometry() error {
 	}
 	return nil
 }
-func (a *AtlasRenderer) drawGeometry(texture *C.SDL_Texture, vertices []C.GPUVertex, indices []C.int) error {
+func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indices []C.int) error {
 	if a.own != nil {
-		return a.own.draw(texture != nil, vertices, indices)
+		return a.own.draw(textured, vertices, indices)
 	}
 	if a.blend.enabled() {
-		return a.blend.draw(texture != nil, vertices, indices)
+		return a.blend.draw(textured, vertices, indices)
+	}
+	var texture *C.SDL_Texture
+	if textured {
+		texture = a.tex
 	}
 	if C.voa_RenderGeometry(a.w.r, texture, &vertices[0], C.int(len(vertices)), &indices[0], C.int(len(indices))) != 0 {
 		return sdlError("geometry")
