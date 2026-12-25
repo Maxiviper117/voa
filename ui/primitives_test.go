@@ -178,3 +178,50 @@ func TestRovingGroupOneTabStop(t *testing.T) {
 		t.Fatal("back tab selected")
 	}
 }
+
+func TestNativePointerDragAndCancel(t *testing.T) {
+	s := NewRuntime().Scope()
+	defer s.Dispose()
+	clicked := s.State(false)
+	c := Checkbox(s, "Click target", clicked, ControlOptions{})
+	body := Box("h-[400px]", c.Root)
+	view := ScrollView("h-[100px] w-[200px]", body)
+	root := Box("", view)
+	root.Layout(Rect{X: 0, Y: 0, W: 200, H: 100})
+	f := NewFocusScope(root, c)
+	f.Tab(false)
+	if f.Focused != c {
+		t.Fatal("missing focus")
+	}
+	track := view.Children[1].Bounds
+	if track.W <= 0 || track.H <= 0 {
+		t.Fatalf("missing scrollbar %+v", track)
+	}
+	x, y := track.X+track.W/2, track.Y+track.H/2
+	input := func(kind int, id uint64, primary bool, x, y float64) bool {
+		return f.Handle(ControlInput{Kind: kind, PointerID: id, PointerType: PointerTouch, Primary: primary, X: x, Y: y})
+	}
+	if !input(7, 10, true, x, y) || f.scrollDrag == nil {
+		t.Fatal("drag not captured")
+	}
+	if input(6, 20, false, x, y+500) || view.ScrollY != 0 {
+		t.Fatal("secondary moved primary drag")
+	}
+	if !input(2, 10, true, x, 500) || f.scrollDrag != nil || view.ScrollY <= 0 {
+		t.Fatal("outside release did not end scroll drag")
+	}
+	root.Layout(Rect{X: 0, Y: 0, W: 200, H: 100})
+	track = view.Children[1].Bounds
+	if !input(7, 11, true, track.X+track.W/2, track.Y+track.H/2) || f.scrollDrag == nil {
+		t.Fatal("second drag not captured")
+	}
+	if !input(11, 11, true, 0, 0) || f.scrollDrag != nil || f.Focused != c {
+		t.Fatal("cancel failed or dropped focus")
+	}
+	before := view.ScrollY
+	input(6, 11, false, x, -100)
+	input(2, 20, false, c.Root.Bounds.X+1, c.Root.Bounds.Y+1)
+	if view.ScrollY != before || clicked.Peek() {
+		t.Fatal("secondary release or motion modified cancelled interaction")
+	}
+}

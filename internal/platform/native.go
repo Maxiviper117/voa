@@ -32,6 +32,8 @@ type Window struct {
 	metricsDirty      bool
 	fixtureScale      float64
 	logicalInput      bool
+	cursor            *C.SDL_Cursor
+	cursorShape       Cursor
 	w                 *C.SDL_Window
 	r                 *C.SDL_Renderer
 	t                 *C.SDL_Texture
@@ -152,6 +154,10 @@ func (n *Window) Close() {
 		n.cpuPresent = nil
 	}
 	if n.host == nil {
+		if n.cursor != nil {
+			C.voa_cursor_free(n.cursor)
+			n.cursor = nil
+		}
 		C.voa_stop_text(n.w)
 	}
 	if n.c != nil {
@@ -210,4 +216,60 @@ func pairNativeHost(h windowHost, target cpuSurface, policy Renderer) (*Window, 
 		return nil, nil, err
 	}
 	return w, a, nil
+}
+
+// Cursor is a platform-independent system pointer shape.
+type Cursor uint8
+
+const (
+	// CursorDefault is the standard arrow.
+	CursorDefault Cursor = iota
+	// CursorText indicates text selection.
+	CursorText
+	// CursorWait indicates a blocked operation.
+	CursorWait
+	// CursorCrosshair indicates precision targeting.
+	CursorCrosshair
+	// CursorProgress indicates background work.
+	CursorProgress
+	// CursorNWSE indicates diagonal resize.
+	CursorNWSE
+	// CursorNESW indicates the opposite diagonal resize.
+	CursorNESW
+	// CursorHorizontal indicates horizontal resize.
+	CursorHorizontal
+	// CursorVertical indicates vertical resize.
+	CursorVertical
+	// CursorMove indicates a movable object.
+	CursorMove
+	// CursorForbidden indicates an unavailable action.
+	CursorForbidden
+	// CursorHand indicates an interactive link or control.
+	CursorHand
+)
+
+// SetCursor selects a system cursor on the render owner thread.
+func (n *Window) SetCursor(shape Cursor) error {
+	if n.closed || shape > CursorHand {
+		return fmt.Errorf("invalid cursor or closed window")
+	}
+	if n.host != nil {
+		if !n.host.setCursor(shape) {
+			return fmt.Errorf("native cursor unavailable")
+		}
+		return nil
+	}
+	if shape == n.cursorShape {
+		return nil
+	}
+	next := C.voa_cursor(C.int(shape))
+	if next == nil {
+		return sdlError("system cursor")
+	}
+	if n.cursor != nil {
+		C.voa_cursor_free(n.cursor)
+	}
+	n.cursor = next
+	n.cursorShape = shape
+	return nil
 }

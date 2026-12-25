@@ -141,7 +141,7 @@ go vet ./...
 On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
-sudo apt install build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
+sudo apt install build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
 go run ./cmd/kitchen
 go run ./cmd/behaviorlab
 SDL_VIDEODRIVER=offscreen go run ./cmd/kitchen -capture /tmp/voa-kitchen
@@ -202,7 +202,7 @@ defer atlas.Close()
   Opt into direct X11 shared-memory or Win32 DIB presentation with
   `VOA_CPU_PRESENT=auto` (SDL fallback) or `VOA_CPU_PRESENT=native` (required).
   See [native CPU presentation](docs/native-cpu-presentation.md). Linux needs
-  `libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` as well as SDL development headers.
+  `libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` as well as SDL development headers.
 - `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
   Low-level constructors and explicit legacy benchmark flags remain available
   for comparisons; ordinary application and demo selection uses `ui.Auto`.

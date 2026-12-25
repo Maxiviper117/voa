@@ -23,6 +23,9 @@ func (n *Window) PointerEvent(timeout int) (kind int, x, y float64) {
 func (n *Window) TimedPointerEvent(timeout int) (kind int, x, y float64, ticks uint32) {
 	if n.host != nil {
 		e := n.pollHost(timeout, false)
+		if e.PointerType != 0 && !e.Primary {
+			return 5, 0, 0, uint32(time.Since(nativeClockStart).Milliseconds())
+		}
 		switch e.Kind {
 		case 7:
 			kind = 2
@@ -181,6 +184,9 @@ func (n *Window) PollInput(timeout int) NativeInput {
 	if n.host != nil {
 		e := n.pollHost(timeout, false)
 		k := e.Kind
+		if e.PointerType != 0 && !e.Primary {
+			k = 3
+		}
 		if k > 5 {
 			k = 3
 		}
