@@ -213,3 +213,19 @@ class NativeDrop:
     def oversize(self): return self.report["Oversize"]
     def retired(self): return self.report["Retired"]
     def text_bytes(self): return self.report["TextBytes"]
+
+
+class NativeIME:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_IME_REPORT"]) / "ime.json").read_text())
+
+    def unfocused(self): return self.report["Unfocused"]
+    def retired(self): return self.report["Retired"]
+    def canceled(self): return self.report["Canceled"]
+    def oversize(self): return self.report["Oversize"]
+    def duplicate(self): return self.report["Duplicate"]
+    def results(self): return self.report["Results"]
+    def bytes(self): return self.report["Bytes"]
+    def blurred(self): return self.report["Blurred"]

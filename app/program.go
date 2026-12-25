@@ -536,6 +536,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				timer.Stop()
 			}
 		} else if p.Controls != nil {
+			w.ResumeIMEInput()
 			input := w.PollLatestControl(engine.PollMilliseconds(wait))
 			if liveErr != nil {
 				return liveErr

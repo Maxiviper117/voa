@@ -94,7 +94,7 @@ The test compares actual drawable pixels against the Voa framebuffer at ten
 sizes and exercises native wait/wake. It does not substitute for a manual
 Win32 modal border drag, monitor transition or physical keyboard/IME test.
 
-Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
+Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
 `libx11-dev libxcb1-dev libxcb-shm0-dev`. No new Windows runtime DLL is
 introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host
 remains opt-in until real desktop acceptance has passed.
@@ -118,8 +118,8 @@ Win32 continues to use the active Windows keyboard layout via TranslateMessage
 and WM_CHAR, ignores dead-character notifications, decodes surrogate pairs
 without leaking invalid scalars, and accepts WM_UNICHAR. Keyboard-language and
 focus changes reset Voa's surrogate decoder. Windows owns dead-key state.
-Full IME candidate/preedit lifecycle, clipboard, universal shortcuts and
-desktop event acceptance are separate milestones; neither the headless XKB
+Native IME and clipboard are described below. Universal shortcuts and
+real desktop event acceptance are separate milestones; neither the headless XKB
 fixture nor the UTF-16 fixture establishes real desktop behavior.
 
 ```sh
@@ -261,3 +261,70 @@ hosts leave the same view usable without native drop support. This is external
 receive-only behavior, not a native outgoing drag source or an intra-app move
 controller. Actual shell/file-manager drag acceptance needs a real desktop;
 headless tests exercise the policy, payload, geometry and actor contracts.
+
+## Native text input methods (Windows IMM32 and X11 XIM)
+
+A focused, visible `ui.TextInput` in an `app.Program` controls scope publishes
+an immutable editor session, edit generation and clipped shaped caret after
+each successful presentation. This is independent from ordinary keyboard
+layout and dead-key translation. The generation survives exact accepted
+IME commits but changes on focus ABA, disable, remount, caret/selection
+change, external model edits or reducer rejection/transformation. Serial
+admission and single-line editor validation prevent replay or partial edits.
+The application receives a normal typed value message, not the OS payload
+or preedit. The native candidate and preedit windows are **OS-owned**; inline
+composition rendering is not implemented in this slice.
+
+```go
+value := app.BindControl(c, func(m Model) string { return m.Name },
+    func(value string) Message { return Rename{Name: value} })
+name := ui.TextInput(c.Scope, "Name", value, ui.ControlOptions{})
+// Register name in the app's FocusScope as usual.
+```
+
+```mermaid
+flowchart LR
+  Actor["Actor: focused editor + immutable generation"] --> Scene["Presented caret + session"]
+  Scene --> Host["Win32 IMM / X11 XIM"]
+  Host --> Preedit["Native candidate / preedit UI"]
+  Host -->|complete result only| FIFO["Owned ordered UTF-8 payload"]
+  FIFO --> Guard["Editor generation + serial + selection validation"]
+  Guard -->|accepted intent| Reducer["Typed reducer"]
+  Reducer --> Actor
+```
+
+Win32 positions the default composition and candidate window using IMM32 at
+the actual shaped caret, associates the input context only when an editor
+is available, and cancels on focus or input-language change. It reads the
+entire `GCS_RESULTSTR` with strict UTF-16-to-UTF-8 conversion, removes
+result flags before default preedit processing and suppresses
+`WM_IME_CHAR` so the default procedure cannot synthesize a duplicate
+`WM_CHAR`. The system owns ordinary layout translation.
+
+X11 uses xcb-imdkit on the existing XCB connection. It negotiates the server's
+supported styles, preferring OverTheSpot (position) and then Root
+(server-owned composition). An inline-callback-only server is not supported
+by this slice. The adapter negotiates UTF-8 or converts compound text,
+correlates callbacks to the current input context, forwards unconsumed keys
+to local XKB, places the candidate spot and retires obsolete contexts.
+A bounded raw-key queue plus an ordered XIM reply boundary and the
+application's receipt/presentation gate avoids dispatching the next queued
+key into a pending edit. On disconnect/timeout, only unsent keys can fall
+back to XKB, never events with unknown server outcomes. This requires
+`libxcb-imdkit-dev` (system package); no SDL, GTK or Qt input method is used.
+
+```sh
+go test -count=1 ./ui ./app ./internal/platform -run 'Test(IME|NativeIME|XIMStyle)'
+bash model/verify-native-ime.sh
+bash model/verify-native-ime-queue.sh
+python tools/acceptance/run.py NativeIME
+python tools/acceptance/run.py NativeIME --negative-control
+```
+
+The headless native fixture does not emulate the actual IME service. Desktop
+acceptance must exercise Windows Japanese/Chinese IME and a real Fcitx5 XIM
+session (default OverTheSpot/Root), composition cancel/commit, mixed
+Unicode, fast typing, candidate selection via keyboard/mouse, resizing/DPI,
+focus changes mid-composition and server restart. No such actual OS exchange
+is established by these headless tests. SDL compatibility and non-controls
+template input paths are unchanged.

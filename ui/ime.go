@@ -1,0 +1,104 @@
+package ui
+
+import (
+	"github.com/Maxiviper117/voa/behavior"
+	"github.com/Maxiviper117/voa/internal/scene"
+	"sync/atomic"
+)
+
+var imeGeneration atomic.Uint64
+
+type imeTarget struct {
+	control                         *Control
+	snapshot                        editorSnapshot
+	generation, session, lastSerial uint64
+	expected                        *editorSnapshot
+}
+
+func (f *FocusScope) clearIME() {
+	if f.ime.control != nil {
+		f.ime.control.Root.IMEGeneration = 0
+		f.ime.control.Root.IMESession = 0
+	}
+	f.ime = imeTarget{}
+}
+
+// SyncIME captures the active editor after focus and model projection.
+// A caret change, selection change, disable or remount retires the exact
+// old generation, even if focus or text eventually returns to the same value.
+func (f *FocusScope) SyncIME() bool {
+	c := f.Focused
+	root, _ := f.active()
+	if c == nil || c.editor == nil || c.state.Disabled || !contains(root, c.Root) {
+		changed := f.ime.generation != 0
+		f.clearIME()
+		return changed
+	}
+	snap := c.editor.snapshot()
+	session := uint64(0)
+	if f.ime.control == c {
+		session = f.ime.session
+		if expected := f.ime.expected; expected != nil {
+			f.ime.expected = nil
+			if snap.value == expected.value && snap.selection.Caret == expected.selection.Caret && snap.selection.Anchor == expected.selection.Anchor {
+				f.ime.snapshot = snap
+				return false
+			}
+			// A reducer rejected or transformed the native edit; retire its context.
+		} else if f.ime.snapshot == snap {
+			return false
+		}
+	}
+	f.clearIME()
+	id := imeGeneration.Add(1)
+	if id == 0 {
+		panic("IME generation exhausted")
+	}
+	if session == 0 {
+		session = id
+	}
+	f.ime = imeTarget{control: c, snapshot: snap, session: session, generation: id}
+	c.Root.IMESession = session
+	c.Root.IMEGeneration = id
+	return true
+}
+
+// The composing text is drawn by the OS input method; only a complete,
+// correlated result may change the application's value. No preedit is
+// projected into its model, history or application callbacks.
+func (f *FocusScope) commitIME(e ControlInput) bool {
+	f.SyncIME()
+	p := &f.ime
+	c := p.control
+	if c == nil || e.IMEGeneration != p.generation || e.IMESerial == 0 || e.IMESerial <= p.lastSerial {
+		return false
+	}
+	p.lastSerial = e.IMESerial
+	if e.Text == "" || len(e.Text) > scene.MaxClipboardBytes {
+		return false
+	}
+	f.cancelClipboard()
+	if !behavior.Dispatch(behavior.WithSource(behavior.SourceKeyboard, "ime-commit"), c.beforeAction, nil) {
+		return false
+	}
+	if f.Focused != c || c.state.Disabled || c.editor.snapshot() != p.snapshot || p.generation != e.IMEGeneration {
+		return false
+	}
+	// Keep the context alive across sequential exact IME commits (including
+	// Latin keys returned by XIM). An external edit, navigation or reducer
+	// transformation still retires it. The controlled projection is checked
+	// before the next event can be dispatched.
+	selection := p.snapshot.selection
+	next, ok := selection.Replace(p.snapshot.value, e.Text, 256, false)
+	if !ok {
+		return false
+	}
+	if !c.editor.replace(e.Text, false) {
+		return false
+	}
+	p.expected = &editorSnapshot{value: next, selection: selection}
+	if c.editor.snapshot().value == next {
+		f.SyncIME()
+	}
+	return true
+}

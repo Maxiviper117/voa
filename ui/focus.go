@@ -26,6 +26,7 @@ type FocusScope struct {
 	clipboardID             uint64
 	clipboardRequest        ClipboardRequest
 	clipboardPending        pendingClipboard
+	ime                     imeTarget
 }
 
 // NewFocusScope registers the supplied controls for input dispatch within root.
@@ -78,6 +79,7 @@ func (f *FocusScope) visibleControls() []*Control {
 func (f *FocusScope) Focus(c *Control, visible bool) {
 	if f.Focused != c {
 		f.cancelClipboard()
+		f.clearIME()
 	}
 	if visible && c != nil {
 		f.Reveal(c.Root)
@@ -103,6 +105,7 @@ func (f *FocusScope) Focus(c *Control, visible bool) {
 	}
 	f.Focused = c
 	f.focusVisible = visible
+	f.SyncIME()
 }
 func (f *FocusScope) tabStops() []*Control {
 	cs := f.visibleControls()
@@ -326,6 +329,16 @@ func (f *FocusScope) cancelDrag() {
 
 // Handle dispatches an input event and reports whether it was handled.
 func (f *FocusScope) Handle(e ControlInput) bool {
+	if e.Kind == scene.IMECommitKind {
+		return f.commitIME(e)
+	}
+	defer f.SyncIME()
+	if e.IMEGeneration != 0 {
+		f.SyncIME()
+		if f.ime.generation != e.IMEGeneration {
+			return false
+		}
+	}
 	// Existing controls own one primary interaction; secondary contacts stay
 	// available to future gesture consumers without clicking these controls.
 	if e.PointerType != 0 && !e.Primary {

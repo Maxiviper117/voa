@@ -18,6 +18,8 @@ type Node struct {
 	Kind                         string
 	Bound                        bool
 	Caret                        int
+	IMESession                   uint64 `json:",omitempty"`
+	IMEGeneration                uint64 `json:",omitempty"`
 	SelectionStart, SelectionEnd int
 	MeasuredWidth                float64
 	MeasuredHeight               float64
