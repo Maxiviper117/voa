@@ -154,8 +154,8 @@ func (h *Host) acked() uint32      { return uint32(C.voa_wl_fixture_acked(h.h)) 
 
 // Stats measures actual buffer commits, compositor releases and copied pixels.
 type Stats struct {
-	Commits, Releases, Copied uint64
-	Busy, Last                int
+	Commits, Releases, Copied, GPUStages uint64
+	Busy, Last                           int
 }
 
 // Stats returns current compositor-buffer ownership counters.
@@ -164,7 +164,7 @@ func (h *Host) Stats() Stats {
 		return Stats{}
 	}
 	s := C.voa_wl_stats(h.h)
-	return Stats{uint64(s.commits), uint64(s.releases), uint64(s.copied), int(s.busy), int(s.last)}
+	return Stats{uint64(s.commits), uint64(s.releases), uint64(s.copied), uint64(s.gpuStages), int(s.busy), int(s.last)}
 }
 
 func (h *Host) readSlot(i int, out []uint32, w, height int) bool {
@@ -296,3 +296,29 @@ func (h *Host) fixtureDropBegin(at int64) int {
 }
 func (h *Host) fixtureDropLeave()           { C.voa_wl_fixture_drop_leave(h.h) }
 func (h *Host) fixtureDropFinished() uint64 { return uint64(C.voa_wl_fixture_drop_finished(h.h)) }
+
+// GPUHandles borrows the real Wayland display and surface until Close. Explicit
+// memory fixtures cannot provide a fake native Vulkan surface.
+func (h *Host) GPUHandles() (uintptr, uintptr, bool) {
+	var d, s C.uintptr_t
+	if h.h == nil || C.voa_wl_gpu_handles(h.h, &d, &s) == 0 {
+		return 0, 0, false
+	}
+	return uintptr(d), uintptr(s), true
+}
+
+// PrepareGPU stages acknowledged logical geometry for the next Vulkan WSI
+// commit. False means a suspended or stale extent, not a CPU fallback.
+func (h *Host) PrepareGPU(w, height int) (bool, error) {
+	if h.h == nil || w < 1 || height < 1 || w > 16384 || height > 16384 {
+		return false, fmt.Errorf("invalid Wayland GPU extent")
+	}
+	switch C.voa_wl_gpu_prepare(h.h, C.int(w), C.int(height)) {
+	case C.VOA_WL_COMMITTED:
+		return true, nil
+	case C.VOA_WL_BUSY:
+		return false, nil
+	default:
+		return false, fmt.Errorf("Wayland GPU geometry unavailable")
+	}
+}

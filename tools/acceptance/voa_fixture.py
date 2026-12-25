@@ -398,3 +398,22 @@ class WaylandDrop:
     def queued_expiry(self): return int(self.report["QueuedExpiry"])
     def no_fallthrough(self): return int(self.report["NoFallthrough"])
     def stale_revision(self): return int(self.report["StaleRevision"])
+
+
+class WaylandGPUGeometry:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_GPU_REPORT"]) / "gpu.json").read_text())
+
+    def preconfigure(self): return int(self.report["Preconfigure"])
+    def configured(self): return int(self.report["Configured"])
+    def resize_deferred(self): return int(self.report["ResizeDeferred"])
+    def fractional(self): return int(self.report["Fractional"])
+    def suspended(self): return int(self.report["Suspended"])
+    def restored(self): return int(self.report["Restored"])
+    def no_fake_handles(self): return int(self.report["NoFakeHandles"])
+    def width(self): return self.report["Width"]
+    def height(self): return self.report["Height"]
+    def scale120(self): return self.report["Scale120"]
+    def geometry_stages(self): return self.report["GeometryStages"]

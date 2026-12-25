@@ -8,6 +8,7 @@ import (
 	"runtime"
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/platform/wayland"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/internal/threadid"
@@ -21,22 +22,52 @@ type waylandWindowHost struct {
 }
 
 func openWaylandRenderer(title string, w, h int, policy Renderer) (*Window, *AtlasRenderer, error) {
+	if policy != CPU && vulkan.Compiled() {
+		runtime.LockOSThread()
+		native, err := wayland.Open(title, w, h)
+		if err != nil {
+			runtime.UnlockOSThread()
+			return nil, nil, err
+		}
+		host := &waylandWindowHost{h: native, owner: uint64(threadid.Current())}
+		d, s, ok := native.GPUHandles()
+		if ok {
+			win, atlas, e := pairVulkanHost(host, vulkan.Surface{Kind: vulkan.SurfaceWayland, Connection: d, Window: s}, policy)
+			if e == nil {
+				return win, atlas, nil
+			}
+			// pairVulkanHost owns teardown and the OS-thread lock on failure.
+			if policy == GPU {
+				return nil, nil, e
+			}
+		} else {
+			host.close()
+			runtime.UnlockOSThread()
+			if policy == GPU {
+				return nil, nil, fmt.Errorf("Wayland Vulkan surface handles unavailable")
+			}
+		}
+		// Auto probes a fresh CPU host only after the failed GPU owner has
+		// been fully disposed.
+	}
 	if policy == GPU {
-		return nil, nil, fmt.Errorf("native Wayland Vulkan WSI is not included yet")
+		return nil, nil, fmt.Errorf("Wayland GPU requires the nativevulkan build tag")
 	}
 	runtime.LockOSThread()
-	host, err := wayland.Open(title, w, h)
+	native, err := wayland.Open(title, w, h)
 	if err != nil {
 		runtime.UnlockOSThread()
 		return nil, nil, err
 	}
-	return pairWayland(host, policy)
+	return pairWayland(native, policy)
 }
 func pairWayland(h *wayland.Host, policy Renderer) (*Window, *AtlasRenderer, error) {
 	host := &waylandWindowHost{h: h, owner: uint64(threadid.Current())}
-	return pairNativeHost(host, &waylandCPUSurface{host: host}, policy)
+	return pairNativeHost(host, host.cpuSurface(), policy)
 }
-func (h *waylandWindowHost) name() string { return "wayland" }
+func (h *waylandWindowHost) cpuSurface() cpuSurface                 { return &waylandCPUSurface{host: h} }
+func (h *waylandWindowHost) prepareGPU(w, height int) (bool, error) { return h.h.PrepareGPU(w, height) }
+func (h *waylandWindowHost) name() string                           { return "wayland" }
 func (h *waylandWindowHost) metrics() (DisplayMetrics, bool) {
 	m, ok := h.h.Metrics()
 	if !ok {

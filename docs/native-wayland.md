@@ -25,8 +25,14 @@ VOA_WINDOW_HOST=wayland go run -tags nativewayland ./cmd/studio
 ```
 
 This is explicitly opt-in until native input and GPU parity are verified.
-Auto renderer uses native CPU here; explicit GPU fails rather than routing
-through SDL/XWayland. Ordinary native Win32/XCB builds remain unchanged.
+The CPU-only tag uses native CPU. With both `nativewayland,nativevulkan`,
+Auto tries a qualified Vulkan device and falls back transactionally to native
+Wayland CPU. Explicit GPU never silently falls back or routes through SDL/XWayland.
+Ordinary native Win32/XCB builds remain unchanged.
+
+```sh
+make run-studio BACKEND=wayland-gpu
+```
 
 ## Ownership and lifecycle
 
@@ -67,8 +73,7 @@ through SDL/XWayland. Ordinary native Win32/XCB builds remain unchanged.
   cursor surface. A static fallback image is used; animation remains separate.
 
 Client-side decorations, multiple independent seats, pen tablets,
-compositor text-input/IME, drag initiation, accessibility and
-Vulkan Wayland WSI require separate protocol integrations and tests. Direct
+compositor text-input/IME, drag initiation and accessibility require separate protocol integrations and tests. Direct
 XKB text works with focused editors, but does not claim native IME support.
 Physical input and cursor display remain unverified
 in the restricted cloud; this is not yet full production platform parity.
@@ -119,6 +124,32 @@ Dragging out is a separate capability.
 The explicit fixture uses real pipes with injected drag actions. Actual
 cross-application Wayland drag/drop still requires desktop acceptance.
 
+## Wayland native Vulkan
+
+The Vulkan owner borrows the same real `wl_display` and XDG `wl_surface` using
+`VK_KHR_wayland_surface`. The Wayland owner stages configured logical geometry,
+buffer scale and viewport before Vulkan presentation, never attaching its CPU
+buffer to the GPU path. A stale or suspended extent defers. Auto can recover
+a lost GPU to the existing native host and CPU presenter; explicit GPU
+reports the failure. Physical-device qualification remains the existing
+hardware-only policy. A constrained software-device admission exists only
+for explicit Wayland validation/readback fixtures, never normal app startup.
+
+Unchanged geometry is not restaged for every frame. The native C fixture verifies configure, stale extent, suspension, fractional sizing and staged geometry counts.
+
+The ordinary headless Vulkan tests still verify actual Vulkan work, including
+portable same-host CPU recovery on simulated device loss, but are
+not Wayland WSI acceptance. A real compositor and a qualifying driver are
+required for the separate native Vulkan gate:
+
+```sh
+VOA_WAYLAND_GPU_DESKTOP=1 go test -tags nativewayland,nativevulkan -run '^TestWaylandVulkanDesktop$' -v ./internal/platform
+```
+
+For that explicit validation only, `VOA_WAYLAND_GPU_VERIFY_SOFTWARE=1` admits
+a conformant software Vulkan device if the required WSI extensions are
+available. Real GPU/Wayland compositor acceptance remains pending.
+
 ## Verification
 
 ```sh
@@ -127,6 +158,9 @@ bash model/verify-wayland-buffers.sh
 bash model/verify-wayland-seat.sh
 bash model/verify-wayland-clipboard.sh
 bash model/verify-wayland-drop.sh
+bash model/verify-wayland-gpu.sh
+python tools/acceptance/run.py WaylandGPUGeometry
+python tools/acceptance/run.py WaylandGPUGeometry --negative-control
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandDropContract -v
 python tools/acceptance/run.py WaylandDrop
 python tools/acceptance/run.py WaylandDrop --negative-control

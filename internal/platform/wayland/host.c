@@ -45,7 +45,9 @@ struct VoaWL {
     int sync_done,lw,lh,pendingW,pendingH,pendingSuspended;
     int scale120,preferredScale,fractionalScale,refresh;
     uint32_t acked;
-    uint64_t commits,releases,copied;
+    uint64_t commits,releases,copied,gpuStages;
+    int gpuPrepared,gpuW,gpuH,gpuScale,gpuLW,gpuLH;
+    uint32_t gpuAck;
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
@@ -339,6 +341,28 @@ int voa_wl_resize(VoaWL *h,int w,int height){
     // client-chosen content size only; it cannot force a compositor resize.
     h->lw=w;h->lh=height;h->dirty=1;return 1;
 }
+static void prepare_geometry(VoaWL*h){
+    if(h->fixture)return;
+    if(h->viewport){wl_surface_set_buffer_scale(h->surface,1);wp_viewport_set_destination(h->viewport,h->lw,h->lh);}
+    else wl_surface_set_buffer_scale(h->surface,h->scale120/120);
+    xdg_surface_set_window_geometry(h->xdg,0,0,h->lw,h->lh);
+}
+int voa_wl_gpu_handles(VoaWL*h,uintptr_t*d,uintptr_t*s){
+    if(!owner(h)||h->fixture||h->failed||h->closing||!h->configured||!h->display||!h->surface)return 0;
+    *d=(uintptr_t)h->display;*s=(uintptr_t)h->surface;return 1;
+}
+int voa_wl_gpu_prepare(VoaWL*h,int w,int height){
+    if(!owner(h)||h->failed||h->closing)return VOA_WL_ERROR;
+    int dw,dh;if(!dimensions(h,&dw,&dh)||w!=dw||height!=dh||h->suspended)return VOA_WL_BUSY;
+    // Double-buffered geometry is committed by vkQueuePresentKHR. Never
+    // attach a CPU buffer or commit the surface from this GPU path.
+    if(!h->gpuPrepared||h->gpuW!=w||h->gpuH!=height||h->gpuScale!=h->scale120||h->gpuLW!=h->lw||h->gpuLH!=h->lh||h->gpuAck!=h->acked){
+        prepare_geometry(h);
+        if(!h->fixture&&flush(h)<0)return VOA_WL_ERROR;
+        h->gpuPrepared=1;h->gpuW=w;h->gpuH=height;h->gpuScale=h->scale120;h->gpuLW=h->lw;h->gpuLH=h->lh;h->gpuAck=h->acked;h->gpuStages++;
+    }
+    return VOA_WL_COMMITTED;
+}
 int voa_wl_submit(VoaWL *h,const uint32_t *src,int w,int height,const VoaWLRect *rects,int count,int *copied){
     if(copied)*copied=0;
     if(!owner(h)||h->failed||h->closing||!src||!copied||count<1||!rects||!ok_size(w,height))return VOA_WL_ERROR;
@@ -360,15 +384,13 @@ int voa_wl_submit(VoaWL *h,const uint32_t *src,int w,int height,const VoaWLRect 
         memcpy(s->pixels+off,src+off,(size_t)copyRect.w*4);
     }
     if(!h->fixture){
-        if(h->viewport){wl_surface_set_buffer_scale(h->surface,1);wp_viewport_set_destination(h->viewport,h->lw,h->lh);}
-        else wl_surface_set_buffer_scale(h->surface,h->scale120/120);
-        xdg_surface_set_window_geometry(h->xdg,0,0,h->lw,h->lh);
+        prepare_geometry(h);
         wl_surface_attach(h->surface,s->buffer,0,0);
         for(int i=0;i<count;i++)wl_surface_damage_buffer(h->surface,rects[i].x,rects[i].y,rects[i].w,rects[i].h);
         wl_surface_commit(h->surface);
         if(flush(h)<0)return VOA_WL_ERROR;
     }
-    s->busy=1;s->valid=1;s->pending=(VoaWLRect){0};
+    s->busy=1;s->valid=1;s->pending=(VoaWLRect){0};h->gpuPrepared=0;
     for(int i=0;i<SLOT_COUNT;i++)if(i!=index){
         Slot *other=&h->slots[i];
         if(other->w!=w||other->h!=height)other->valid=0;
@@ -402,7 +424,7 @@ uint32_t voa_wl_fixture_acked(VoaWL *h){return h->fixture?h->acked:0;}
 
 VoaWLStats voa_wl_stats(VoaWL *h){
     int busy=0;for(int i=0;i<SLOT_COUNT;i++)busy+=h->slots[i].busy;
-    return (VoaWLStats){h->commits,h->releases,h->copied,busy,h->last};
+    return (VoaWLStats){h->commits,h->releases,h->copied,h->gpuStages,busy,h->last};
 }
 
 int voa_wl_fixture_read_slot(VoaWL *h,int i,uint32_t *out,int w,int height){

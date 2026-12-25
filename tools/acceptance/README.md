@@ -84,3 +84,8 @@ real compositor selection exchange.
 
 `python tools/acceptance/run.py WaylandDrop` measures 18 native drop properties
 using real pipes and protocol-equivalent drag events, plus its negative control.
+
+`python tools/acceptance/run.py WaylandGPUGeometry` checks 11 measured
+configure/scale/staging properties. This is the C geometry fixture, not a
+Wayland-presented GPU frame. Actual Vulkan work is checked by the separate
+headless Vulkan tests; native Wayland WSI requires a real compositor.

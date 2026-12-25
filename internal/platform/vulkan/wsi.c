@@ -17,6 +17,8 @@
 #include <dlfcn.h>
 #include <xcb/xcb.h>
 #define VK_USE_PLATFORM_XCB_KHR
+#define VK_USE_PLATFORM_WAYLAND_KHR
+struct wl_display;struct wl_surface;
 #endif
 #include <vulkan/vulkan.h>
 
@@ -182,7 +184,7 @@ static int open_instance(VoaVulkan *v,VoaVulkanSurface s){
 #else
     v->loader=dlopen("libvulkan.so.1",RTLD_LOCAL|RTLD_NOW);
     if(v->loader)v->instanceProc=(PFN_vkGetInstanceProcAddr)dlsym(v->loader,"vkGetInstanceProcAddr");
-    const char *nativeExtension=VK_KHR_XCB_SURFACE_EXTENSION_NAME;
+    const char *nativeExtension=s.nativeKind==1?VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME:VK_KHR_XCB_SURFACE_EXTENSION_NAME;
 #endif
     if(!v->instanceProc)return fail(v,"Vulkan loader unavailable",VK_ERROR_INITIALIZATION_FAILED);
     PFN_vkCreateInstance create=(PFN_vkCreateInstance)v->instanceProc(NULL,"vkCreateInstance");
@@ -219,15 +221,26 @@ static int open_instance(VoaVulkan *v,VoaVulkanSurface s){
         if(!make)return fail(v,"headless surface unavailable",VK_ERROR_EXTENSION_NOT_PRESENT);
         result=make(v->instance,&c,NULL,&v->surface);
     }else{
+        if(!s.connection||!s.window)return fail(v,"native surface unavailable",VK_ERROR_INITIALIZATION_FAILED);
 #ifdef _WIN32
+        if(s.nativeKind!=0)return fail(v,"unsupported native surface kind",VK_ERROR_INITIALIZATION_FAILED);
         PFN_vkCreateWin32SurfaceKHR make=(PFN_vkCreateWin32SurfaceKHR)v->instanceProc(v->instance,"vkCreateWin32SurfaceKHR");
         VkWin32SurfaceCreateInfoKHR c={.sType=VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,.hinstance=(HINSTANCE)s.connection,.hwnd=(HWND)s.window};
-#else
-        PFN_vkCreateXcbSurfaceKHR make=(PFN_vkCreateXcbSurfaceKHR)v->instanceProc(v->instance,"vkCreateXcbSurfaceKHR");
-        VkXcbSurfaceCreateInfoKHR c={.sType=VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR,.connection=(xcb_connection_t*)s.connection,.window=(xcb_window_t)s.window};
-#endif
-        if(!make||!s.connection||!s.window)return fail(v,"native surface unavailable",VK_ERROR_INITIALIZATION_FAILED);
+        if(!make)return fail(v,"Win32 surface unavailable",VK_ERROR_EXTENSION_NOT_PRESENT);
         result=make(v->instance,&c,NULL,&v->surface);
+#else
+        if(s.nativeKind==1){
+            PFN_vkCreateWaylandSurfaceKHR make=(PFN_vkCreateWaylandSurfaceKHR)v->instanceProc(v->instance,"vkCreateWaylandSurfaceKHR");
+            VkWaylandSurfaceCreateInfoKHR c={.sType=VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR,.display=(struct wl_display*)s.connection,.surface=(struct wl_surface*)s.window};
+            if(!make)return fail(v,"Wayland surface unavailable",VK_ERROR_EXTENSION_NOT_PRESENT);
+            result=make(v->instance,&c,NULL,&v->surface);
+        }else if(s.nativeKind==0){
+            PFN_vkCreateXcbSurfaceKHR make=(PFN_vkCreateXcbSurfaceKHR)v->instanceProc(v->instance,"vkCreateXcbSurfaceKHR");
+            VkXcbSurfaceCreateInfoKHR c={.sType=VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR,.connection=(xcb_connection_t*)s.connection,.window=(xcb_window_t)s.window};
+            if(!make)return fail(v,"XCB surface unavailable",VK_ERROR_EXTENSION_NOT_PRESENT);
+            result=make(v->instance,&c,NULL,&v->surface);
+        }else return fail(v,"unsupported native surface kind",VK_ERROR_INITIALIZATION_FAILED);
+#endif
     }
     if(result!=VK_SUCCESS)return fail(v,"create Vulkan surface",result);
     return 1;
@@ -304,7 +317,7 @@ static int create_atlas(VoaVulkan *v){
     }
     return 1;
 }
-static int open_device(VoaVulkan *v,int headless){
+static int open_device(VoaVulkan *v,int allowSoftware){
     uint32_t count=0;
     CHECK(v,EnumeratePhysicalDevices(v->instance,&count,NULL));
     VkPhysicalDevice *devices=calloc(count,sizeof(*devices));
@@ -315,7 +328,7 @@ static int open_device(VoaVulkan *v,int headless){
         VkPhysicalDeviceProperties p;
         v->GetPhysicalDeviceProperties(devices[i],&p);
         if(p.apiVersion<VK_API_VERSION_1_1)continue;
-        int score=p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?3:p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU?2:headless?1:0;
+        int score=p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?3:p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU?2:allowSoftware?1:0;
         uint32_t family;
         if(score>best&&supports_device(v,devices[i],&family)){
             best=score;v->physical=devices[i];v->family=family;v->stats.deviceType=p.deviceType;
@@ -355,8 +368,9 @@ static int open_device(VoaVulkan *v,int headless){
 VoaVulkan *voa_vk_open(VoaVulkanSurface s,char *error,uint32_t errorSize){
     VoaVulkan *v=calloc(1,sizeof(*v));
     if(v){
-        v->readback=s.headless&&s.readback;v->lastSlot=-1;
-        if(open_instance(v,s)>0&&open_device(v,s.headless)>0)return v;
+        int verify=s.nativeKind==1&&s.verifySoftware&&s.validation&&s.readback&&!s.headless;
+        v->readback=(s.headless||verify)&&s.readback;v->lastSlot=-1;
+        if(open_instance(v,s)>0&&open_device(v,s.headless||verify)>0)return v;
         if(error&&errorSize)snprintf(error,errorSize,"%s",v->error);
         voa_vk_close(v);
     }else if(error&&errorSize)snprintf(error,errorSize,"allocate Vulkan owner");

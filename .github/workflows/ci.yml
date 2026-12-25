@@ -158,8 +158,10 @@ jobs:
           export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
           go test -tags nativewayland ./internal/platform/wayland ./internal/platform
           go test -race -tags nativewayland ./internal/platform/wayland
+          go test -tags nativewayland,nativevulkan -run '^Test(NativeSurfacePolicy|WaylandGPUGeometryContract)$' ./internal/platform/vulkan ./internal/platform/wayland
           go build -tags nativewayland -o "$RUNNER_TEMP/wayland-commands/" ./cmd/...
-          for exe in "$RUNNER_TEMP/wayland-commands/"*; do
+          go build -tags nativewayland,nativevulkan -o "$RUNNER_TEMP/wayland-vulkan-commands/" ./cmd/...
+          for exe in "$RUNNER_TEMP/wayland-commands/"* "$RUNNER_TEMP/wayland-vulkan-commands/"*; do
             if ldd "$exe" | grep -Ei "SDL|not found"; then exit 1; fi
           done
 
