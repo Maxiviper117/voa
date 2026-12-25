@@ -10,6 +10,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#define COBJMACROS
+#include <ole2.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #else
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
@@ -42,6 +46,7 @@ struct VoaHost {
     VoaContact contacts[64];
     size_t contactCount;
     int pointerOwned,cursorShape;
+ VoaDropZone dropZones[256];size_t dropZoneCount;uint64_t dropSerial;
     char *clipboardText; size_t clipboardSize;
     uint64_t clipboardRequest,clipboardDeadline;
     int clipboardWrite;
@@ -56,6 +61,7 @@ struct VoaHost {
     WCHAR className[64];
     HANDLE wakeEvent;
     HCURSOR cursor;
+ void *dropTarget;int dropRegistered,oleReady;
 #else
     pthread_t owner;
     xcb_connection_t *conn;
@@ -72,6 +78,9 @@ struct VoaHost {
     uint32_t releaseTime;
     xcb_atom_t clipboardAtom,clipboardUTF8,clipboardTargets,clipboardINCR,clipboardProperty;
     xcb_window_t clipboardReader;
+ xcb_atom_t xdAware,xdEnter,xdPosition,xdStatus,xdLeave,xdDrop,xdFinished,xdSelection,xdTypes,xdCopy,xdURI,xdText,xdActions;
+ xcb_window_t xdSource,xdReader;int xdVersion,xdOffered,xdFormat,xdIncremental,xdCanCopy;double xdX,xdY;
+ xcb_atom_t xdTarget;VoaDropZone xdZone;char *xdData;size_t xdSize;uint64_t xdDeadline,xdAwaitSerial;
     int clipboardIncremental;
     struct {xcb_window_t window; xcb_atom_t property; size_t offset,size; char *data; uint64_t deadline;} clipboardSends[8];
 #endif
@@ -109,6 +118,7 @@ static int enqueue(VoaHost *h,VoaHostInput e) {
     h->queue[(h->head+h->count)%h->capacity]=e;h->count++;h->payloadBytes+=e.payload_size;
     return 1;
 }
+static uint64_t clipboard_now(void);
 static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
     if(!h->count)return 0;
     do{
@@ -118,11 +128,20 @@ static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
         h->queue[h->head].pointer_id==out->pointer_id&&
         h->queue[h->head].pointer_type==out->pointer_type&&
         h->queue[h->head].primary==out->primary);
+    if(out->kind==13){
+        uint64_t now=clipboard_now();
+        int expired=now>=out->drop_deadline;
+#ifndef _WIN32
+        if(!h->fixture&&h->xdAwaitSerial!=out->drop_serial)expired=1;
+#endif
+        if(expired){free(out->payload);memset(out,0,sizeof(*out));return 3;}
+        out->drop_deadline-=now;
+    }
     return out->kind;
 }
 // Payload ownership is transferred to the queue only on successful admission.
 static int enqueue_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
-    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12))return 0;
+    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12&&e.kind!=13))return 0;
     e.payload=NULL;e.payload_size=0;
     if(size){
         e.payload=malloc(size);if(!e.payload)return 0;
@@ -138,6 +157,38 @@ int voa_host_inject_text(VoaHost *h,VoaHostInput e,const char *text,size_t size)
 static void clipboard_result(VoaHost *h,uint64_t id,int ok,const char *text,size_t n){
     VoaHostInput e={0};e.kind=12;e.clipboard_id=id;e.clipboard_ok=ok;
     if(!enqueue_text(h,e,text,n))h->failed=1;
+}
+// Higher layers publish only visible drop rectangles after presentation.
+// The native owner never consults mutable Go application state from a callback.
+static int drop_match(VoaHost *h,double x,double y,int offered,VoaDropZone *zone){
+    if(h->closing||h->failed||h->suspended)return 0;
+    for(size_t i=h->dropZoneCount;i>0;i--){
+        VoaDropZone z=h->dropZones[i-1];
+        if(x>=z.x&&y>=z.y&&x<z.x+z.w&&y<z.y+z.h){*zone=z;int supported=offered&z.formats;return supported&2?2:supported&1?1:0;}
+    }
+    return 0;
+}
+static int drop_emit(VoaHost *h,VoaDropZone z,int format,int uriList,const char *data,size_t size){
+    if(!size||size>1048576||!data||!z.id||!z.revision||(format!=1&&format!=2)||!(z.formats&format))return 0;
+    VoaHostInput e={0};e.kind=13;e.drop_id=z.id;e.drop_revision=z.revision;e.drop_serial=++h->dropSerial;e.drop_deadline=clipboard_now()+2000;e.drop_format=format;e.drop_uri_list=uriList;
+    if(!e.drop_serial){h->failed=1;return 0;}
+    return enqueue_text(h,e,data,size);
+}
+static int native_drop_advertise(VoaHost*,int);
+int voa_host_drop_zones(VoaHost *h,const VoaDropZone *zones,size_t count){
+    if(!on_owner(h)||h->closing||h->failed||count>256||(!zones&&count))return 0;
+    for(size_t i=0;i<count;i++){
+        VoaDropZone z=zones[i];if(!z.id||!z.revision||z.formats<1||z.formats>3||!isfinite(z.x)||!isfinite(z.y)||!isfinite(z.w)||!isfinite(z.h)||z.w<=0||z.h<=0)return 0;
+    }
+    if(!h->fixture&&!!count!=!!h->dropZoneCount&&!native_drop_advertise(h,count!=0))return 0;
+    if(count){memcpy(h->dropZones,zones,count*sizeof(*zones));}h->dropZoneCount=count;
+    return 1;
+}
+int voa_host_drop_fixture(VoaHost *h,double x,double y,int formats,int uriList,const char *data,size_t size){
+    if(!h->fixture||!on_owner(h))return 0;
+    VoaDropZone zone;int accepted=drop_match(h,x,y,formats,&zone);
+    if(!accepted)return 0;
+    return drop_emit(h,zone,accepted,uriList,data,size);
 }
 static uint64_t clipboard_now(void){
 #ifdef _WIN32
@@ -370,6 +421,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 #include "window_clipboard_win.h"
+#include "window_drop_win.h"
 static int init_wake(VoaHost *h){h->wakeEvent=CreateEventW(NULL,FALSE,FALSE,NULL);return h->wakeEvent!=NULL;}
 VoaHost *voa_host_open(const char *title,int w,int height){
     VoaHost *h=calloc(1,sizeof(*h));if(!h)return NULL;
@@ -398,7 +450,7 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
-    clipboard_wait_clear(h);free(h->clipboardText);
+    win_drop_close(h);clipboard_wait_clear(h);free(h->clipboardText);
     if(h->hwnd){KillTimer(h->hwnd,1);DestroyWindow(h->hwnd);}
     if(h->registered)UnregisterClassW(h->className,h->instance);
     if(h->previousDPI)SetThreadDpiAwarenessContext(h->previousDPI);
@@ -450,6 +502,7 @@ static xcb_atom_t atom(VoaHost *h,const char *s){
     xcb_atom_t a=r?r->atom:0;free(r);return a;
 }
 #include "window_clipboard_x11.h"
+#include "window_drop_x11.h"
 static int init_wake(VoaHost *h){
     h->pipefd[0]=h->pipefd[1]=-1;
     if(pipe(h->pipefd)!=0)return 0;
@@ -659,7 +712,7 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     xcb_window_t window=xcb_generate_id(h->conn);
     uint32_t mask=XCB_EVENT_MASK_EXPOSURE|XCB_EVENT_MASK_STRUCTURE_NOTIFY|XCB_EVENT_MASK_FOCUS_CHANGE|XCB_EVENT_MASK_POINTER_MOTION|XCB_EVENT_MASK_BUTTON_PRESS|XCB_EVENT_MASK_BUTTON_RELEASE|XCB_EVENT_MASK_KEY_PRESS|XCB_EVENT_MASK_KEY_RELEASE|XCB_EVENT_MASK_PROPERTY_CHANGE;
     if(!checked(h->conn,xcb_create_window_checked(h->conn,XCB_COPY_FROM_PARENT,window,h->root,0,0,h->w,h->h,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,s.data->root_visual,XCB_CW_EVENT_MASK,&mask)))goto fail;
-    h->window=window;x_pointer_init(h);x_clipboard_init(h);
+    h->window=window;x_pointer_init(h);x_clipboard_init(h);x_drop_init(h);
     h->protocols=atom(h,"WM_PROTOCOLS");h->deleteWindow=atom(h,"WM_DELETE_WINDOW");
     if(!h->protocols||!h->deleteWindow||!checked(h->conn,xcb_change_property_checked(h->conn,XCB_PROP_MODE_REPLACE,window,h->protocols,XCB_ATOM_ATOM,32,1,&h->deleteWindow)))goto fail;
     xcb_atom_t netName=atom(h,"_NET_WM_NAME"),utf8=atom(h,"UTF8_STRING");
@@ -674,7 +727,7 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
-    x_clipboard_close(h);free(h->clipboardText);
+    x_drop_clear(h,1);x_clipboard_close(h);free(h->clipboardText);
     if(h->conn){if(h->cursor)xcb_free_cursor(h->conn,h->cursor);if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
     x_key_close(h);
     for(int i=0;i<2;i++)if(h->pipefd[i]>=0)close(h->pipefd[i]);
@@ -759,11 +812,11 @@ int voa_host_pump(VoaHost *h){
         case XCB_MAP_NOTIFY:h->suspended=0;expose(h);break;
         case XCB_UNMAP_NOTIFY:h->suspended=1;cancel_contacts(h);break;
         case XCB_DESTROY_NOTIFY:h->closing=1;h->window=0;break;
-        case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;break;}
+        case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;else x_drop_message(h,e);break;}
         case XCB_SELECTION_REQUEST:x_clipboard_serve(h,(void*)ev);break;
-        case XCB_SELECTION_NOTIFY:x_clipboard_notify(h,(void*)ev);break;
+        case XCB_SELECTION_NOTIFY:x_clipboard_notify(h,(void*)ev);x_drop_notify(h,(void*)ev);break;
         case XCB_SELECTION_CLEAR:x_clipboard_lost(h,(void*)ev);break;
-        case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;x_clipboard_property(h,e);if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
+        case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;x_clipboard_property(h,e);x_drop_property(h,e);if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
         case XCB_MAPPING_NOTIFY:if(!x_keys(h))h->failed=1;break;
         case XCB_GE_GENERIC:x_pointer_event(h,(void*)ev);break;
         case XCB_MOTION_NOTIFY:{xcb_motion_notify_event_t *e=(void*)ev;if(!h->xiOpcode)pointer_event(h,6,VOA_MOUSE,1,e->event_x,e->event_y);break;}
@@ -780,7 +833,7 @@ int voa_host_pump(VoaHost *h){
         }
         free(ev);if(h->closing||h->failed)break;
     }
-    h->budget=i==256;x_clipboard_tick(h);
+    h->budget=i==256;x_clipboard_tick(h);x_drop_tick(h);
     if(xcb_connection_has_error(h->conn))h->failed=1;
     return !h->failed;
 }
@@ -813,6 +866,9 @@ int voa_host_poll(VoaHost *h,int timeout,int latest,VoaHostInput *out){
     int kind=dequeue(h,latest,out);
     if(kind||h->budget||(h->dirty&&!h->suspended)||!timeout)return kind?kind:((h->budget||(h->dirty&&!h->suspended))?3:0);
     if(h->clipboardRequest&&timeout>20)timeout=20;
+#ifndef _WIN32
+    if((h->xdReader||h->xdAwaitSerial)&&timeout>20)timeout=20;
+#endif
     wait_native(h,timeout);
     if(!voa_host_pump(h))return -1;
     poll_wake(h);
@@ -878,5 +934,16 @@ int voa_host_clipboard(VoaHost *h,uint64_t id,int write,const char *text,size_t 
     return 1;
 #else
     return x_clipboard_start(h,id,write,text,size);
+#endif
+}
+
+int voa_host_drop_ack(VoaHost *h,uint64_t serial,int accepted){
+    if(!on_owner(h)||!serial)return 0;
+#ifdef _WIN32
+    (void)accepted;return 1; // COM COPY result was already returned to the source.
+#else
+    if(h->fixture)return 1;
+    if(h->xdAwaitSerial!=serial)return 0;
+    x_drop_send(h,h->xdFinished,accepted?1:0,accepted?h->xdCopy:0);x_drop_clear(h,0);return 1;
 #endif
 }

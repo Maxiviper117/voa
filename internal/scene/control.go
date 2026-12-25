@@ -28,6 +28,7 @@ type ControlInput struct {
 	Ctrl          bool
 	ClipboardID   uint64
 	ClipboardOK   bool
+	Drop          *DropEvent
 	Text          string
 	At            time.Time
 }

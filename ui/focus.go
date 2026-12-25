@@ -528,3 +528,18 @@ func (id InputIdentity) Matches(f *FocusScope) bool {
 	}
 	return true
 }
+
+// DropEligible checks that a retained target is inside the active interactive
+// subtree and is not a disabled control. Modal overlays exclude background zones.
+func (f *FocusScope) DropEligible(node *Node) bool {
+	root, controls := f.active()
+	if !contains(root, node) {
+		return false
+	}
+	for _, c := range controls {
+		if c.state.Disabled && contains(c.Root, node) {
+			return false
+		}
+	}
+	return true
+}

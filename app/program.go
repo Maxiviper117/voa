@@ -47,21 +47,23 @@ type Program[M, Msg any] struct {
 }
 
 type actor[M, Msg any] struct {
-	ctx         context.Context
-	p           Program[M, Msg]
-	controls    *Controls[M, Msg]
-	template    func(*View[Msg]) *ui.Node
-	scene       ui.Scene
-	model       M
-	revision    uint64
-	view        *View[Msg]
-	mail        transport.Mailbox
-	projections *Projections[M]
-	input       *transport.Queue
-	jobs        *scheduler[Msg]
-	tree        Tree
-	facts       []fact[Msg]
-	fatal       chan error
+	ctx            context.Context
+	p              Program[M, Msg]
+	controls       *Controls[M, Msg]
+	template       func(*View[Msg]) *ui.Node
+	scene          ui.Scene
+	model          M
+	revision       uint64
+	nextDropID     uint64
+	lastDropSerial uint64
+	view           *View[Msg]
+	mail           transport.Mailbox
+	projections    *Projections[M]
+	input          *transport.Queue
+	jobs           *scheduler[Msg]
+	tree           Tree
+	facts          []fact[Msg]
+	fatal          chan error
 }
 
 func newActor[M, Msg any](ctx context.Context, p Program[M, Msg], capacity int) *actor[M, Msg] {
@@ -176,6 +178,9 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 			b.Target.Epoch = id.since
 			v.bindings[node] = b
 		}
+		if err = a.assignDropTargets(v, root, tree); err != nil {
+			return err
+		}
 		scene = ui.Scene{Revision: a.revision + 1, Width: a.p.Window.Width, Height: a.p.Window.Height, Root: ui.ExportTree(root, v.bindings), Focus: v.focus, FocusToken: v.token}
 		if _, err = ui.MountScene(scene.Root, nil); err != nil {
 			return err
@@ -236,6 +241,9 @@ func (a *actor[M, Msg]) transition(msg Msg, initial, replay bool) (err error) {
 
 func (a *actor[M, Msg]) resolve(e transport.Event) (Msg, bool) {
 	var zero Msg
+	if e.Drop != nil {
+		return a.resolveDrop(*e.Drop)
+	}
 	if e.Revision == 0 || e.Revision > a.revision {
 		return zero, false
 	}
@@ -388,6 +396,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 	const gateWait = 2 * time.Millisecond
 	nextRefresh := time.Duration(0)
 	var pending transport.Event
+	var awaitingDrop uint64
 	var awaiting <-chan transport.Delivery
 	var barrier uint64
 	// Reuse the gate timer; normal input/idle waits are in the host, which a
@@ -463,6 +472,10 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			select {
 			case ack := <-awaiting:
 				barrier = ack.Revision
+				if awaitingDrop != 0 {
+					w.CompleteDrop(awaitingDrop, ack.Err == nil)
+					awaitingDrop = 0
+				}
 				if ack.Err == nil && ack.Clipboard.ID != 0 {
 					w.RequestClipboard(ack.Clipboard)
 				}
@@ -510,6 +523,10 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				case <-pulse:
 				case ack := <-awaiting:
 					barrier = ack.Revision
+					if awaitingDrop != 0 {
+						w.CompleteDrop(awaitingDrop, ack.Err == nil)
+						awaitingDrop = 0
+					}
 					if ack.Err == nil && ack.Clipboard.ID != 0 {
 						w.RequestClipboard(ack.Clipboard)
 					}
@@ -527,20 +544,36 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				return w.EventError()
 			}
 			if input.Kind > 1 && input.Kind != 3 {
-				event := controlEvent(r, input)
+				var event transport.Event
+				if input.Drop != nil {
+					event = transport.Event{Revision: input.Drop.Revision, Drop: input.Drop}
+					awaitingDrop = input.Drop.Serial
+				} else {
+					event = controlEvent(r, input)
+				}
 				if awaiting = a.input.OfferTracked(event); awaiting == nil {
 					return fmt.Errorf("control input unexpectedly full")
 				}
 			}
 		} else {
-			input := w.PollInput(engine.PollMilliseconds(wait))
+			raw := w.PollControl(engine.PollMilliseconds(wait))
+			input := platform.NativeInput{Kind: raw.Kind, X: raw.X, Y: raw.Y, Key: raw.Key, Text: raw.Text}
+			if raw.PointerType != 0 && !raw.Primary || raw.Kind > 5 {
+				input.Kind = 3
+			}
 			if liveErr != nil {
 				return liveErr
 			}
 			if input.Kind == 1 {
 				return w.EventError()
 			}
-			if e, ok := r.Displayed.Event(input); ok && !a.input.Offer(e) {
+			if raw.Drop != nil {
+				event := transport.Event{Revision: raw.Drop.Revision, Drop: raw.Drop}
+				awaitingDrop = raw.Drop.Serial
+				if awaiting = a.input.OfferTracked(event); awaiting == nil {
+					return fmt.Errorf("drop input unexpectedly full")
+				}
+			} else if e, ok := r.Displayed.Event(input); ok && !a.input.Offer(e) {
 				pending = e
 			}
 		}

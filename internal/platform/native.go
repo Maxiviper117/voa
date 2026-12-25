@@ -14,6 +14,7 @@ package platform
 import "C"
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/scene"
 	"os"
 	"runtime"
 	"unsafe"
@@ -24,6 +25,7 @@ type Window struct {
 	state             *presentation
 	host              windowHost
 	hostErr           error
+	dropPolicy        []scene.DropZone
 	clipboardResults  []ControlInput
 	closed            bool
 	frameWake         *FrameWake

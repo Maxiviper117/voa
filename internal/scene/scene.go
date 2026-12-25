@@ -12,11 +12,13 @@ type KeyRef struct {
 
 // Binding maps a scene key to an action and its target.
 type Binding struct {
-	Key     string
-	Action  string
-	Target  KeyRef
-	Row     bool
-	Opacity float64 `json:",omitempty"`
+	Key         string
+	Action      string
+	Target      KeyRef
+	Row         bool
+	Opacity     float64    `json:",omitempty"`
+	DropID      uint64     `json:",omitempty"`
+	DropFormats DropFormat `json:",omitempty"`
 }
 
 // SnapshotNode describes one element in a scene snapshot without live callbacks.

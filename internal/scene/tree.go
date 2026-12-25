@@ -29,6 +29,7 @@ type Tree struct {
 	Nodes    map[string]*Node
 	Bindings map[string]Binding
 	Rows     []string
+	DropKeys []string
 }
 
 // MountScene validates snapshot data and reuses compatible nodes from the prior tree.
@@ -70,6 +71,9 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Children = n.Children[:0]
 		tree.Nodes[v.Key] = n
 		tree.Bindings[v.Key] = v.Binding
+		if v.Binding.DropID != 0 {
+			tree.DropKeys = append(tree.DropKeys, v.Key)
+		}
 		if v.Binding.Row {
 			tree.Rows = append(tree.Rows, v.Key)
 		}

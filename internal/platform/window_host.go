@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 
@@ -38,6 +39,8 @@ type windowHost interface {
 	wake() bool
 	setCursor(Cursor) bool
 	clipboard(scene.ClipboardRequest) bool
+	dropZones([]scene.DropZone) bool
+	dropAck(uint64, bool) bool
 	inject(ControlInput) bool
 	close()
 }
@@ -89,6 +92,14 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 	if k == scene.ClipboardResultKind && (!utf8.ValidString(text) || strings.ContainsRune(text, 0)) {
 		e.clipboard_ok = 0
 		text = ""
+	}
+	if k == scene.DropInputKind {
+		if drop, ok := scene.DecodeDrop(uint64(e.drop_id), uint64(e.drop_revision), uint64(e.drop_serial), scene.DropFormat(e.drop_format), e.drop_uri_list != 0, text); ok {
+			drop.Expires = time.Now().Add(time.Duration(e.drop_deadline) * time.Millisecond)
+			return ControlInput{Kind: k, Drop: &drop}, nil
+		}
+		h.dropAck(uint64(e.drop_serial), false)
+		return ControlInput{Kind: 3}, nil
 	}
 	return ControlInput{Kind: k, ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, Ctrl: e.ctrl != 0, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: text}, nil
 }

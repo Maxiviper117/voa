@@ -6,7 +6,8 @@
 typedef struct VoaHost VoaHost;
 typedef struct {
     int kind, key, shift, repeat, ctrl, clipboard_ok;
- uint64_t clipboard_id;
+ uint64_t clipboard_id,drop_id,drop_revision,drop_serial,drop_deadline;
+ int drop_format,drop_uri_list;
  char *payload;
  size_t payload_size;
     uint64_t pointer_id;
@@ -14,6 +15,10 @@ typedef struct {
     double x,y,wheel;
     char text[32];
 } VoaHostInput;
+typedef struct { uint64_t id,revision; int formats; double x,y,w,h; } VoaDropZone;
+int voa_host_drop_ack(VoaHost*,uint64_t,int);
+int voa_host_drop_zones(VoaHost*,const VoaDropZone*,size_t);
+int voa_host_drop_fixture(VoaHost*,double,double,int,int,const char*,size_t);
 VoaHost *voa_host_open(const char *title,int w,int h);
 VoaHost *voa_host_fixture(int w,int h);
 void voa_host_close(VoaHost *h);
