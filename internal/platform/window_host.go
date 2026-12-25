@@ -3,7 +3,7 @@
 package platform
 
 /*
-#cgo linux LDFLAGS: -lxcb-randr -pthread
+#cgo linux LDFLAGS: -lxcb-randr -lxcb-xkb -lxkbcommon-x11 -lxkbcommon -pthread
 #include <stdlib.h>
 #include "window_host.h"
 */
@@ -181,3 +181,10 @@ func newNativeHostFixture(width, height int) *nativeWindowHost {
 	return &nativeWindowHost{h}
 }
 func (h *nativeWindowHost) suspendFixture(v bool) { C.voa_host_suspend_fixture(h.handle, boolInt(v)) }
+
+func (h *nativeWindowHost) utf16Fixture(unit uint16) bool {
+	return C.voa_host_utf16_fixture(h.handle, C.uint16_t(unit)) != 0
+}
+func (h *nativeWindowHost) resetKeyFixture() bool {
+	return C.voa_host_key_reset_fixture(h.handle) != 0
+}

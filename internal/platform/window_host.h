@@ -27,4 +27,10 @@ void voa_host_arm(VoaHost *h,int armed);
 int voa_host_expose(VoaHost *h);
 int voa_host_wake(VoaHost *h);
 int voa_host_inject(VoaHost *h,VoaHostInput input);
+int voa_host_utf16_fixture(VoaHost *h,uint16_t unit);
+int voa_host_key_reset_fixture(VoaHost *h);
+#ifndef _WIN32
+int voa_host_key_fixture(VoaHost *h,const char *layout,const char *variant,const char *options);
+int voa_host_key_named(VoaHost *h,const char *name,unsigned state,int down,uint32_t time);
+#endif
 #endif

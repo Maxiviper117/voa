@@ -13,6 +13,10 @@
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
 #include <X11/keysym.h>
+#include <xcb/xkb.h>
+#include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-x11.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -27,6 +31,7 @@ struct VoaHost {
     int w,h,dirty,closing,failed,fixture,armed,running,woken,suspended,budget;
     double scale;
     uintptr_t live;
+    uint16_t surrogate;
     VoaHostInput *queue;
     size_t capacity,head,count;
 #ifdef _WIN32
@@ -36,7 +41,6 @@ struct VoaHost {
     DPI_AWARENESS_CONTEXT previousDPI;
     int modal,registered,captured;
     WCHAR className[64];
-    WCHAR surrogate;
     HANDLE wakeEvent;
 #else
     pthread_t owner;
@@ -44,8 +48,12 @@ struct VoaHost {
     xcb_window_t window,root;
     xcb_atom_t protocols,deleteWindow;
     int pipefd[2];
-    xcb_get_keyboard_mapping_reply_t *keys;
-    uint8_t minKey,maxKey,lastRelease,pressed[256],randrEvent;
+    struct xkb_context *keyContext;
+    struct xkb_keymap *keymap;
+    struct xkb_state *keyState;
+    struct xkb_compose_state *compose;
+    int32_t keyDevice;
+    uint8_t keyEvent,lastRelease,pressed[256],randrEvent;
     uint32_t releaseTime;
 #endif
 };
@@ -114,6 +122,15 @@ static void unicode(VoaHost *h,uint32_t value){
     else{e.text[0]=(char)(0xf0|(value>>18));e.text[1]=(char)(0x80|((value>>12)&63));e.text[2]=(char)(0x80|((value>>6)&63));e.text[3]=(char)(0x80|(value&63));}
     enqueue(h,e);
 }
+// Win32 sends UTF-16 code units. Commit a scalar exactly once, never an
+// isolated surrogate. Keep this decoder shared with the headless fixture.
+static void utf16(VoaHost *h,uint16_t unit){
+    if(unit>=0xd800&&unit<=0xdbff){h->surrogate=unit;return;}
+    uint32_t value=unit;
+    if(unit>=0xdc00&&unit<=0xdfff&&h->surrogate)
+        value=0x10000+((h->surrogate-0xd800)<<10)+(unit-0xdc00);
+    h->surrogate=0;unicode(h,value);
+}
 static void wheel(VoaHost *h,int x,int y,double delta){
     VoaHostInput e={0};e.kind=10;e.x=x;e.y=y;e.wheel=delta;enqueue(h,e);
 }
@@ -133,15 +150,33 @@ int voa_host_inject(VoaHost *h,VoaHostInput e){
 #ifdef _WIN32
 #define VOA_WAKE (WM_APP+73)
 
+// The existing ControlInput key numbers are the compatibility contract
+// (ASCII/Unicode or a scancode with bit 30 set), not native OS virtual keys.
 static int win_key(WPARAM k){
+    const int scan=1<<30;
+    if(k>=VK_F1&&k<=VK_F12)return scan+58+(int)(k-VK_F1);
+    if(k>=VK_F13&&k<=VK_F24)return scan+104+(int)(k-VK_F13);
+    if(k>=VK_NUMPAD1&&k<=VK_NUMPAD9)return scan+89+(int)(k-VK_NUMPAD1);
     switch(k){
-    case VK_LEFT:return 1073741904;case VK_RIGHT:return 1073741903;
-    case VK_UP:return 1073741906;case VK_DOWN:return 1073741905;
-    case VK_HOME:return 1073741898;case VK_END:return 1073741901;
-    case VK_PRIOR:return 1073741899;case VK_NEXT:return 1073741902;
-    case VK_DELETE:return 127;
-    case VK_RETURN:case VK_TAB:case VK_SPACE:case VK_BACK:case VK_ESCAPE:return (int)k;
-    default:if(k>='A'&&k<='Z')return (int)(k-'A'+'a');if(k>='0'&&k<='9')return (int)k;return 0;
+    case VK_LEFT:return scan+80;case VK_RIGHT:return scan+79;
+    case VK_UP:return scan+82;case VK_DOWN:return scan+81;
+    case VK_HOME:return scan+74;case VK_END:return scan+77;
+    case VK_PRIOR:return scan+75;case VK_NEXT:return scan+78;
+    case VK_INSERT:return scan+73;case VK_DELETE:return 127;
+    case VK_CAPITAL:return scan+57;case VK_NUMLOCK:return scan+83;case VK_SCROLL:return scan+71;
+    case VK_SNAPSHOT:return scan+70;case VK_PAUSE:return scan+72;
+    case VK_NUMPAD0:return scan+98;case VK_DECIMAL:return scan+99;
+    case VK_DIVIDE:return scan+84;case VK_MULTIPLY:return scan+85;case VK_SUBTRACT:return scan+86;case VK_ADD:return scan+87;
+    case VK_RETURN:return 13;
+    case VK_TAB:case VK_SPACE:case VK_BACK:case VK_ESCAPE:return (int)k;
+    default:{
+        // MAPVK_VK_TO_CHAR is an unshifted character under the current
+        // layout. The high bit marks a dead key; WM_CHAR owns actual text.
+        UINT ch=MapVirtualKeyExW((UINT)k,MAPVK_VK_TO_CHAR,GetKeyboardLayout(0));
+        if(ch&0x80000000)return 0;
+        if(ch>='A'&&ch<='Z')ch+=32;
+        return ch>=32&&ch!=127&&ch<=0x10ffff?(int)ch:0;
+    }
     }
 }
 static void win_metrics(VoaHost *h){
@@ -194,12 +229,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         wheel(h,p.x,p.y,-64.0*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA);return 0;
     }
     case WM_KEYDOWN:key(h,win_key(wp),(GetKeyState(VK_SHIFT)&0x8000)!=0,(lp&(1L<<30))!=0);return 0;
-    case WM_CHAR:{
-        uint32_t v=(uint32_t)wp;
-        if(v>=0xd800&&v<=0xdbff){h->surrogate=(WCHAR)v;return 0;}
-        if(v>=0xdc00&&v<=0xdfff&&h->surrogate)v=0x10000+((h->surrogate-0xd800)<<10)+(v-0xdc00);
-        h->surrogate=0;unicode(h,v);return 0;
-    }
+    // TranslateMessage and the active OS keyboard layout own dead keys and
+    // AltGr. A dead-key notification is not committed text.
+    case WM_DEADCHAR:case WM_SYSDEADCHAR:h->surrogate=0;return 0;
+    case WM_INPUTLANGCHANGE:h->surrogate=0;break;
+    case WM_CHAR:utf16(h,(uint16_t)wp);return 0;
+    case WM_UNICHAR:
+        if(wp==UNICODE_NOCHAR)return TRUE;
+        h->surrogate=0;unicode(h,(uint32_t)wp);return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
@@ -298,36 +335,137 @@ static void x_scale(VoaHost *h){
     }
     free(r);
 }
-static void x_keys(VoaHost *h){
-    free(h->keys);h->keys=NULL;
-    const xcb_setup_t *s=xcb_get_setup(h->conn);h->minKey=s->min_keycode;h->maxKey=s->max_keycode;
-    h->keys=xcb_get_keyboard_mapping_reply(h->conn,xcb_get_keyboard_mapping(h->conn,h->minKey,h->maxKey-h->minKey+1),NULL);
+static void x_key_reset(VoaHost *h){
+    memset(h->pressed,0,sizeof(h->pressed));h->lastRelease=0;
+    if(h->compose)xkb_compose_state_reset(h->compose);
+}
+static void x_key_close(VoaHost *h){
+    xkb_compose_state_unref(h->compose);xkb_state_unref(h->keyState);
+    xkb_keymap_unref(h->keymap);xkb_context_unref(h->keyContext);
+}
+static int x_key_context(VoaHost *h){
+    h->keyContext=xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if(!h->keyContext)return 0;
+    const char *locale=getenv("LC_ALL");
+    if(!locale||!*locale)locale=getenv("LC_CTYPE");
+    if(!locale||!*locale)locale=getenv("LANG");
+    if(!locale||!*locale)locale="C.UTF-8";
+    struct xkb_compose_table *t=xkb_compose_table_new_from_locale(h->keyContext,locale,XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if(!t)t=xkb_compose_table_new_from_locale(h->keyContext,"C.UTF-8",XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if(!t)return 0;
+    h->compose=xkb_compose_state_new(t,XKB_COMPOSE_STATE_NO_FLAGS);
+    xkb_compose_table_unref(t);return h->compose!=NULL;
+}
+static int x_key_replace(VoaHost *h,struct xkb_keymap *map,struct xkb_state *state){
+    if(!map||!state){xkb_state_unref(state);xkb_keymap_unref(map);return 0;}
+    xkb_state_unref(h->keyState);xkb_keymap_unref(h->keymap);
+    h->keymap=map;h->keyState=state;x_key_reset(h);return 1;
+}
+static int x_keys(VoaHost *h){
+    int32_t device=xkb_x11_get_core_keyboard_device_id(h->conn);
+    if(device<0)return 0;
+    struct xkb_keymap *map=xkb_x11_keymap_new_from_device(h->keyContext,h->conn,device,XKB_KEYMAP_COMPILE_NO_FLAGS);
+    struct xkb_state *state=map?xkb_x11_state_new_from_device(map,h->conn,device):NULL;
+    if(!x_key_replace(h,map,state))return 0;
+    if(device!=h->keyDevice){
+        uint16_t events=XCB_XKB_EVENT_TYPE_NEW_KEYBOARD_NOTIFY|XCB_XKB_EVENT_TYPE_MAP_NOTIFY;
+        uint16_t parts=XCB_XKB_MAP_PART_KEY_TYPES|XCB_XKB_MAP_PART_KEY_SYMS|XCB_XKB_MAP_PART_MODIFIER_MAP|XCB_XKB_MAP_PART_EXPLICIT_COMPONENTS|XCB_XKB_MAP_PART_KEY_ACTIONS|XCB_XKB_MAP_PART_KEY_BEHAVIORS|XCB_XKB_MAP_PART_VIRTUAL_MODS|XCB_XKB_MAP_PART_VIRTUAL_MOD_MAP;
+        xcb_xkb_select_events_details_t details={0};
+        if(!checked(h->conn,xcb_xkb_select_events_aux_checked(h->conn,device,events,0,events,parts,parts,&details)))return 0;
+        h->keyDevice=device;
+    }
+    return 1;
+}
+static int x_key_init(VoaHost *h){
+    h->keyDevice=-1;
+    return x_key_context(h)&&xkb_x11_setup_xkb_extension(h->conn,XKB_X11_MIN_MAJOR_XKB_VERSION,XKB_X11_MIN_MINOR_XKB_VERSION,XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS,NULL,NULL,&h->keyEvent,NULL)&&x_keys(h);
 }
 static int x_key(uint32_t k){
+    const int scan=1<<30;
+    if(k>=XK_F1&&k<=XK_F12)return scan+58+(int)(k-XK_F1);
+    if(k>=XK_F13&&k<=XK_F24)return scan+104+(int)(k-XK_F13);
+    if(k>=XK_KP_1&&k<=XK_KP_9)return scan+89+(int)(k-XK_KP_1);
     switch(k){
-    case XK_Left:return 1073741904;case XK_Right:return 1073741903;
-    case XK_Up:return 1073741906;case XK_Down:return 1073741905;
-    case XK_Home:return 1073741898;case XK_End:return 1073741901;
-    case XK_Page_Up:return 1073741899;case XK_Page_Down:return 1073741902;
-    case XK_Delete:return 127;case XK_BackSpace:return 8;case XK_Tab:case XK_ISO_Left_Tab:return 9;
+    case XK_Left:case XK_KP_Left:return scan+80;case XK_Right:case XK_KP_Right:return scan+79;
+    case XK_Up:case XK_KP_Up:return scan+82;case XK_Down:case XK_KP_Down:return scan+81;
+    case XK_Home:case XK_KP_Home:return scan+74;case XK_End:case XK_KP_End:return scan+77;
+    case XK_Page_Up:case XK_KP_Page_Up:return scan+75;case XK_Page_Down:case XK_KP_Page_Down:return scan+78;
+    case XK_Insert:case XK_KP_Insert:return scan+73;case XK_Delete:case XK_KP_Delete:return 127;
+    case XK_BackSpace:return 8;case XK_Tab:case XK_ISO_Left_Tab:return 9;
     case XK_Return:case XK_KP_Enter:return 13;case XK_Escape:return 27;
-    default:if(k>=32&&k<127)return (int)(k>='A'&&k<='Z'?k+32:k);return 0;
+    case XK_Caps_Lock:return scan+57;case XK_Num_Lock:return scan+83;case XK_Scroll_Lock:return scan+71;
+    case XK_Print:return scan+70;case XK_Pause:return scan+72;
+    case XK_KP_0:return scan+98;case XK_KP_Decimal:return scan+99;
+    case XK_KP_Divide:return scan+84;case XK_KP_Multiply:return scan+85;case XK_KP_Subtract:return scan+86;case XK_KP_Add:return scan+87;
+    default:{
+        uint32_t ch=xkb_keysym_to_utf32(xkb_keysym_to_lower(k));
+        return ch>=32&&ch!=127?(int)ch:0;
+    }
     }
 }
+static int x_shortcut(VoaHost *h,xkb_keycode_t code,const char *name){
+    xkb_mod_index_t mod=xkb_keymap_mod_get_index(h->keymap,name);
+    return mod!=XKB_MOD_INVALID&&xkb_state_mod_index_is_active(h->keyState,mod,XKB_STATE_MODS_EFFECTIVE)>0&&xkb_state_mod_index_is_consumed(h->keyState,code,mod)==0;
+}
+static void x_commit(VoaHost *h,xkb_keycode_t code,int composed){
+    int n=composed?xkb_compose_state_get_utf8(h->compose,NULL,0):xkb_state_key_get_utf8(h->keyState,code,NULL,0);
+    if(n<=0)return;
+    // The transport's bounded text field is deliberately not silently truncated.
+    if(n>=32){h->failed=1;return;}
+    VoaHostInput e={0};e.kind=4;
+    if(composed)xkb_compose_state_get_utf8(h->compose,e.text,sizeof(e.text));
+    else xkb_state_key_get_utf8(h->keyState,code,e.text,sizeof(e.text));
+    if((unsigned char)e.text[0]<32||(unsigned char)e.text[0]==127)return;
+    enqueue(h,e);
+}
 static void x_keyboard(VoaHost *h,xcb_key_press_event_t *e){
-    if(!h->keys||e->detail<h->minKey||e->detail>h->maxKey||!h->keys->keysyms_per_keycode)return;
-    xcb_keysym_t *sym=xcb_get_keyboard_mapping_keysyms(h->keys)+(e->detail-h->minKey)*h->keys->keysyms_per_keycode;
-    int shift=(e->state&XCB_MOD_MASK_SHIFT)!=0;uint32_t base=sym[0],v=base;
-    if(shift&&h->keys->keysyms_per_keycode>1&&sym[1])v=sym[1];
-    if((e->state&XCB_MOD_MASK_LOCK)&&v>='a'&&v<='z')v-=32;
-    else if((e->state&XCB_MOD_MASK_LOCK)&&v>='A'&&v<='Z')v+=32;
-    int repeat=h->pressed[e->detail]||(h->lastRelease==e->detail&&h->releaseTime==e->time);
-    h->pressed[e->detail]=1;h->lastRelease=0;
-    key(h,x_key(base),shift,repeat);
-    if(!(e->state&(XCB_MOD_MASK_CONTROL|XCB_MOD_MASK_1))){
-        if(v<=0xff)unicode(h,v);
-        else if((v&0xff000000)==0x01000000)unicode(h,v&0xffffff);
+    if(!h->keyState)return;
+    xkb_keycode_t code=e->detail;
+    // XKB core protocol packs effective layout in bits 13-14 and real
+    // modifiers in bits 0-7. Using each event's snapshot keeps queued keys
+    // correct even when the current server state has already changed.
+    xkb_state_update_mask(h->keyState,e->state&0xff,0,0,0,0,(e->state>>13)&3);
+    xkb_keysym_t sym=xkb_state_key_get_one_sym(h->keyState,code);
+    int logical=x_key(sym);
+    if(logical>=32&&logical!=127&&logical<(1<<30)){
+        const xkb_keysym_t *base=NULL;
+        xkb_layout_index_t group=xkb_state_key_get_layout(h->keyState,code);
+        if(group!=XKB_LAYOUT_INVALID&&xkb_keymap_key_get_syms_by_level(h->keymap,code,group,0,&base)==1){
+            int baseKey=x_key(base[0]);if(baseKey>=32&&baseKey!=127&&baseKey<(1<<30))logical=baseKey;
+        }
     }
+    int shift=xkb_state_mod_name_is_active(h->keyState,XKB_MOD_NAME_SHIFT,XKB_STATE_MODS_EFFECTIVE)>0;
+    int repeat=h->pressed[code]||(h->lastRelease==code&&h->releaseTime==e->time);
+    h->pressed[code]=1;h->lastRelease=0;
+    if(x_shortcut(h,code,XKB_MOD_NAME_CTRL)||x_shortcut(h,code,"Mod1")||x_shortcut(h,code,"Mod4")){
+        xkb_compose_state_reset(h->compose);key(h,logical,shift,repeat);return;
+    }
+    xkb_compose_state_feed(h->compose,sym);
+    switch(xkb_compose_state_get_status(h->compose)){
+    case XKB_COMPOSE_COMPOSING:return;
+    case XKB_COMPOSE_COMPOSED:x_commit(h,code,1);xkb_compose_state_reset(h->compose);return;
+    case XKB_COMPOSE_CANCELLED:xkb_compose_state_reset(h->compose);return;
+    default:break;
+    }
+    key(h,logical,shift,repeat);
+    x_commit(h,code,0);
+}
+int voa_host_key_fixture(VoaHost *h,const char *layout,const char *variant,const char *options){
+    if(!h->fixture||!on_owner(h))return 0;
+    if(!h->keyContext&&!x_key_context(h))return 0;
+    struct xkb_rule_names names={.rules="evdev",.model="pc105",.layout=layout,.variant=variant,.options=options};
+    struct xkb_keymap *map=xkb_keymap_new_from_names(h->keyContext,&names,XKB_KEYMAP_COMPILE_NO_FLAGS);
+    return x_key_replace(h,map,map?xkb_state_new(map):NULL);
+}
+int voa_host_key_named(VoaHost *h,const char *name,unsigned state,int down,uint32_t time){
+    if(!h->fixture||!on_owner(h)||!h->keymap)return 0;
+    xkb_keycode_t code=xkb_keymap_key_by_name(h->keymap,name);
+    if(code==XKB_KEYCODE_INVALID||code>255)return 0;
+    if(down){
+        xcb_key_press_event_t e={.detail=(uint8_t)code,.state=(uint16_t)state,.time=time};
+        x_keyboard(h,&e);
+    }else{h->pressed[code]=0;h->lastRelease=code;h->releaseTime=time;}
+    return !h->failed;
 }
 VoaHost *voa_host_open(const char *title,int w,int height){
     VoaHost *h=calloc(1,sizeof(*h));if(!h)return NULL;
@@ -338,7 +476,7 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     xcb_screen_iterator_t s=xcb_setup_roots_iterator(xcb_get_setup(h->conn));
     for(int i=0;i<screen&&s.rem;i++)xcb_screen_next(&s);
     if(!s.rem)goto fail;
-    h->root=s.data->root;x_scale(h);x_keys(h);
+    h->root=s.data->root;x_scale(h);if(!x_key_init(h))goto fail;
     const xcb_query_extension_reply_t *randr=xcb_get_extension_data(h->conn,&xcb_randr_id);
     if(randr&&randr->present){
         xcb_randr_query_version_reply_t *v=xcb_randr_query_version_reply(h->conn,xcb_randr_query_version(h->conn,1,3),NULL);
@@ -368,7 +506,7 @@ fail:voa_host_close(h);return NULL;
 void voa_host_close(VoaHost *h){
     if(!h)return;
     if(h->conn){if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
-    free(h->keys);
+    x_key_close(h);
     for(int i=0;i<2;i++)if(h->pipefd[i]>=0)close(h->pipefd[i]);
     free(h->queue);free(h);
 }
@@ -439,6 +577,11 @@ int voa_host_pump(VoaHost *h){
         xcb_generic_event_t *ev=xcb_poll_for_event(h->conn);if(!ev)break;
         uint8_t type=ev->response_type&0x7f;
         if(h->randrEvent&&(type==h->randrEvent+XCB_RANDR_SCREEN_CHANGE_NOTIFY||type==h->randrEvent+XCB_RANDR_NOTIFY)){expose(h);free(ev);continue;}
+        if(h->keyEvent&&type==h->keyEvent){
+            uint8_t kind=((uint8_t*)ev)[1];
+            if((kind==XCB_XKB_NEW_KEYBOARD_NOTIFY||kind==XCB_XKB_MAP_NOTIFY)&&!x_keys(h))h->failed=1;
+            free(ev);if(h->failed)break;continue;
+        }
         switch(type){
         case XCB_EXPOSE:expose(h);break;
         case XCB_CONFIGURE_NOTIFY:{xcb_configure_notify_event_t *e=(void*)ev;size_changed(h,e->width,e->height);break;}
@@ -447,7 +590,7 @@ int voa_host_pump(VoaHost *h){
         case XCB_DESTROY_NOTIFY:h->closing=1;h->window=0;break;
         case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;break;}
         case XCB_PROPERTY_NOTIFY:{xcb_property_notify_event_t *e=(void*)ev;if(e->window==h->root&&e->atom==XCB_ATOM_RESOURCE_MANAGER){x_scale(h);expose(h);}break;}
-        case XCB_MAPPING_NOTIFY:x_keys(h);break;
+        case XCB_MAPPING_NOTIFY:if(!x_keys(h))h->failed=1;break;
         case XCB_MOTION_NOTIFY:{xcb_motion_notify_event_t *e=(void*)ev;input(h,6,e->event_x,e->event_y);break;}
         case XCB_BUTTON_PRESS:case XCB_BUTTON_RELEASE:{
             xcb_button_press_event_t *e=(void*)ev;int down=(ev->response_type&0x7f)==XCB_BUTTON_PRESS;
@@ -455,7 +598,7 @@ int voa_host_pump(VoaHost *h){
             else if(down&&(e->detail==4||e->detail==5))wheel(h,e->event_x,e->event_y,e->detail==4?-64:64);
             break;
         }
-        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){memset(h->pressed,0,sizeof(h->pressed));h->lastRelease=0;input(h,8,0,0);}break;}
+        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);input(h,8,0,0);}break;}
         case XCB_KEY_RELEASE:{xcb_key_release_event_t *e=(void*)ev;h->pressed[e->detail]=0;h->lastRelease=e->detail;h->releaseTime=e->time;break;}
         case XCB_KEY_PRESS:x_keyboard(h,(void*)ev);break;
         }
@@ -499,4 +642,18 @@ int voa_host_poll(VoaHost *h,int timeout,int latest,VoaHostInput *out){
     if(h->closing)return 1;
     if(h->woken){h->woken=0;return 9;}
     kind=dequeue(h,latest,out);return kind?kind:((h->budget||(h->dirty&&!h->suspended))?3:0);
+}
+
+// Test-only access to the same decoding primitives, not synthetic OS events.
+int voa_host_utf16_fixture(VoaHost *h,uint16_t unit){
+    if(!h->fixture||!on_owner(h))return 0;
+    utf16(h,unit);return !h->failed;
+}
+int voa_host_key_reset_fixture(VoaHost *h){
+    if(!h->fixture||!on_owner(h))return 0;
+    h->surrogate=0;
+#ifndef _WIN32
+    x_key_reset(h);
+#endif
+    input(h,8,0,0);return !h->failed;
 }

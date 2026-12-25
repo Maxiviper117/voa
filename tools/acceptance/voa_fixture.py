@@ -95,3 +95,43 @@ class WindowHost:
 
     def safe_stop(self):
         return int(self.report["SafeStop"])
+
+
+class NativeKeyboard:
+    def set_fixture(self, fixture: str):
+        if fixture != "xkb":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_KEYBOARD_REPORT"]) / "keyboard.json").read_text())
+
+    def portuguese(self):
+        return self.report["Portuguese"]
+
+    def acute(self):
+        return self.report["Acute"]
+
+    def caps(self):
+        return self.report["Caps"]
+
+    def focus_reset(self):
+        return self.report["FocusReset"]
+
+    def layout_reset(self):
+        return self.report["LayoutReset"]
+
+    def alt_gr(self):
+        return self.report["AltGr"]
+
+    def shortcut_text(self):
+        return self.report["ShortcutText"]
+
+    def shift_tab(self):
+        return self.report["ShiftTab"]
+
+    def keypad(self):
+        return self.report["Keypad"]
+
+    def repeat(self):
+        return self.report["Repeat"]
+
+    def group(self):
+        return self.report["Group"]
