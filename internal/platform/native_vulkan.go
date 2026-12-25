@@ -184,6 +184,11 @@ func openVulkanRenderer(title string, width, height int, policy Renderer) (*Wind
 	}
 	s, ok := h.gpuSurface()
 	if !ok {
+		if policy == Auto {
+			if cpu := h.cpuSurface(); cpu != nil {
+				return pairNativeHost(h, cpu, policy)
+			}
+		}
 		h.close()
 		runtime.UnlockOSThread()
 		return nil, nil, fmt.Errorf("native Vulkan handles unavailable")
@@ -211,6 +216,20 @@ func pairVulkanHost(h windowHost, s vulkan.Surface, policy Renderer) (*Window, *
 	}
 	w.vulkan, err = vulkan.Open(s)
 	if err != nil {
+		// The failed Vulkan probe has already released its own resources.
+		// Preserve the native drawable and owner thread, rather than recreate
+		// a window/connection just to qualify the CPU renderer.
+		if policy == Auto {
+			if provider, ok := h.(interface{ cpuSurface() cpuSurface }); ok {
+				if target := provider.cpuSurface(); target != nil {
+					win, atlas, fallback := pairNativeHost(h, target, policy)
+					if fallback == nil {
+						return win, atlas, nil
+					}
+					return nil, nil, fmt.Errorf("Vulkan startup: %v; CPU fallback: %w", err, fallback)
+				}
+			}
+		}
 		w.Close()
 		return nil, nil, err
 	}

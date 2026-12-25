@@ -5,6 +5,7 @@ package platform
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,4 +84,66 @@ func TestWaylandNativeCPUDesktop(t *testing.T) {
 		t.Fatal(st)
 	}
 	t.Log(h.Stats())
+}
+
+func TestWaylandAutomaticDesktop(t *testing.T) {
+	if os.Getenv("VOA_WAYLAND_DESKTOP") != "1" {
+		t.Skip("requires actual Wayland compositor")
+	}
+	t.Setenv("VOA_WINDOW_HOST", "")
+	t.Setenv("VOA_CPU_PRESENT", "auto")
+	for _, policy := range []Renderer{CPU, Auto} {
+		func() {
+			w, a, e := OpenRenderer("Voa automatic Wayland native host", 320, 240, policy)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer w.Close()
+			defer a.Close()
+			if w.HostBackend() != "wayland" || legacyTestResources(w, a) {
+				t.Fatal("native Wayland not selected", w.HostBackend())
+			}
+			root := scene.Box("bg-white p-4", scene.Text("Wayland automatic", "text-lg"))
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				st, e := a.Frame(root, true, "")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if !st.Deferred {
+					return
+				}
+				if e = PumpPresentationFixture(w); e != nil {
+					t.Fatal(e)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			t.Fatal("automatic Wayland frame never presented")
+		}()
+	}
+}
+
+func TestWaylandAutomaticUnavailable(t *testing.T) {
+	t.Setenv("VOA_WINDOW_HOST", "native")
+	t.Setenv("VOA_CPU_PRESENT", "auto")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "voa-absent")
+	t.Setenv("WAYLAND_SOCKET", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	for _, mode := range []string{"native", "auto", "wayland"} {
+		if mode == "auto" && legacySDL {
+			continue
+		}
+		t.Setenv("VOA_WINDOW_HOST", mode)
+		w, a, e := OpenRenderer("Unavailable Wayland", 320, 240, CPU)
+		if e == nil {
+			a.Close()
+			w.Close()
+			t.Fatalf("%s silently selected another host", mode)
+		}
+		if !strings.Contains(strings.ToLower(e.Error()), "wayland") {
+			t.Fatal(e)
+		}
+	}
 }

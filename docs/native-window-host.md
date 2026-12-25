@@ -21,16 +21,20 @@ SDL2 and SDL3 hosts remain explicit legacy comparison adapters.
 
 | Mode | Behavior |
 | --- | --- |
-| Unset, ordinary build | Native Win32/XCB host; own CPU rendering; qualified native Vulkan if compiled |
-| `VOA_WINDOW_HOST=native` | Native host required, no SDL fallback |
+| Unset, ordinary build | Win32/XCB, or native Wayland if compiled and detected; own CPU rendering; qualified native Vulkan if compiled |
+| `VOA_WINDOW_HOST=native` | Native host required, prefers Wayland on a detected session when compiled, X11 fallback if available, no SDL fallback |
+| `VOA_WINDOW_HOST=wayland` | Strict native Wayland (nativewayland build tag) |
+| `VOA_WINDOW_HOST=x11` | Strict native X11 on Linux |
 | `VOA_WINDOW_HOST=auto` | Native GPU/CPU selection; SDL fallback only when a legacy adapter is compiled |
 | `VOA_WINDOW_HOST=sdl` | Explicitly requires `legacysdl` or `sdl3gpu` |
 
 GPU policy requires a supported GPU backend and never silently selects CPU.
 An explicit SDL presenter requires a legacy build. Startup fallback in legacy
-comparison builds is transactional; native resources are destroyed before
-opening another host. A connection or presentation failure after startup is
-surfaced rather than silently rehosting.
+comparison builds is transactional; failed native resources are destroyed before
+opening another host. Vulkan qualification failure under Auto keeps an already
+owned native window for CPU rendering, including inherited Wayland sockets.
+GPU device loss can recover to CPU on the same host under Auto; connection
+failure is surfaced rather than silently rehosting.
 
 Desktop acceptance is still pending; ordinary unit tests may explicitly
 construct the native C host fixture and memory target, which never substitutes
@@ -57,11 +61,12 @@ for a real desktop at startup.
   contiguous motion can coalesce on a latest-motion read. A capacity or
   connection failure surfaces as an error, not a lost key or release.
   Shutdown serializes producer wake posts with host destruction.
-- Input support is the minimum needed to exercise a window: pointer,
-  wheel, focus loss, navigation keys, basic mapped text and repeat. Native
-  XKB layout groups/dead keys, full IME/composition, clipboard, accessibility,
-  touch and platform cursor semantics are subsequent slices. X11 is not
-  Wayland; Android and macOS need their own host adapters.
+- Win32/XCB native keyboard, pointer, clipboard, receive-only drag/drop and
+  committed IME bridge use the same actor input contract. The native
+  [Wayland host](native-wayland.md) adds XKB/Compose, touch, data-device
+  exchange, text-input-v3 and client-side window chrome. Native accessibility,
+  drag initiation and full physical desktop acceptance remain separate work;
+  Android and macOS need their own host adapters.
 
 Native APIs: [Win32 window messages](https://learn.microsoft.com/en-us/windows/win32/winmsg/windows),
 [WM_PAINT](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-paint),

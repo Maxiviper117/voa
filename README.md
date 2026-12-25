@@ -142,14 +142,14 @@ go vet ./...
 On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
-sudo apt install build-essential libvulkan-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
-go run -tags nativevulkan ./cmd/kitchen
-go run -tags nativevulkan ./cmd/behaviorlab
+sudo apt install build-essential libvulkan-dev libwayland-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
+go run -tags nativewayland,nativevulkan ./cmd/kitchen
+go run -tags nativewayland,nativevulkan ./cmd/behaviorlab
 # Actual native desktop capture
-go run -tags nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
+go run -tags nativewayland,nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
-The first opt-in [native Wayland CPU host](docs/native-wayland.md) is available with `libwayland-dev` and `make run-studio BACKEND=wayland` on a Wayland desktop. Windowing, framebuffer presentation, mouse/touch, XKB keyboard input, data-device clipboard and receive-only native drop are implemented; compositor IME and full protocol parity remain separate work. Enable native Vulkan on Wayland with `BACKEND=wayland-gpu`.
+The default Linux make build includes native Wayland and X11 with qualified Vulkan / Voa CPU selection. A Wayland session prefers the [native Wayland host](docs/native-wayland.md), including text-input-v3 and client-side decorations. Use `BACKEND=wayland` for explicit Wayland CPU, `BACKEND=wayland-gpu` for explicit Wayland with Vulkan available, or `BACKEND=x11` for a strict X11 build. Real compositor/physical device acceptance remains separate from the native fixtures.
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
 
@@ -361,11 +361,14 @@ dependencies, build instructions, and documented correctness limitations.
 ### Native window host (default)
 
 Voa can run its own CPU renderer and native framebuffer presentation with a
-Win32 or X11 window that Voa creates and owns, with no SDL initialization.
-Set `VOA_WINDOW_HOST=native` to require native window ownership. With the
-`nativevulkan` tag, Auto first selects qualified native Vulkan; otherwise native
-mode uses CPU (explicit GPU fails). `VOA_WINDOW_HOST=auto` probes the native
-host and permits existing SDL fallback on startup failure. An untagged or `nativevulkan` build has no SDL fallback. In explicit legacy builds, the SDL host is available and can be selected for comparisons.
+Win32, X11, or Wayland window that Voa creates and owns, with no SDL initialization.
+Set `VOA_WINDOW_HOST=native` to require native window ownership. On Linux with
+`nativewayland` compiled, native/auto mode prefers an advertised Wayland session
+and can fall back to X11 if DISPLAY is set. Explicit `wayland` and `x11` require
+that host; `x11` is Linux-only. With the `nativevulkan` tag, Auto first selects
+qualified native Vulkan on the selected native host and can fall back to its own
+CPU renderer without recreating the window; explicit GPU fails if unavailable.
+`VOA_WINDOW_HOST=auto` permits SDL fallback only in explicit legacy builds. An untagged or `nativevulkan` build has no SDL fallback. In explicit legacy builds, the SDL host is available and can be selected for comparisons.
 See [native window host](docs/native-window-host.md) for coverage and limits.
 
 ### Native Vulkan backend (opt-in build)
@@ -390,7 +393,7 @@ go build -tags nativevulkan ./cmd/...
 Omit `nativevulkan` for an ordinary CPU-only native build (`go build ./cmd/...`). With the Vulkan tag Auto tries
 qualified Vulkan hardware and falls back to native CPU (not SDL); an explicit
 GPU request never silently falls back. Vulkan is loaded from the installed
-graphics runtime on demand. The native build accepts Win32 and XCB hosts.
+graphics runtime on demand. The native build accepts Win32 and XCB hosts; the Linux make distribution also includes native Wayland.
 Use `make BACKEND=sdl2`, `windows/build.ps1 -SDL2Legacy` or `BACKEND=sdl3gpu`
 only for legacy comparative paths; for direct Go commands use `-tags legacysdl` or `-tags sdl3gpu`. The earlier `nativeonly` tag remains a compatibility alias. Legacy packages are kept in separate
 directories and never mixed into the native runtime manifest.

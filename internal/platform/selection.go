@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"os"
+	"runtime"
 	"runtime/cgo"
 	"slices"
 	"strings"
@@ -87,6 +88,13 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 		}
 		return openWaylandRenderer(title, width, height, policy)
 	}
+	forceX11 := mode == "x11"
+	if forceX11 {
+		if runtime.GOOS != "linux" {
+			return nil, nil, fmt.Errorf("X11 is a Linux-only window host")
+		}
+		mode = "native"
+	}
 	if mode == "" && !legacySDL {
 		mode = "native"
 	}
@@ -99,6 +107,40 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 	if mode != "" && mode != "auto" && mode != "native" && mode != "sdl" {
 		return nil, nil, fmt.Errorf("invalid VOA_WINDOW_HOST %q", mode)
 	}
+	if mode == "native" && presentMode == "sdl" {
+		return nil, nil, fmt.Errorf("native window host requires native CPU presentation")
+	}
+	if !forceX11 && preferWayland(mode, presentMode, waylandCompiled(), os.Getenv("WAYLAND_DISPLAY"), os.Getenv("WAYLAND_SOCKET"), os.Getenv("XDG_SESSION_TYPE")) {
+		w, a, err := openWaylandRenderer(title, width, height, policy)
+		if err == nil {
+			return w, a, nil
+		}
+		if !waylandFallback(mode, legacySDL, policy, os.Getenv("DISPLAY")) {
+			return nil, nil, fmt.Errorf("native Wayland startup: %w", err)
+		}
+		// A failed native Wayland owner is fully disposed. Only a detected
+		// X11 display (or explicit legacy Auto) permits another host probe.
+		w, a, fallback := openRendererMode(title, width, height, policy, mode, presentMode)
+		if fallback != nil {
+			return nil, nil, errors.Join(fmt.Errorf("native Wayland startup: %w", err), fallback)
+		}
+		return w, a, nil
+	}
+	return openRendererMode(title, width, height, policy, mode, presentMode)
+}
+
+func preferWayland(mode, present string, compiled bool, display, socket, session string) bool {
+	if !compiled || present == "sdl" || (mode != "native" && mode != "auto") {
+		return false
+	}
+	return display != "" || socket != "" || strings.EqualFold(strings.TrimSpace(session), "wayland")
+}
+
+func waylandFallback(mode string, legacy bool, policy Renderer, xDisplay string) bool {
+	return (mode == "native" || mode == "auto") && (xDisplay != "" || mode == "auto" && legacy && policy != GPU)
+}
+
+func openRendererMode(title string, width, height int, policy Renderer, mode, presentMode string) (*Window, *AtlasRenderer, error) {
 	if (mode == "native" || mode == "auto") && policy != CPU && vulkan.Compiled() {
 		if w, a, e := openVulkanRenderer(title, width, height, policy); e == nil {
 			return w, a, nil

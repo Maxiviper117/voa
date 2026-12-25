@@ -501,3 +501,23 @@ class WaylandDecoration:
     def commits(self): return int(self.report["Commits"])
     def releases(self): return int(self.report["Releases"])
     def actions(self): return int(self.report["Actions"])
+
+
+class NativeHostPreference:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_HOST_PREFERENCE_REPORT"]) / "preference.json").read_text())
+
+    def session(self): return int(self.report["Session"])
+    def display(self): return int(self.report["Display"])
+    def inherited_socket(self): return int(self.report["InheritedSocket"])
+    def explicit_x11(self): return int(self.report["ExplicitX11"])
+    def no_wayland_build(self): return int(self.report["NoWaylandBuild"])
+    def legacy_sdl(self): return int(self.report["LegacySDL"])
+    def empty_hints(self): return int(self.report["EmptyHints"])
+    def native_x11_fallback(self): return int(self.report["NativeX11Fallback"])
+    def legacy_auto_fallback(self): return int(self.report["LegacyAutoFallback"])
+    def no_gpu_to_cpu(self): return int(self.report["NoGPUToCPU"])
+    def strict_native(self): return int(self.report["StrictNative"])
+    def priority_native(self): return int(self.report["PriorityNative"])
