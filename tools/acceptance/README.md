@@ -73,3 +73,7 @@ only the initial framebuffer byte count. This is not compositor acceptance.
 `python tools/acceptance/run.py WaylandBuffers` exercises 16 native C
 slot/configure/scale/release checks, plus the exact negative control. Compile
 with the Wayland SDK; the memory fixture is separate from a real compositor.
+
+`python tools/acceptance/run.py WaylandSeat` measures 17 native FIFO, pointer,
+XKB composition, repeat and cursor admission properties with an explicit
+protocol-equivalent fixture; the negative control rejects its pointer count.

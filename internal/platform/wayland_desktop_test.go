@@ -31,6 +31,9 @@ func TestWaylandNativeCPUDesktop(t *testing.T) {
 	if w.HostBackend() != "wayland" || !a.OwnCPU() || legacyTestResources(w, a) {
 		t.Fatal("did not open native Wayland CPU")
 	}
+	if e, err := w.InjectControl(ControlInput{Kind: 4, Text: "ação"}); err != nil || e.Text != "ação" {
+		t.Fatalf("native Wayland queue roundtrip: %+v %v", e, err)
+	}
 	text := scene.Text("Wayland", "text-lg")
 	root := scene.Box("bg-white p-4", text)
 	draw := func() AtlasStats {

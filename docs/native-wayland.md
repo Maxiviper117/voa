@@ -1,4 +1,4 @@
-# Native Wayland CPU window host (first opt-in slice)
+# Native Wayland CPU window and seat host (opt-in)
 
 Wayland is a native Linux display protocol, not a renderer. Voa owns its
 application, window connection, XDG shell surface, retained CPU raster and
@@ -49,17 +49,40 @@ through SDL/XWayland. Ordinary native Win32/XCB builds remain unchanged.
 - XDG close and suspended state propagate to the Voa owner. Request
   server-side decoration where supported.
 
-This slice does not yet implement native seat input, client-side decorations,
-keyboard repeat/compose, system cursor shapes, text-input/IME, clipboard,
-drag/drop, accessibility or Vulkan Wayland WSI. Those require separate
-protocol integrations and tests. Unsupported IME/drop features fail closed;
-do not use this window-only slice for production interactive applications.
+## Native seat input
+
+- Bind the first Wayland seat and respond to changing pointer, touch and
+  keyboard capabilities. One ordered native FIFO with bounded growth; only
+  adjacent motion of the same contact may be sampled together.
+- Mouse implicit grabs and touchscreen contacts use the shared primary-contact
+  dispatch contract. Focus/capability loss cancels active contacts; late
+  release cannot activate a control. Vertical high-resolution wheel events
+  prefer value120 over discrete and continuous values, avoiding double counts.
+- Import the compositor's XKB keymap through its bounded fd, apply depressed,
+  latched and locked modifiers and layout group, use Compose/dead keys and
+  UTF-8 commits. Unconsumed Ctrl/Alt/Super shortcuts do not emit text. Repeat
+  uses compositor rate/delay and one monotonic deadline; release and focus loss
+  cancel it, and a late wake skips missed periods rather than bursting.
+- Cursor theme shapes use the pointer-enter serial, current scale and a native
+  cursor surface. A static fallback image is used; animation remains separate.
+
+Client-side decorations, multiple independent seats, pen tablets,
+compositor text-input/IME, clipboard, native drag/drop, accessibility and
+Vulkan Wayland WSI require separate protocol integrations and tests. Direct
+XKB text works with focused editors, but does not claim native IME support.
+Native drop regions fail closed; clipboard requests explicitly fail until
+the data-device slice. Physical input and cursor display remain unverified
+in the restricted cloud; this is not yet full production platform parity.
 
 ## Verification
 
 ```sh
 go test -tags nativewayland ./internal/platform/wayland -run TestWaylandBufferContract -v
 bash model/verify-wayland-buffers.sh
+bash model/verify-wayland-seat.sh
+go test -tags nativewayland ./internal/platform/wayland -run TestWaylandSeatContract -v
+python tools/acceptance/run.py WaylandSeat
+python tools/acceptance/run.py WaylandSeat --negative-control
 python tools/acceptance/run.py WaylandBuffers
 python tools/acceptance/run.py WaylandBuffers --negative-control
 # With an actual Wayland compositor (including a CI Weston headless backend):

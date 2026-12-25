@@ -13,12 +13,10 @@ import (
 	"github.com/Maxiviper117/voa/internal/threadid"
 )
 
-// This first native Wayland adapter owns the window/presenter. Input protocol
-// support is deliberately fail-closed until its dedicated slices land.
+// Native Wayland owns XDG shell, framebuffer transport, and seat input.
 type waylandWindowHost struct {
 	h              *wayland.Host
 	owner          uint64
-	input          []ControlInput
 	requestedClose bool
 }
 
@@ -60,18 +58,7 @@ func (h *waylandWindowHost) poll(timeout int, latest bool) (ControlInput, error)
 		if h.h.TakeWake() {
 			return ControlInput{Kind: 9}, true
 		}
-		if len(h.input) > 0 {
-			e := h.input[0]
-			n := 1
-			if latest && e.Kind == 6 {
-				for n < len(h.input) && h.input[n].Kind == 6 && h.input[n].PointerID == e.PointerID && h.input[n].PointerType == e.PointerType {
-					e = h.input[n]
-					n++
-				}
-			}
-			copy(h.input, h.input[n:])
-			clear(h.input[len(h.input)-n:])
-			h.input = h.input[:len(h.input)-n]
+		if e, ok := h.h.NextInput(latest); ok {
 			return e, true
 		}
 		if h.changed(false) && !h.suspended() {
@@ -102,12 +89,15 @@ func (h *waylandWindowHost) expose() bool {
 	return uint64(threadid.Current()) == h.owner && h.h.Expose()
 }
 func (h *waylandWindowHost) wake() bool                            { return h.h.Wake() }
-func (h *waylandWindowHost) setCursor(c Cursor) bool               { return c == CursorDefault }
+func (h *waylandWindowHost) setCursor(c Cursor) bool               { return h.h.Cursor(int(c)) }
 func (h *waylandWindowHost) clipboard(scene.ClipboardRequest) bool { return false }
 func (h *waylandWindowHost) dropZones(z []scene.DropZone) bool     { return len(z) == 0 }
 func (h *waylandWindowHost) dropAck(uint64, bool) bool             { return false }
-func (h *waylandWindowHost) imeFocus(f scene.IMEFocus) bool        { return f.Generation == 0 }
-func (h *waylandWindowHost) imeReady()                             {}
+
+// Direct XKB text works for a focused input. Wayland text-input protocol
+// negotiation is a separate slice; no native IME session is claimed.
+func (h *waylandWindowHost) imeFocus(scene.IMEFocus) bool { return true }
+func (h *waylandWindowHost) imeReady()                    {}
 func (h *waylandWindowHost) inject(e ControlInput) bool {
 	if uint64(threadid.Current()) != h.owner || h.closing() {
 		return false
@@ -116,13 +106,9 @@ func (h *waylandWindowHost) inject(e ControlInput) bool {
 		h.requestedClose = true
 		return true
 	}
-	if len(h.input) >= 65536 {
-		return false
-	}
-	h.input = append(h.input, e)
-	return true
+	return h.h.Inject(e)
 }
-func (h *waylandWindowHost) close() { h.h.Close(); h.input = nil }
+func (h *waylandWindowHost) close() { h.h.Close() }
 
 type waylandCPUSurface struct {
 	host   *waylandWindowHost

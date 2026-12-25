@@ -5,7 +5,7 @@
 package wayland
 
 /*
-#cgo LDFLAGS: -lwayland-client -pthread
+#cgo LDFLAGS: -lwayland-client -lwayland-cursor -lxkbcommon -pthread
 #include <stdlib.h>
 #include "host.h"
 */
@@ -14,7 +14,11 @@ import "C"
 import (
 	"fmt"
 	"image"
+	"strings"
+	"unicode/utf8"
 	"unsafe"
+
+	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 // Host owns a Wayland connection and surface. All methods except Wake are
@@ -165,3 +169,60 @@ func (h *Host) Stats() Stats {
 func (h *Host) readSlot(i int, out []uint32, w, height int) bool {
 	return len(out) == w*height && len(out) > 0 && C.voa_wl_fixture_read_slot(h.h, C.int(i), (*C.uint32_t)(unsafe.Pointer(&out[0])), C.int(w), C.int(height)) != 0
 }
+
+// NextInput consumes the ordered native seat queue. Only adjacent absolute
+// motion events for the same contact may be sampled together.
+func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
+	var e C.VoaWLInput
+	if h.h == nil || C.voa_wl_input_next(h.h, flag(latest), &e) == 0 {
+		return scene.ControlInput{}, false
+	}
+	text := C.GoString(&e.text[0])
+	if e.payload != nil {
+		text = C.GoStringN(e.payload, C.int(e.payload_size))
+		C.free(unsafe.Pointer(e.payload))
+	}
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return scene.ControlInput{Kind: 3}, true
+	}
+	return scene.ControlInput{Kind: int(e.kind), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Ctrl: e.ctrl != 0, ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Text: text}, true
+}
+
+// Inject enqueues an explicitly supplied fixture/control event in the same
+// ordered queue as compositor input.
+func (h *Host) Inject(e scene.ControlInput) bool {
+	if h.h == nil || e.Kind <= 0 || e.Kind == 9 || e.Drop != nil || len(e.Text) > scene.MaxClipboardBytes || !utf8.ValidString(e.Text) || strings.ContainsRune(e.Text, 0) {
+		return false
+	}
+	in := C.VoaWLInput{kind: C.int(e.Kind), key: C.int(e.Key), shift: flag(e.Shift), repeat: flag(e.Repeat), ctrl: flag(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: flag(e.ClipboardOK), ime_generation: C.uint64_t(e.IMEGeneration), ime_serial: C.uint64_t(e.IMESerial), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: flag(e.Primary), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
+	return C.voa_wl_input_inject(h.h, in, (*C.char)(unsafe.Pointer(unsafe.StringData(e.Text))), C.size_t(len(e.Text))) != 0
+}
+
+// Cursor selects a system cursor theme shape using the current pointer-enter serial.
+func (h *Host) Cursor(shape int) bool { return h.h != nil && C.voa_wl_cursor(h.h, C.int(shape)) != 0 }
+func (h *Host) fixtureLayout(layout, variant string) bool {
+	l, v := C.CString(layout), C.CString(variant)
+	defer C.free(unsafe.Pointer(l))
+	defer C.free(unsafe.Pointer(v))
+	return C.voa_wl_fixture_layout(h.h, l, v) != 0
+}
+func (h *Host) fixtureMods(shift, ctrl, altgr bool, group int) bool {
+	return C.voa_wl_fixture_mods(h.h, flag(shift), flag(ctrl), flag(altgr), C.int(group)) != 0
+}
+func (h *Host) fixtureKey(name string, down bool, at int64) bool {
+	n := C.CString(name)
+	defer C.free(unsafe.Pointer(n))
+	return C.voa_wl_fixture_key(h.h, n, flag(down), C.int64_t(at)) != 0
+}
+func (h *Host) fixturePointer(kind, typ int, id uint64, x, y float64) bool {
+	return C.voa_wl_fixture_input_pointer(h.h, C.int(kind), C.int(typ), C.uint64_t(id), C.double(x), C.double(y)) != 0
+}
+func (h *Host) fixtureRepeat(rate, delay int) {
+	C.voa_wl_fixture_repeat(h.h, C.int(rate), C.int(delay))
+}
+func (h *Host) fixtureTick(at int64) { C.voa_wl_fixture_tick(h.h, C.int64_t(at)) }
+func (h *Host) fixtureWheel(x, y, axis float64, discrete, value120 int32) bool {
+	return C.voa_wl_fixture_wheel(h.h, C.double(x), C.double(y), C.double(axis), C.int32_t(discrete), C.int32_t(value120)) != 0
+}
+
+func (h *Host) fixtureTouchCancel() { C.voa_wl_fixture_touch_cancel(h.h) }
