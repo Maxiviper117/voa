@@ -48,10 +48,11 @@ func (h *nativeWindowHost) imeFixture(op int, value string) bool {
 func (a *AtlasRenderer) IMECaret(n *Node) Rect {
 	b, s := n.Bounds, n.Style
 	f := a.w.Metrics().Scale
-	run, err := a.shape(fontKeyFor(s), n.Label)
+	display := n.TextPresentation()
+	run, err := a.shape(fontKeyFor(s), display.Text)
 	if err != nil {
 		return Rect{}
 	}
-	cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.Caret)+f)
+	cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), display.Text, run, display.CandidateCaret)+f)
 	return Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}
 }

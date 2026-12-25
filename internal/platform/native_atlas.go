@@ -475,19 +475,28 @@ func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
 		a.fill(b, s.Radius, s.BG)
 	}
 	if n.Kind == "input" && n.Caret >= 0 {
-		run, err := a.shape(fontKeyFor(s), n.Label)
+		display := n.TextPresentation()
+		run, err := a.shape(fontKeyFor(s), display.Text)
 		if err == nil {
 			f := a.w.Metrics().Scale
-			if n.SelectionStart < n.SelectionEnd {
-				// Use shaped caret geometry so fractional text placement agrees with drawing.
-				x1 := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.SelectionStart))
-				x2 := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.SelectionEnd))
+			caretX := func(i int) float64 {
+				return max(b.X, min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), display.Text, run, i)))
+			}
+			if display.SelectionStart < display.SelectionEnd {
+				x1, x2 := caretX(display.SelectionStart), caretX(display.SelectionEnd)
 				a.fill(Rect{X: min(x1, x2), Y: b.Y + 5*f, W: max(0, max(x1, x2)-min(x1, x2)), H: max(0, b.H-10*f)}, 0, namedColor("indigo-200"))
 			}
-			cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.Caret)+f)
-			a.fill(Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
+			if display.PreeditStart < display.PreeditEnd {
+				x1, x2 := caretX(display.PreeditStart), caretX(display.PreeditEnd)
+				a.fill(Rect{X: min(x1, x2), Y: b.Y + b.H - 5*f, W: max(0, max(x1, x2)-min(x1, x2)), H: f}, 0, namedColor("indigo-600"))
+			}
+			if display.Caret >= 0 {
+				cx := caretX(display.Caret) + f
+				a.fill(Rect{X: min(b.X+b.W-3*f, cx), Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
+			}
 		}
 	}
+
 }
 func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 	if e.w <= 0 || e.h <= 0 {
@@ -533,9 +542,9 @@ func (a *AtlasRenderer) contents(n *Node) error {
 			}
 			a.quad(e, b.X+(b.W-float64(size))/2, b.Y+(b.H-float64(size))/2, s.FG, paintClip)
 		}
-	} else if n.Kind != "box" && n.Label != "" {
+	} else if label := n.DisplayLabel(); n.Kind != "box" && label != "" {
 		k := fontKeyFor(s)
-		run, err := a.shape(k, n.Label)
+		run, err := a.shape(k, label)
 		if err != nil {
 			return err
 		}
@@ -563,9 +572,9 @@ func (a *AtlasRenderer) contents(n *Node) error {
 	return nil
 }
 func (a *AtlasRenderer) measure(n *Node) error {
-	if n.Kind != "box" && n.Kind != "icon" && n.Label != "" {
+	if label := n.DisplayLabel(); n.Kind != "box" && n.Kind != "icon" && label != "" {
 		s := n.Style
-		run, err := a.shape(fontKeyFor(s), n.Label)
+		run, err := a.shape(fontKeyFor(s), label)
 		if err != nil {
 			return err
 		}

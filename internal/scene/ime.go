@@ -9,4 +9,5 @@ const IMECommitKind = 14
 type IMEFocus struct {
 	Session, Generation uint64
 	Caret               Rect
+	Surrounding         *IMESurrounding
 }
