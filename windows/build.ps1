@@ -2,6 +2,7 @@ param(
     [string]$MSYS2 = 'C:\msys64',
     [string]$Demos = 'kitchen behaviorlab studio workspace saas tasks unified',
     [switch]$SDL3GPU,
+    [switch]$SDL2Legacy,
     [string]$Blend2DPrefix = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -15,10 +16,18 @@ $root = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $root 'dist\windows-deps'
 # Keep previous SDK contents out of discovery when dependencies change.
 $sdk = Join-Path $cache (Get-FileHash "$PSScriptRoot\packages.sha256").Hash.Substring(0, 12)
+$nativeOnly = !$SDL2Legacy -and !$SDL3GPU
+if ($SDL2Legacy -and $SDL3GPU) { throw 'Choose one legacy SDL backend' }
 $distribution = 'dist/windows'
 $buildFlags = @()
+if ($nativeOnly) {
+    $distribution = 'dist/windows-native'
+    $sdk += '-native'
+    $buildFlags += '-tags=nativeonly,nativevulkan'
+}
 if ($Blend2DPrefix -and !$SDL3GPU) { throw 'Blend2D requires -SDL3GPU' }
 $archives = Get-Content "$PSScriptRoot\packages.sha256"
+if ($nativeOnly) { $archives = @($archives -notmatch '-SDL2-') }
 if ($SDL3GPU) {
     $distribution = 'dist/windows-sdl3gpu'
     if ($Blend2DPrefix) {
@@ -37,6 +46,7 @@ $env:CC = 'gcc'
 $env:GOOS = 'windows'
 $env:GOARCH = 'amd64'
 $env:CGO_ENABLED = '1'
+if ($nativeOnly -and !(Test-Path "$MSYS2\ucrt64\include\vulkan\vulkan.h")) { throw 'Install mingw-w64-ucrt-x86_64-vulkan-headers for the native GPU build' }
 
 # Extract the native SDK and runtime files. Leave pacman's
 # installed packages alone, even when its repository has moved on.
@@ -96,6 +106,7 @@ $env:Path = "$root\$distribution\bin;$env:Path"
 Push-Location $root
 try {
     $runtime = Import-Csv "$PSScriptRoot\runtime.csv"
+    if ($nativeOnly) { $runtime = @($runtime | Where-Object File -ne 'SDL2.dll') }
     if ($SDL3GPU) {
         $runtime = @($runtime | Where-Object File -ne 'SDL2.dll') + @(Import-Csv "$PSScriptRoot\sdl3-runtime.csv")
     }
@@ -131,6 +142,9 @@ try {
     $imports = & "$toolchain\objdump.exe" -p $binaries.FullName | Select-String 'DLL Name:'
     if ($LASTEXITCODE -or !$imports) { throw 'Failed to inspect packaged binaries' }
     if ($imports -match 'jbig' -or $dlls.Name -match 'jbig') { throw 'Unexpected JBIG dependency' }
+    if ($nativeOnly -and ($imports -match 'SDL[23]\.dll' -or $dlls.Name -match 'SDL[23]\.dll')) {
+        throw 'Native-only binaries must neither import nor package SDL'
+    }
     if ($SDL3GPU -and ($imports -match 'SDL2\.dll' -or !($imports -match 'SDL3\.dll'))) {
         throw 'GPU executables must import SDL3 without SDL2'
     }

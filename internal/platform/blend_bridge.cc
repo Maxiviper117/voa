@@ -1,4 +1,4 @@
-//go:build blend2d && sdl3gpu
+//go:build !nativeonly && (blend2d && sdl3gpu)
 
 #include "blend_bridge.h"
 #include <blend2d/blend2d.h>

@@ -48,10 +48,7 @@ func (a *AtlasRenderer) beginGeometry() error {
 	if a.blend.enabled() {
 		return a.blend.begin()
 	}
-	if C.voa_SetRenderDrawBlendMode(a.w.r, 1) != 0 || C.voa_RenderClear(a.w.r) != 0 {
-		return sdlError("clear")
-	}
-	return nil
+	return a.beginLegacyGeometry()
 }
 func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indices []C.int) error {
 	if a.w.vulkan != nil {
@@ -63,14 +60,7 @@ func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indi
 	if a.blend.enabled() {
 		return a.blend.draw(textured, vertices, indices)
 	}
-	var texture *C.SDL_Texture
-	if textured {
-		texture = a.tex
-	}
-	if C.voa_RenderGeometry(a.w.r, texture, &vertices[0], C.int(len(vertices)), &indices[0], C.int(len(indices))) != 0 {
-		return sdlError("geometry")
-	}
-	return nil
+	return a.drawLegacyGeometry(textured, vertices, indices)
 }
 func (a *AtlasRenderer) finishGeometry(st *AtlasStats) error {
 	if a.w.vulkan != nil {

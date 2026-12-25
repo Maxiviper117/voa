@@ -86,18 +86,18 @@ type AtlasRenderer struct {
 	solidRanges, texturedRanges               map[*Node]vertexSpan
 	motionSolid, motionText                   []C.GPUVertex
 	w                                         *Window
-	tex                                       *C.SDL_Texture
-	entries                                   map[atlasKey]atlasEntry
-	fonts                                     map[fontKey]*C.cairo_scaled_font_t
-	runs                                      map[fontRunKey]glyphRun
-	complexText                               complexTextShaper
-	x, y, row                                 int
-	ready                                     bool
-	solid, textured                           []C.GPUVertex
-	solidIndices, texturedIndices             []C.int
-	lastText                                  []C.GPUVertex
-	lastIndices                               []C.int
-	stats                                     AtlasStats
+	legacyAtlas
+	entries                       map[atlasKey]atlasEntry
+	fonts                         map[fontKey]*C.cairo_scaled_font_t
+	runs                          map[fontRunKey]glyphRun
+	complexText                   complexTextShaper
+	x, y, row                     int
+	ready                         bool
+	solid, textured               []C.GPUVertex
+	solidIndices, texturedIndices []C.int
+	lastText                      []C.GPUVertex
+	lastIndices                   []C.int
+	stats                         AtlasStats
 }
 
 // NewAtlasRenderer creates a renderer bound to the window's graphics resources.
@@ -108,15 +108,15 @@ func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 		return a, nil
 	}
 	if w.cpuPresent != nil {
+		if w.host != nil {
+			if e := a.UseOwnCPU(); e != nil {
+				return nil, e
+			}
+		}
 		return a, nil
 	}
-	a.tex = C.SDL_CreateTexture(w.r, pixelFormat, 1, atlasSize, atlasSize)
-	if a.tex == nil {
-		return nil, sdlError("create atlas")
-	}
-	if C.voa_SetTextureBlendMode(a.tex, 1) != 0 {
-		C.SDL_DestroyTexture(a.tex)
-		return nil, sdlError("atlas blending")
+	if err := a.initLegacyAtlas(); err != nil {
+		return nil, err
 	}
 	return a, nil
 }
@@ -132,9 +132,7 @@ func (a *AtlasRenderer) Close() {
 	for _, f := range a.fonts {
 		C.cairo_scaled_font_destroy(f)
 	}
-	if a.tex != nil {
-		C.SDL_DestroyTexture(a.tex)
-	}
+	a.closeLegacyAtlas()
 }
 
 // AdaptiveCPU reports whether the renderer uses a retained CPU compositor.
@@ -267,7 +265,6 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 		return atlasEntry{}, fmt.Errorf("atlas full; no unsafe eviction")
 	}
 	e.x, e.y = a.x, a.y
-	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
 	if a.w.vulkan != nil {
 		pixels := unsafe.Slice(m.pixels, e.w*e.h)
 		for y := 0; y < e.h; y++ {
@@ -285,8 +282,8 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 		}
 		a.stats.CPUAtlasBytes += e.w * e.h
 	} else {
-		if C.voa_UpdateTexture(a.tex, unsafe.Pointer(&rect), unsafe.Pointer(m.pixels), C.int(e.w*4)) != 0 {
-			return e, sdlError("atlas upload")
+		if err := a.uploadLegacyAtlas(e, unsafe.Pointer(m.pixels)); err != nil {
+			return e, err
 		}
 		a.stats.UploadBytes += e.w * e.h * 4
 	}
@@ -702,25 +699,9 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		a.stats.Submit = time.Since(t)
 		return a.stats, nil
 	}
-	if shot != "" {
-		surf := C.cairo_image_surface_create(0, C.int(a.w.Width), C.int(a.w.Height))
-		defer C.cairo_surface_destroy(surf)
-		C.cairo_surface_flush(surf)
-		if C.voa_read_frame(a.w.r, C.int(a.w.Width), C.int(a.w.Height), pixelFormat, unsafe.Pointer(C.cairo_image_surface_get_data(surf)), C.cairo_image_surface_get_stride(surf)) != 0 {
-			return a.stats, sdlError("read geometry")
-		}
-		C.cairo_surface_mark_dirty(surf)
-		p := C.CString(shot)
-		defer C.free(unsafe.Pointer(p))
-		if C.cairo_surface_write_to_png(surf, p) != 0 {
-			return a.stats, fmt.Errorf("capture failed")
-		}
+	if err := a.presentLegacy(shot, &a.stats); err != nil {
+		return a.stats, err
 	}
-	presentStart := time.Now()
-	if C.voa_present(a.w.r) != 0 {
-		return a.stats, sdlError("present")
-	}
-	a.stats.Present = time.Since(presentStart)
 	a.stats.Submit = time.Since(t)
 	return a.stats, nil
 }

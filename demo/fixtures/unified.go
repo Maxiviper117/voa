@@ -336,7 +336,11 @@ func RunUnified() {
 	must(e)
 	name, device := w.Backend()
 	if atlas.OwnCPU() {
-		name, device = "voa-cpu", "Voa raster / SDL software presentation"
+		if w.HostBackend() == "sdl" {
+			name, device = "voa-cpu", "Voa raster / SDL software presentation"
+		} else {
+			name, device = "voa-cpu", "Voa raster / native "+w.HostBackend()+" presentation"
+		}
 	} else if *blend {
 		name, device = "blend2d", "cpu / SDL software presentation"
 	}

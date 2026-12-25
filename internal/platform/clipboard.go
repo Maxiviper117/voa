@@ -2,17 +2,11 @@
 
 package platform
 
-/*
-#include <stdlib.h>
-#include "native.h"
-*/
-import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"strings"
 	"unicode/utf8"
-	"unsafe"
 )
 
 // RequestClipboard executes a correlated, explicitly requested OS clipboard
@@ -27,21 +21,7 @@ func (w *Window) RequestClipboard(r scene.ClipboardRequest) {
 	}
 	result := ControlInput{Kind: scene.ClipboardResultKind, ClipboardID: r.ID}
 	if valid && w.host == nil {
-		if r.Write {
-			s := C.CString(r.Text)
-			result.ClipboardOK = C.voa_clipboard_write(s) != 0
-			C.free(unsafe.Pointer(s))
-		} else {
-			var size C.size_t
-			s := C.voa_clipboard_read(&size)
-			if s != nil {
-				if size <= scene.MaxClipboardBytes {
-					result.Text = C.GoStringN(s, C.int(size))
-					result.ClipboardOK = utf8.ValidString(result.Text)
-				}
-				C.SDL_free(unsafe.Pointer(s))
-			}
-		}
+		w.legacyClipboard(r, &result)
 	}
 	if w.host != nil {
 		if !w.host.inject(result) {

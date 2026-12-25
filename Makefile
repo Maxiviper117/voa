@@ -4,8 +4,11 @@ DEMO ?= kitchen
 RUN_TARGETS := $(addprefix run-,$(DEMOS))
 BUILD_TARGETS := $(addprefix build-,$(DEMOS))
 BIN := dist/$(HOST)/bin
-BACKEND ?= sdl2
-ifeq ($(BACKEND),sdl3gpu)
+BACKEND ?= native
+ifeq ($(BACKEND),native)
+BIN := dist/$(HOST)-native/bin
+GO_GPU := -tags=nativeonly,nativevulkan
+else ifeq ($(BACKEND),sdl3gpu)
 BIN := dist/$(HOST)-sdl3gpu/bin
 WINDOWS_GPU := -SDL3GPU
 GO_GPU := -tags=sdl3gpu
@@ -13,8 +16,10 @@ else ifeq ($(BACKEND),blend2d)
 BIN := dist/$(HOST)-blend2d/bin
 WINDOWS_GPU := -SDL3GPU -Blend2DPrefix "$(BLEND2D_PREFIX)"
 GO_GPU := -tags=sdl3gpu,blend2d
-else ifneq ($(BACKEND),sdl2)
-$(error BACKEND must be sdl2, sdl3gpu or blend2d)
+else ifeq ($(BACKEND),sdl2)
+WINDOWS_GPU := -SDL2Legacy
+else
+$(error BACKEND must be native, sdl2, sdl3gpu or blend2d)
 endif
 
 ifeq ($(HOST),windows)

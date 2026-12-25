@@ -10,6 +10,7 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"image"
 	"math"
 	"unsafe"
 )
@@ -262,14 +263,9 @@ func (w *Window) OwnPresent(s *ownraster.Surface) error {
 	if s.W != w.Width || s.H != w.Height {
 		return fmt.Errorf("frame dimensions")
 	}
-	if C.voa_UpdateTexture(w.t, nil, unsafe.Pointer(&s.Pixels[0]), C.int(4*s.W)) != 0 {
-		return sdlError("own framebuffer upload")
+	if w.cpuPresent != nil {
+		_, err := w.cpuPresent.submit(s, []image.Rectangle{image.Rect(0, 0, s.W, s.H)})
+		return err
 	}
-	if C.voa_RenderCopy(w.r, w.t, nil, nil) != 0 {
-		return sdlError("own framebuffer copy")
-	}
-	if C.voa_present(w.r) != 0 {
-		return sdlError("own framebuffer present")
-	}
-	return nil
+	return w.ownPresentLegacy(s)
 }

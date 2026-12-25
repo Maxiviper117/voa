@@ -12,7 +12,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/scene"
@@ -155,14 +154,14 @@ func exerciseCPUPresentation(t *testing.T, desktop bool) presentationReport {
 	} else {
 		t.Setenv("SDL_VIDEODRIVER", "dummy")
 		mem = &memoryCPUSurface{width: 400, height: 300}
-		w, a, e = openRenderer("Voa CPU presentation contract", 400, 300, CPU, func(unsafe.Pointer) cpuSurface { return mem })
+		w, a, e = openCPUContractRenderer("Voa CPU presentation contract", 400, 300, mem)
 	}
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer w.Close()
 	defer a.Close()
-	report := presentationReport{Backend: w.cpuPresent.target.name(), NoSDLResources: w.r == nil && w.t == nil && a.tex == nil}
+	report := presentationReport{Backend: w.cpuPresent.target.name(), NoSDLResources: !legacyTestRenderResources(w, a)}
 	if !report.NoSDLResources {
 		t.Fatal("native path allocated SDL renderer or textures")
 	}
@@ -258,13 +257,16 @@ func TestNativeCPUPresentationDesktop(t *testing.T) {
 }
 
 func TestNativeCPUSelectionFallback(t *testing.T) {
+	if !legacySDL {
+		t.Skip("legacy SDL fallback intentionally excluded")
+	}
 	t.Setenv("SDL_VIDEODRIVER", "dummy")
 	t.Setenv("VOA_CPU_PRESENT", "auto")
 	w, a, e := OpenRenderer("Voa fallback", 400, 300, CPU)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if w.cpuPresent != nil || w.r == nil || !a.OwnCPU() {
+	if w.cpuPresent != nil || !legacyTestRenderer(w) || !a.OwnCPU() {
 		t.Fatal("expected SDL fallback")
 	}
 	a.Close()
@@ -316,10 +318,13 @@ func BenchmarkNativeCPUTransport(b *testing.B) {
 }
 
 func TestNativeCPUFailureFallback(t *testing.T) {
+	if !legacySDL {
+		t.Skip("legacy SDL fallback intentionally excluded")
+	}
 	t.Setenv("SDL_VIDEODRIVER", "dummy")
 	t.Setenv("VOA_CPU_PRESENT", "auto")
 	target := &memoryCPUSurface{width: 400, height: 300}
-	w, a, e := openRenderer("Fallback recovery", 400, 300, CPU, func(unsafe.Pointer) cpuSurface { return target })
+	w, a, e := openCPUContractRenderer("Fallback recovery", 400, 300, target)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -336,7 +341,7 @@ func TestNativeCPUFailureFallback(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if w.cpuPresent != nil || w.r == nil || !target.closed || !a.OwnCPU() || st.PresentationBytes != 400*300*4 {
+	if w.cpuPresent != nil || !legacyTestRenderer(w) || !target.closed || !a.OwnCPU() || st.PresentationBytes != 400*300*4 {
 		t.Fatalf("bad recovery: %+v", st)
 	}
 	assertCapture(t, shot, a.own.canvas.Surface)
@@ -346,7 +351,7 @@ func TestNativeCPUSurfaceClose(t *testing.T) {
 	t.Setenv("SDL_VIDEODRIVER", "dummy")
 	t.Setenv("VOA_CPU_PRESENT", "native")
 	target := &memoryCPUSurface{width: 400, height: 300}
-	w, a, e := openRenderer("Native target close", 400, 300, CPU, func(unsafe.Pointer) cpuSurface { return target })
+	w, a, e := openCPUContractRenderer("Native target close", 400, 300, target)
 	if e != nil {
 		t.Fatal(e)
 	}

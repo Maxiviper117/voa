@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/app"
 	"github.com/Maxiviper117/voa/demo/pages"
+	engine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/ui"
 	"log"
 	"os"
@@ -33,12 +34,12 @@ func main() {
 	frame := func(path string) {
 		tree, poses := f.LayerTree()
 		if len(poses) == 0 {
-			_, e := atlas.Frame(tree, true, path)
+			_, e := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.Frame(tree, true, path) })
 			must(e)
 		} else {
 			_, e := atlas.PrepareMotionScene(tree)
 			must(e)
-			_, e = atlas.MotionFrame(poses, path)
+			_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.MotionFrame(poses, path) })
 			must(e)
 		}
 	}

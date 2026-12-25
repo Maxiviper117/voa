@@ -14,6 +14,7 @@ if ($LASTEXITCODE) { throw 'Cannot locate the Go license' }
 $rules = Import-Csv "$PSScriptRoot/notices.csv"
 $packages = Import-Csv "$Distribution/runtime.csv" | Group-Object Package
 $keys = $packages.Name -replace '^mingw-w64-ucrt-x86_64-', ''
+if (!($keys -like 'SDL2-*')) { $rules = @($rules | Where-Object Package -NotLike 'SDL2-*') }
 if ($keys -contains 'SDL3-3.4.22') {
     $rules = @($rules | Where-Object Package -NotLike 'SDL2-*') + @(
         [pscustomobject]@{ Package = 'SDL3-3.4.22'; Terms = 'Zlib'; Files = 'SDL3/LICENSE.txt' }

@@ -54,7 +54,6 @@ static int push_click(SDL_Window*w,int x,int y){
  memcpy(&e,&b,sizeof(b));return SDL_PushEvent(&e);
 }
 
-typedef struct { int x,y,w,h; } NativeRect;
 typedef struct { const char *name; uint32_t flags,num_texture_formats,texture_formats[16]; int max_texture_width,max_texture_height; } RendererInfo;
 int SDL_GetRendererInfo(SDL_Renderer *,RendererInfo *);
 void* SDL_GL_GetProcAddress(const char*);
@@ -134,9 +133,6 @@ static int wait_board(int*x,int*y,int*key,char*text,int timeout){
  double px=0,py=0;int kind=wait_board_wake(&px,&py,key,text,timeout,0); *x=(int)px;*y=(int)py;return kind;
 }
 
-typedef struct {float x,y;} FPoint;
-typedef struct {uint8_t r,g,b,a;} VertexColor;
-typedef struct {FPoint position;VertexColor color;FPoint tex_coord;} GPUVertex;
 int SDL_SetTextureBlendMode(SDL_Texture*,int);
 int SDL_SetRenderDrawBlendMode(SDL_Renderer*,int);
 int SDL_RenderGeometry(SDL_Renderer*,SDL_Texture*,const GPUVertex*,int,const int*,int);
@@ -160,8 +156,6 @@ void SDL_GetWindowSize(SDL_Window*,int*,int*);
 int SDL_GetRendererOutputSize(SDL_Renderer*,int*,int*);
 void SDL_PumpEvents(void);
 
-typedef uint8_t ColorChannel;
-enum { channelMax = 255 };
 static int voa_init(void){
 #ifdef _WIN32
  SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS","permonitorv2");

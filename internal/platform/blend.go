@@ -1,4 +1,4 @@
-//go:build blend2d && sdl3gpu && (linux || (windows && amd64))
+//go:build !nativeonly && blend2d && sdl3gpu && (linux || (windows && amd64))
 
 package platform
 

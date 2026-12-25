@@ -105,7 +105,7 @@ func TestRendererLifecycle(t *testing.T) {
 			if !draw("") {
 				t.Fatal("transition to motion skipped")
 			}
-			original := w.w
+			original := legacyTestIdentity(w)
 			if mode != CPU {
 				if !w.injectChange(true) {
 					t.Fatal("loss injection")
@@ -119,7 +119,7 @@ func TestRendererLifecycle(t *testing.T) {
 				if err = w.queuePointer(2, 55, 33); err != nil {
 					t.Fatal(err)
 				}
-				if !draw("") || !a.blend.tiled() || w.w != original {
+				if !draw("") || !a.blend.tiled() || legacyTestIdentity(w) != original {
 					t.Fatal("fallback lost window or scene")
 				}
 				for i := 0; i < 128; i++ {
