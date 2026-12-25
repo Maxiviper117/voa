@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Maxiviper117/voa/internal/textdoc"
 )
 
 // EditorSelection owns rune-indexed selection and a revision for pending edits.
@@ -70,6 +72,26 @@ func (s *EditorSelection) Replace(text, add string, limit int, paste bool) (stri
 // selection; deletion without a commit retains the selected text. No
 // partially valid edit mutates selection or the committed value.
 func (s *EditorSelection) ApplyIME(text, commit string, before, after uint32, limit int) (string, bool) {
+	return s.ApplyIMEWithOptions(text, commit, before, after, limit, IMEOptions{})
+}
+
+// IMECommitCaret is a native post-commit caret offset in UTF-16 code units.
+type IMECommitCaret = textdoc.RelativeCaret
+
+// IMEOptions distinguishes a native empty replacement from no commit, and
+// carries an optional atomic native caret request.
+type IMEOptions struct {
+	CommitPresent bool
+	Caret         *IMECommitCaret
+}
+
+// ApplyIMEWithOptions validates the entire native edit and post-commit cursor
+// before publishing either the value or selection.
+func (s *EditorSelection) ApplyIMEWithOptions(text, commit string, before, after uint32, limit int, options IMEOptions) (string, bool) {
+	present := options.CommitPresent || commit != ""
+	if options.Caret != nil && !present {
+		return text, false
+	}
 	if !utf8.ValidString(text) || !utf8.ValidString(commit) || strings.ContainsRune(commit, 0) {
 		return text, false
 	}
@@ -78,7 +100,7 @@ func (s *EditorSelection) ApplyIME(text, commit string, before, after uint32, li
 			return text, false
 		}
 	}
-	if before == 0 && after == 0 && commit == "" {
+	if before == 0 && after == 0 && !present {
 		return text, true
 	}
 	next := *s
@@ -94,12 +116,19 @@ func (s *EditorSelection) ApplyIME(text, commit string, before, after uint32, li
 	if !boundary(lo) || !boundary(hi) {
 		return text, false
 	}
-	if commit != "" {
+	if present {
 		next.Caret = utf8.RuneCountInString(text[:hi])
 		next.Anchor = utf8.RuneCountInString(text[:lo])
 		v, ok := next.Replace(text, commit, limit, false)
 		if !ok {
 			return text, false
+		}
+		if options.Caret != nil {
+			pos, valid := textdoc.ResolveCaret(v, lo, lo+len(commit), *options.Caret)
+			if !valid {
+				return text, false
+			}
+			next.Caret, next.Anchor = pos, pos
 		}
 		*s = next
 		return v, true

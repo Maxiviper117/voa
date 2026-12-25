@@ -19,7 +19,10 @@ type IMEPreedit struct {
 
 // IMEUpdate is emitted atomically on the native protocol's batch boundary.
 type IMEUpdate struct {
-	Commit                    string
+	Commit string
+	// CommitPresent distinguishes an explicit empty replacement from no commit.
+	CommitPresent             bool            `json:",omitempty"`
+	CommitCaret               *IMECommitCaret `json:",omitempty"`
 	DeleteBefore, DeleteAfter uint32
 	Preedit                   IMEPreedit
 }
@@ -62,8 +65,14 @@ func (p IMEPreedit) Valid() bool {
 
 // Valid reports whether all components can be evaluated as one transaction.
 func (u IMEUpdate) Valid() bool {
+	if u.CommitCaret != nil && (!u.HasCommit() || u.CommitCaret.Delta < -MaxClipboardBytes || u.CommitCaret.Delta > MaxClipboardBytes) {
+		return false
+	}
 	return ValidIMEText(u.Commit) && u.Preedit.Valid() && u.DeleteBefore <= MaxClipboardBytes && u.DeleteAfter <= MaxClipboardBytes
 }
+
+// HasCommit distinguishes the native empty replacement from a preedit-only batch.
+func (u IMEUpdate) HasCommit() bool { return u.CommitPresent || u.Commit != "" }
 
 // TextPresentation is the render-only projection of a committed label and
 // optional composing text. All indices are runes into the projected text.

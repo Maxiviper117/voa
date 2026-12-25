@@ -521,3 +521,24 @@ class NativeHostPreference:
     def no_gpu_to_cpu(self): return int(self.report["NoGPUToCPU"])
     def strict_native(self): return int(self.report["StrictNative"])
     def priority_native(self): return int(self.report["PriorityNative"])
+
+
+class PortableIME:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_PORTABLE_IME_REPORT"]) / "portable-ime.json").read_text())
+
+    def preedit(self): return int(self.report["Preedit"])
+    def hidden(self): return int(self.report["Hidden"])
+    def surrogate_rejected(self): return int(self.report["SurrogateRejected"])
+    def selection(self): return int(self.report["Selection"])
+    def unit_deletion(self): return int(self.report["UnitDeletion"])
+    def scalar_deletion(self): return int(self.report["ScalarDeletion"])
+    def replacement(self): return int(self.report["Replacement"])
+    def disjoint_rejected(self): return int(self.report["DisjointRejected"])
+    def range_overflow(self): return int(self.report["RangeOverflow"])
+    def cursor_mode(self): return int(self.report["CursorMode"])
+    def empty_commit(self): return int(self.report["EmptyCommit"])
+    def wire_round_trip(self): return int(self.report["WireRoundTrip"])
+    def corrupt_wire(self): return int(self.report["CorruptWire"])

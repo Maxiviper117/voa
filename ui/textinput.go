@@ -65,7 +65,7 @@ func TextInput(s *Scope, label string, value *Signal[string], opts ControlOption
 		old := value.Peek()
 		reconcile(old)
 		candidate := selection
-		next, ok := candidate.ApplyIME(old, u.Commit, u.DeleteBefore, u.DeleteAfter, 256)
+		next, ok := candidate.ApplyIMEWithOptions(old, u.Commit, u.DeleteBefore, u.DeleteAfter, 256, behavior.IMEOptions{CommitPresent: u.CommitPresent, Caret: u.CommitCaret})
 		if !ok {
 			return false
 		}

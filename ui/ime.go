@@ -141,10 +141,10 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 			return retire()
 		}
 	}
-	edit := u.Commit != "" || u.DeleteBefore != 0 || u.DeleteAfter != 0
+	edit := u.HasCommit() || u.DeleteBefore != 0 || u.DeleteAfter != 0
 	if edit {
 		candidate := p.snapshot.selection
-		next, ok := candidate.ApplyIME(p.snapshot.value, u.Commit, u.DeleteBefore, u.DeleteAfter, 256)
+		next, ok := candidate.ApplyIMEWithOptions(p.snapshot.value, u.Commit, u.DeleteBefore, u.DeleteAfter, 256, behavior.IMEOptions{CommitPresent: u.CommitPresent, Caret: u.CommitCaret})
 		if !ok {
 			return retire()
 		}
