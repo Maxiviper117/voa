@@ -152,7 +152,11 @@ func (n *Window) ClickEvent(root *Node, button string) error {
 	m := n.Metrics()
 	m.Scale = 1
 	x, y := m.LogicalToNative(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
-	if C.push_click(n.w, C.int(x), C.int(y)) != 1 {
+	if n.host != nil {
+		if !n.host.inject(ControlInput{Kind: 2, X: x, Y: y}) {
+			return fmt.Errorf("native click queue failed")
+		}
+	} else if C.push_click(n.w, C.int(x), C.int(y)) != 1 {
 		return sdlError("enqueue click")
 	}
 	for limit := time.Now().Add(time.Second); time.Now().Before(limit); {
@@ -169,6 +173,21 @@ func (n *Window) ClickEvent(root *Node, button string) error {
 
 // Event waits for input and reports the event kind and whether the tree changed.
 func (n *Window) Event(root *Node, timeout int) (int, bool) {
+	if n.host != nil {
+		e := n.pollHost(timeout, false)
+		if e.Kind == 2 {
+			m := n.Metrics()
+			if n.logicalInput {
+				e.X *= m.Scale
+				e.Y *= m.Scale
+			}
+			return 2, root.Click(e.X, e.Y)
+		}
+		if e.Kind == 0 || e.Kind == 1 {
+			return e.Kind, false
+		}
+		return 3, false
+	}
 	var x, y C.int
 	event := int(C.wait_event(&x, &y, C.int(timeout)))
 	if event == 2 {
@@ -300,6 +319,39 @@ type Board interface {
 
 // BoardEvent dispatches a native event to the task board and reports any change.
 func (n *Window) BoardEvent(b Board, timeout int) (int, bool) {
+	if n.host != nil {
+		e := n.pollHost(timeout, false)
+		switch e.Kind {
+		case 2:
+			if n.logicalInput {
+				e.X *= n.Metrics().Scale
+				e.Y *= n.Metrics().Scale
+			}
+			return 2, b.BoardRoot().Click(e.X, e.Y)
+		case 4:
+			b.Input(e.Text)
+			return 4, true
+		case 5:
+			switch e.Key {
+			case 8:
+				b.Backspace()
+			case 9:
+				b.Tab()
+			case 1073741904:
+				b.MoveCaret(-1)
+			case 1073741903:
+				b.MoveCaret(1)
+			default:
+				return 5, false
+			}
+			return 5, true
+		default:
+			if e.Kind > 5 {
+				return 3, false
+			}
+			return e.Kind, false
+		}
+	}
 	var x, y, key C.int
 	var text [32]C.char
 	event := int(C.wait_board(&x, &y, &key, &text[0], C.int(timeout)))
@@ -338,15 +390,27 @@ func (n *Window) InjectBoard(b Board, node *Node, txt string, key int) error {
 		m := n.Metrics()
 		m.Scale = 1
 		x, y := m.LogicalToNative(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
-		status = C.push_click(n.w, C.int(x), C.int(y))
+		if n.host != nil {
+			status = boolInt(n.host.inject(ControlInput{Kind: 2, X: x, Y: y}))
+		} else {
+			status = C.push_click(n.w, C.int(x), C.int(y))
+		}
 		want = 2
 	} else if txt != "" {
 		t := C.CString(txt)
 		defer C.free(unsafe.Pointer(t))
-		status = C.push_text(n.w, t)
+		if n.host != nil {
+			status = boolInt(n.host.inject(ControlInput{Kind: 4, Text: txt}))
+		} else {
+			status = C.push_text(n.w, t)
+		}
 		want = 4
 	} else {
-		status = C.push_key(n.w, C.int(key))
+		if n.host != nil {
+			status = boolInt(n.host.inject(ControlInput{Kind: 5, Key: key}))
+		} else {
+			status = C.push_key(n.w, C.int(key))
+		}
 		want = 5
 	}
 	if status != 1 {

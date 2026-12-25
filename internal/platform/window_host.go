@@ -1,0 +1,183 @@
+//go:build linux || (windows && amd64)
+
+package platform
+
+/*
+#cgo linux LDFLAGS: -lxcb-randr -pthread
+#include <stdlib.h>
+#include "window_host.h"
+*/
+import "C"
+
+import (
+	"fmt"
+	"runtime"
+	"unsafe"
+)
+
+// windowHost is the native CPU host boundary. It owns event delivery and
+// window lifetime, independently of framebuffer transport and UI state.
+// Only wake may be called from another thread, through FrameWake.
+type windowHost interface {
+	name() string
+	metrics() (DisplayMetrics, bool)
+	refresh() int
+	resize(int, int) bool
+	pump() error
+	poll(int, bool) (ControlInput, error)
+	changed(bool) bool
+	closing() bool
+	suspended() bool
+	setLive(uintptr)
+	arm(bool)
+	expose() bool
+	wake() bool
+	inject(ControlInput) bool
+	close()
+}
+
+type nativeWindowHost struct{ handle *C.VoaHost }
+
+func openNativeHost(title string, width, height int) *nativeWindowHost {
+	if width < 1 || height < 1 || width > 16384 || height > 16384 {
+		return nil
+	}
+	name := C.CString(title)
+	defer C.free(unsafe.Pointer(name))
+	h := C.voa_host_open(name, C.int(width), C.int(height))
+	if h == nil {
+		return nil
+	}
+	return &nativeWindowHost{h}
+}
+func (h *nativeWindowHost) name() string { return C.GoString(C.voa_host_name(h.handle)) }
+func (h *nativeWindowHost) metrics() (DisplayMetrics, bool) {
+	var w, height C.int
+	var scale C.double
+	if C.voa_host_metrics(h.handle, &w, &height, &scale) == 0 {
+		return DisplayMetrics{}, false
+	}
+	return NewDisplayMetrics(int(w), int(height), int(w), int(height), float64(scale)), true
+}
+func (h *nativeWindowHost) refresh() int { return int(C.voa_host_refresh(h.handle)) }
+func (h *nativeWindowHost) resize(w, height int) bool {
+	return C.voa_host_resize(h.handle, C.int(w), C.int(height)) != 0
+}
+func (h *nativeWindowHost) pump() error {
+	if C.voa_host_pump(h.handle) == 0 {
+		return fmt.Errorf("%s event pump failed (connection or input capacity)", h.name())
+	}
+	return nil
+}
+func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) {
+	var e C.VoaHostInput
+	k := int(C.voa_host_poll(h.handle, C.int(max(0, timeout)), boolInt(latest), &e))
+	if k < 0 {
+		return ControlInput{}, fmt.Errorf("%s event wait failed", h.name())
+	}
+	return ControlInput{Kind: k, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: C.GoString(&e.text[0])}, nil
+}
+func boolInt(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+func (h *nativeWindowHost) changed(consume bool) bool {
+	return C.voa_host_changed(h.handle, boolInt(consume)) != 0
+}
+func (h *nativeWindowHost) suspended() bool   { return C.voa_host_suspended(h.handle) != 0 }
+func (h *nativeWindowHost) closing() bool     { return C.voa_host_closing(h.handle) != 0 }
+func (h *nativeWindowHost) setLive(v uintptr) { C.voa_host_live(h.handle, C.uintptr_t(v)) }
+func (h *nativeWindowHost) arm(v bool)        { C.voa_host_arm(h.handle, boolInt(v)) }
+func (h *nativeWindowHost) expose() bool      { return C.voa_host_expose(h.handle) != 0 }
+func (h *nativeWindowHost) wake() bool        { return C.voa_host_wake(h.handle) != 0 }
+func (h *nativeWindowHost) inject(e ControlInput) bool {
+	in := C.VoaHostInput{kind: C.int(e.Kind), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
+	if len(e.Text) >= len(in.text) {
+		return false
+	}
+	for i, c := range []byte(e.Text) {
+		in.text[i] = C.char(c)
+	}
+	return C.voa_host_inject(h.handle, in) != 0
+}
+func (h *nativeWindowHost) close() {
+	C.voa_host_close(h.handle)
+	h.handle = nil
+}
+func (h *nativeWindowHost) cpuSurface() cpuSurface {
+	s := C.voa_host_surface(h.handle)
+	if s == nil {
+		return nil
+	}
+	return &nativeCPUSurface{handle: s}
+}
+
+// HostBackend identifies the owner of the window and event pump separately
+// from Backend, which identifies the renderer/presenter.
+func (w *Window) HostBackend() string {
+	if w.host != nil {
+		return w.host.name()
+	}
+	return "sdl"
+}
+
+// EventError reports a native host failure observed by PollInput/PollControl.
+// A close request is not a failure.
+func (w *Window) EventError() error { return w.hostErr }
+
+func (w *Window) pollHost(timeout int, latest bool) ControlInput {
+	defer w.armLivePump()()
+	e, err := w.host.poll(timeout, latest)
+	if err != nil {
+		w.hostErr = err
+		return ControlInput{Kind: 1}
+	}
+	if e.Kind == 9 {
+		if w.frameWake != nil {
+			w.frameWake.queued.Store(false)
+		}
+		e.Kind = 3
+	}
+	e.X, e.Y = w.inputMetrics().NativeToLogical(e.X, e.Y)
+	return e
+}
+func (w *Window) queueHost(e ControlInput) bool {
+	e.X, e.Y = w.inputMetrics().LogicalToNative(e.X, e.Y)
+	return w.host.inject(e)
+}
+
+func openNativeRenderer(title string, width, height int, policy Renderer) (*Window, *AtlasRenderer, error) {
+	runtime.LockOSThread()
+	h := openNativeHost(title, width, height)
+	if h == nil {
+		runtime.UnlockOSThread()
+		return nil, nil, fmt.Errorf("native window host unavailable")
+	}
+	target := h.cpuSurface()
+	if target == nil {
+		h.close()
+		runtime.UnlockOSThread()
+		return nil, nil, fmt.Errorf("native window host framebuffer unavailable")
+	}
+	w, a, err := pairNativeHost(h, target, policy)
+	if err != nil {
+		// pairNativeHost closes both resources and unlocks the owner.
+		return nil, nil, err
+	}
+	return w, a, nil
+}
+
+// Suspended reports native minimization/unmapping. Scene publications and
+// input can continue, but the owner does not spin presenting hidden frames.
+func (w *Window) Suspended() bool { return w.host != nil && w.host.suspended() }
+
+func newNativeHostFixture(width, height int) *nativeWindowHost {
+	h := C.voa_host_fixture(C.int(width), C.int(height))
+	if h == nil {
+		return nil
+	}
+	return &nativeWindowHost{h}
+}
+func (h *nativeWindowHost) suspendFixture(v bool) { C.voa_host_suspend_fixture(h.handle, boolInt(v)) }

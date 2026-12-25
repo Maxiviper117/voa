@@ -90,6 +90,13 @@ func (w *Window) inputMetrics() DisplayMetrics {
 }
 
 func (w *Window) queryMetrics() (DisplayMetrics, bool) {
+	if w.host != nil {
+		m, ok := w.host.metrics()
+		if ok && w.fixtureScale != 0 {
+			m.Scale = w.fixtureScale
+		}
+		return m, ok
+	}
 	var nw, nh, pw, ph C.int
 	C.SDL_GetWindowSize(w.w, &nw, &nh)
 	if w.cpuPresent != nil {
@@ -136,8 +143,17 @@ func (w *Window) SetDisplayScaleFixture(scale float64) error {
 	w.fixtureScale = scale
 	m.Scale = scale
 	nw, nh := m.NativeSizeForLogical(lw, lh)
-	C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
-	C.SDL_PumpEvents()
+	if w.host != nil {
+		if !w.host.resize(nw, nh) {
+			return fmt.Errorf("native host resize failed")
+		}
+		if err := w.host.pump(); err != nil {
+			return err
+		}
+	} else {
+		C.SDL_SetWindowSize(w.w, C.int(nw), C.int(nh))
+		C.SDL_PumpEvents()
+	}
 	w.metricsDirty = true
 	return nil
 }

@@ -1,0 +1,100 @@
+# Native desktop window hosts
+
+This slice moves CPU window ownership out of SDL without changing the
+application program, scene, layout or Voa rasterizer.
+
+```mermaid
+flowchart LR
+    Actor["app.Program / actor"] -->|"scene publication + wake"| Loop["owner-thread render loop"]
+    Host["Win32 / X11 host"] -->|"ordered input + lifecycle"| Loop
+    Loop -->|"typed input"| Actor
+    Loop --> Raster["Voa retained CPU renderer"]
+    Raster --> Surface["DIB / MIT-SHM presenter"]
+    Surface --> Host
+    SDL["SDL host + GPU or CPU fallback"] -. "alternative" .-> Loop
+```
+
+The SDL host remains the compatibility path (and existing GPU host). The
+new host interface isolates window lifetime, metrics, input pumping,
+redraw, suspension and advisory frame wakeups. Neither native CPU host calls
+SDL initialization, creates an SDL window, or creates SDL textures/renderers.
+The binary still links SDL for the compatibility and GPU paths; this is
+runtime independence, not an SDL-free distribution yet.
+
+| Mode | Behavior |
+| --- | --- |
+| unset / `VOA_WINDOW_HOST=sdl` | Existing SDL host, including prior CPU presentation policy |
+| `VOA_WINDOW_HOST=auto` | Auto renderer tries qualified GPU; CPU tries native host then SDL fallback |
+| `VOA_WINDOW_HOST=native` | Native CPU required; error if unsupported, no silent fallback |
+
+Required native mode rejects GPU and an explicit SDL CPU presenter. Startup
+fallback is transactional: the attempted native host is destroyed before the
+SDL window is created. A native host connection/presentation failure after
+startup is surfaced, not silently rehosted mid-session.
+
+## Implementation
+
+- Win32 creates a per-owner window class and HWND, establishes per-monitor v2
+  DPI awareness on the locked owner thread, handles WM_SIZE, WM_PAINT,
+  WM_DPICHANGED, WM_DISPLAYCHANGE, minimization/restoration and close.
+  WM_ENTERSIZEMOVE starts a timer so animation and redraw can continue within
+  the modal loop; posted publication wakes also reach the window procedure.
+  WM_PAINT validates the update region; the guarded render callback draws
+  through Voa's existing DIB presenter. No recursive event pump.
+- X11 creates its own XCB window and negotiates WM_DELETE_WINDOW. It processes
+  expose, configure, map/unmap, focus, display resource and RandR changes.
+  Xft.dpi supplies the desktop logical scale; the overlapping RandR CRTC
+  supplies refresh rate when valid timing is available. It uses a pollable
+  nonblocking pipe for cross-thread publications and a separate connection
+  for MIT-SHM presentation, so completion fences cannot swallow input.
+- The same Go monotonic frame clock and pacer serve all hosts. Unknown display
+  refresh falls back to the existing pacer default.
+- Native lifecycle pumping retains ordered input in an owner FIFO. Only
+  contiguous motion can coalesce on a latest-motion read. A capacity or
+  connection failure surfaces as an error, not a lost key or release.
+  Shutdown serializes producer wake posts with host destruction.
+- Input support is the minimum needed to exercise a window: pointer,
+  wheel, focus loss, navigation keys, basic mapped text and repeat. Native
+  XKB layout groups/dead keys, full IME/composition, clipboard, accessibility,
+  touch and platform cursor semantics are subsequent slices. X11 is not
+  Wayland; Android and macOS need their own host adapters.
+
+Native APIs: [Win32 window messages](https://learn.microsoft.com/en-us/windows/win32/winmsg/windows),
+[WM_PAINT](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-paint),
+[Win32 message queues](https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues),
+[Xorg communication](https://www.x.org/guide/communication/).
+
+## Verification
+
+```sh
+go test ./internal/platform -run '^TestWindowHostContract$' -v
+bash model/verify-window-host.sh
+python tools/acceptance/run.py WindowHost
+python tools/acceptance/run.py WindowHost --negative-control
+```
+
+The deterministic contract uses the real host FIFO, native wake pipe/event,
+callback guard, metrics/renderer integration and actual Voa rasterizer on a
+memory target. It exercises 20 live resize samples with exact readback,
+retained glyph generations, seven ordered control events, queue growth,
+wake coalescing, suspension and closure. The bounded TLA model checks
+ordered delivery, callback non-reentrancy, suspension and wake teardown;
+four planted faults must fail. AgNesse reads the freshly measured results.
+
+Actual desktop acceptance is intentionally separate, and fails if no native
+host or compatible target can open. With a real visible X11 desktop supporting
+MIT-SHM or a Win32 desktop:
+
+```sh
+VOA_HOST_DESKTOP=1 go test -count=1 ./internal/platform -run '^TestNativeWindowHostDesktop$' -v
+```
+
+On PowerShell set `$env:VOA_HOST_DESKTOP = '1'` before running the Go command.
+The test compares actual drawable pixels against the Voa framebuffer at ten
+sizes and exercises native wait/wake. It does not substitute for a manual
+Win32 modal border drag, monitor transition or physical keyboard/IME test.
+
+Linux build prerequisites include `libxcb-randr0-dev` in addition to
+`libx11-dev libxcb1-dev libxcb-shm0-dev`. No new Windows runtime DLL is
+introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host
+remains opt-in until real desktop acceptance has passed.

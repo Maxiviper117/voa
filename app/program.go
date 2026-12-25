@@ -318,7 +318,7 @@ func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) 
 	return runLoop(parent, p, test, 64, nil)
 }
 
-// frameProbe runs only on the SDL owner thread in native acceptance tests.
+// frameProbe runs only on the window owner thread in native acceptance tests.
 type frameProbe func(*engine.Renderer, bool, bool) error
 
 func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playback, capacity int, probe frameProbe) error {
@@ -341,7 +341,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		wake.Notify()
 	})
 	// Wake native idle waits on context cancellation too. Join this
-	// callback before the window's SDL resources are destroyed.
+	// callback before the window's native resources are destroyed.
 	wakeDone := make(chan struct{})
 	stopWake := context.AfterFunc(ctx, func() { wake.Notify(); close(wakeDone) })
 	defer func() {
@@ -363,12 +363,15 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 	var pending transport.Event
 	var awaiting <-chan transport.Delivery
 	var barrier uint64
-	// Reuse the gate timer; normal input/idle waits are in SDL, which a
-	// publication wakes without a spin loop or a native window handle.
+	// Reuse the gate timer; normal input/idle waits are in the host, which a
+	// publication wakes without a spin loop or direct OS calls from the actor.
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
 	renderDue := func() (bool, error) {
+		if w.Suspended() {
+			return false, nil
+		}
 		now := time.Since(start)
 		active, _ := r.Engine.FrameDemand(now)
 		work := a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
@@ -459,14 +462,14 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			nextRefresh = now + time.Second
 		}
 		active, cueDelay := r.Engine.FrameDemand(now)
-		work := a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
+		work := !w.Suspended() && (a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw())
 		fallback := idleWait
 		if cueDelay >= 0 && !active {
 			fallback = min(fallback, cueDelay)
 		}
 		wait := pace.Wait(now, work, fallback)
 		if blocked {
-			// An SDL user wake may sit behind blocked native input. Use
+			// A platform wake may sit behind blocked native input. Use
 			// the Go publication pulse and receipt here, with bounded
 			// lifecycle polling for resize/close and queue space.
 			wait = min(wait, gateWait)
@@ -488,7 +491,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				return liveErr
 			}
 			if input.Kind == 1 {
-				return nil
+				return w.EventError()
 			}
 			if input.Kind > 1 && input.Kind != 3 {
 				event := controlEvent(r, input)
@@ -502,7 +505,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				return liveErr
 			}
 			if input.Kind == 1 {
-				return nil
+				return w.EventError()
 			}
 			if e, ok := r.Displayed.Event(input); ok && !a.input.Offer(e) {
 				pending = e

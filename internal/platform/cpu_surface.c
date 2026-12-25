@@ -20,8 +20,12 @@ VoaCPUSurface *voa_cpu_open(void *window) {
     SDL_SysWMinfo info; SDL_VERSION(&info.version);
     if(SDL_GetWindowWMInfo(window,&info) && info.subsystem==SDL_SYSWM_WINDOWS) hwnd=info.info.win.window;
 #endif
-    if(!hwnd) return NULL;
-    VoaCPUSurface *s=calloc(1,sizeof(*s)); if(s)s->hwnd=hwnd; return s;
+    return voa_cpu_open_handle((uintptr_t)hwnd,NULL);
+}
+VoaCPUSurface *voa_cpu_open_handle(uintptr_t window,const char *display) {
+    (void)display;
+    if(!window) return NULL;
+    VoaCPUSurface *s=calloc(1,sizeof(*s)); if(s)s->hwnd=(HWND)window; return s;
 }
 const char *voa_cpu_name(VoaCPUSurface *s) {(void)s;return "win32-dib";}
 int voa_cpu_size(VoaCPUSurface *s,int *w,int *h) {
@@ -121,9 +125,12 @@ VoaCPUSurface *voa_cpu_open(void *window){
 #endif
     if(!d||!xid)return NULL;
     XSync(d,False); // establish the SDL-created window on the independent connection
-    // Dedicated connection: no SDL event consumption or global Xlib error
-    // handler; checked requests make SHM rejection an ordinary failure.
-    xcb_connection_t *c=xcb_connect(DisplayString(d),NULL);
+    return voa_cpu_open_handle((uintptr_t)xid,DisplayString(d));
+}
+VoaCPUSurface *voa_cpu_open_handle(uintptr_t xid,const char *display){
+    if(!xid)return NULL;
+    // Dedicated connection: presentation can never consume host events.
+    xcb_connection_t *c=xcb_connect(display,NULL);
     if(!c||xcb_connection_has_error(c)){if(c)xcb_disconnect(c);return NULL;}
     VoaCPUSurface *s=calloc(1,sizeof(*s));if(!s){xcb_disconnect(c);return NULL;}
     s->c=c;s->window=(xcb_window_t)xid;

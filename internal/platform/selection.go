@@ -141,6 +141,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime/cgo"
 	"slices"
 	"strings"
@@ -172,6 +173,9 @@ type presentation struct {
 
 // Used by native lifecycle tests to drive the same SDL watch as OS events.
 func (w *Window) injectChange(loss bool) bool {
+	if w.host != nil {
+		return !loss && w.host.expose()
+	}
 	var lost C.int
 	if loss {
 		lost = 1
@@ -204,6 +208,45 @@ func hardware(driver, name string) bool {
 
 // OpenRenderer creates a paired window and atlas on the calling OS thread.
 func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *AtlasRenderer, error) {
+	if policy > GPU {
+		return nil, nil, fmt.Errorf("invalid renderer %d", policy)
+	}
+	presentMode := os.Getenv("VOA_CPU_PRESENT")
+	if presentMode != "" && presentMode != "sdl" && presentMode != "auto" && presentMode != "native" {
+		return nil, nil, fmt.Errorf("invalid VOA_CPU_PRESENT %q", presentMode)
+	}
+	mode := os.Getenv("VOA_WINDOW_HOST")
+	if mode != "" && mode != "auto" && mode != "native" && mode != "sdl" {
+		return nil, nil, fmt.Errorf("invalid VOA_WINDOW_HOST %q", mode)
+	}
+	if mode == "native" {
+		if policy == GPU {
+			return nil, nil, fmt.Errorf("native window host currently requires CPU rendering")
+		}
+		if presentMode == "sdl" {
+			return nil, nil, fmt.Errorf("native window host requires native CPU presentation")
+		}
+		return openNativeRenderer(title, width, height, policy)
+	}
+	if mode == "auto" && policy != GPU && presentMode != "sdl" {
+		// Auto renderer still prefers qualified GPU hardware. Only its CPU
+		// fallback can switch host. Explicit CPU probes native first.
+		if policy == Auto && C.hasGPU != 0 {
+			if w, a, e := openRenderer(title, width, height, GPU, openNativeCPUSurface); e == nil {
+				w.state.policy = Auto
+				return w, a, nil
+			}
+		}
+		if w, a, e := openNativeRenderer(title, width, height, policy); e == nil {
+			return w, a, nil
+		}
+		// No native resource survives a failed probe.
+		w, a, e := openRenderer(title, width, height, CPU, openNativeCPUSurface)
+		if e == nil {
+			w.state.policy = policy
+		}
+		return w, a, e
+	}
 	return openRenderer(title, width, height, policy, openNativeCPUSurface)
 }
 
@@ -260,20 +303,30 @@ func openRenderer(title string, width, height int, policy Renderer, openNative f
 func (w *Window) stopWatch() {
 	if w.state != nil {
 		w.clearLiveFrame()
-		C.unwatch(w.state.watch)
+		if w.host == nil {
+			C.unwatch(w.state.watch)
+		}
 		w.state = nil
 	}
 }
 
-func (w *Window) closeRequested() bool { return w.state != nil && C.closing(w.state.watch) != 0 }
+func (w *Window) closeRequested() bool {
+	if w.host != nil {
+		return w.host.closing()
+	}
+	return w.state != nil && C.closing(w.state.watch) != 0
+}
 
 // NeedsRedraw reports pending drawable damage without consuming queued input.
 func (w *Window) NeedsRedraw() bool {
+	if w.host != nil {
+		return w.state != nil && !w.host.suspended() && (!w.state.valid || w.metricsDirty || w.host.changed(false))
+	}
 	return w.state != nil && (!w.state.valid || w.metricsDirty || C.changes(w.state.watch, 0) != 0)
 }
 
 // SetLiveFrame registers a render-only callback on the window owner. It is
-// invoked only from an armed SDL pump during native exposure. It must not poll
+// invoked only from an armed native pump during native exposure. It must not poll
 // events, close the window or block on application state.
 func (w *Window) SetLiveFrame(fn func()) func() {
 	if w.state == nil || fn == nil {
@@ -282,7 +335,11 @@ func (w *Window) SetLiveFrame(fn func()) func() {
 	w.clearLiveFrame()
 	handle := cgo.NewHandle(fn)
 	w.state.live = handle
-	C.set_live(w.state.watch, C.uintptr_t(handle))
+	if w.host != nil {
+		w.host.setLive(uintptr(handle))
+	} else {
+		C.set_live(w.state.watch, C.uintptr_t(handle))
+	}
 	return func() {
 		if w.state != nil && w.state.live == handle {
 			w.clearLiveFrame()
@@ -292,8 +349,13 @@ func (w *Window) SetLiveFrame(fn func()) func() {
 
 func (w *Window) clearLiveFrame() {
 	if w.state != nil && w.state.live != 0 {
-		C.arm_live(w.state.watch, 0)
-		C.set_live(w.state.watch, 0)
+		if w.host != nil {
+			w.host.arm(false)
+			w.host.setLive(0)
+		} else {
+			C.arm_live(w.state.watch, 0)
+			C.set_live(w.state.watch, 0)
+		}
 		w.state.live.Delete()
 		w.state.live = 0
 	}
@@ -302,6 +364,10 @@ func (w *Window) clearLiveFrame() {
 func (w *Window) armLivePump() func() {
 	if w.state == nil || w.state.live == 0 {
 		return func() {}
+	}
+	if w.host != nil {
+		w.host.arm(true)
+		return func() { w.host.arm(false) }
 	}
 	C.arm_live(w.state.watch, 1)
 	return func() { C.arm_live(w.state.watch, 0) }
@@ -455,12 +521,19 @@ func (a *AtlasRenderer) checkDrawable() error {
 		return s.failed
 	}
 	// The application owns all pumping while a live callback is registered.
-	// A reentrant render must never call SDL_PumpEvents inside an expose watch.
+	// A reentrant render must never call SDL_PumpEvents inside an expose callback.
 	consume := C.int(1)
 	if s.live != 0 {
 		consume = 2
 	}
-	change := C.changes(s.watch, consume)
+	var change C.int
+	if w.host != nil {
+		if w.host.changed(true) {
+			change = 1
+		}
+	} else {
+		change = C.changes(s.watch, consume)
+	}
 	if change == 2 && w.cpuPresent == nil {
 		return a.rebuild(true, w.Width, w.Height)
 	}

@@ -56,3 +56,12 @@ frame byte count with `--negative-control`. `CPUDesktop` uses the same seven
 checks against an actual X11 MIT-SHM or Win32 DIB surface and must run on an
 unobscured desktop; it fails if the native target cannot open. See
 [the native CPU presenter docs](../../docs/native-cpu-presentation.md).
+
+### Native window host
+
+`python tools/acceptance/run.py WindowHost` runs 11 fresh native-host contract
+checks (and `--negative-control` requires 10 correct and one deliberately
+incorrect). This is the real C queue, wake and Voa CPU rasterizer with a
+deterministic memory target, not an OS desktop capture. The separate
+`TestNativeWindowHostDesktop` gate requires an actual visible Win32/X11
+window; see [native window host](../../docs/native-window-host.md).
