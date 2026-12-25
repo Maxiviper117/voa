@@ -28,6 +28,8 @@ type shapeCoverageState struct {
 	cache           map[coverageCacheKey][]ownraster.CoverageRect
 	cachedRects     int
 	clipped         bool
+	clipCount       uint64
+	clippedLayers   map[*Node]bool
 	clip            *Rect
 	pose            *LayerPose
 	motionV         []C.GPUVertex
@@ -130,6 +132,9 @@ func (a *AtlasRenderer) coveredShape(b Rect, r, width float64, stroke, bg Color)
 		if extent.Intersect(clip) != extent {
 			st.clipped = true
 		}
+		if st.clippedLayers != nil && (st.clip != nil || extent.Intersect(clip) != extent) {
+			st.clipCount++
+		}
 		if extent.Intersect(clip).Empty() {
 			return
 		}
@@ -172,8 +177,11 @@ func (a *AtlasRenderer) coveredShape(b Rect, r, width float64, stroke, bg Color)
 // changing its sampling phase. Fractional movement, rotation and scale must
 // integrate the transformed geometry instead of stretching its old pixels.
 func (a *AtlasRenderer) rerasterShapePose(p LayerPose) bool {
-	return p.Scale != 1 || p.Angle != 0 || p.X != math.Trunc(p.X) || p.Y != math.Trunc(p.Y) ||
-		(a.shapeCoverage.clipped && (p.X != 0 || p.Y != 0))
+	clipped := a.shapeCoverage.clipped
+	if a.w != nil && a.w.vulkan != nil && !a.vkGeometry.reference && a.shapeCoverage.clippedLayers != nil {
+		clipped = a.shapeCoverage.clippedLayers[p.Node]
+	}
+	return p.Scale != 1 || p.Angle != 0 || p.X != math.Trunc(p.X) || p.Y != math.Trunc(p.Y) || (clipped && (p.X != 0 || p.Y != 0))
 }
 
 func (a *AtlasRenderer) coveragePose(p LayerPose) ([]C.GPUVertex, []C.int) {
@@ -197,4 +205,19 @@ func (a *AtlasRenderer) coveragePose(p LayerPose) ([]C.GPUVertex, []C.int) {
 	st.motionV, st.motionI = a.solid, a.solidIndices
 	a.solid, a.solidIndices = liveV, liveI
 	return st.motionV, st.motionI
+}
+
+func (a *AtlasRenderer) resetShapeClipping() {
+	st := &a.shapeCoverage
+	st.clipped = false
+	st.clipCount = 0
+	if a.w != nil && a.w.vulkan != nil {
+		if st.clippedLayers == nil {
+			st.clippedLayers = make(map[*Node]bool)
+		} else {
+			clear(st.clippedLayers)
+		}
+	} else {
+		st.clippedLayers = nil
+	}
 }

@@ -28,3 +28,8 @@ func (*Driver) Read([]byte) (bool, error) { return false, fmt.Errorf("native Vul
 
 // Compiled reports whether the native Vulkan driver is included in this build.
 func Compiled() bool { return false }
+
+// DrawScene reports that native Vulkan rendering is unavailable.
+func (*Driver) DrawScene(uint32, uint32, [3]float32, []Vertex, uint64, []Vertex, []DrawBatch, Atlas, bool) (bool, error) {
+	return false, fmt.Errorf("native Vulkan unavailable")
+}
