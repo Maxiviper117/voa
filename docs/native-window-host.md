@@ -94,7 +94,40 @@ The test compares actual drawable pixels against the Voa framebuffer at ten
 sizes and exercises native wait/wake. It does not substitute for a manual
 Win32 modal border drag, monitor transition or physical keyboard/IME test.
 
-Linux build prerequisites include `libxcb-randr0-dev` in addition to
+Linux build prerequisites include `libxcb-randr0-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` in addition to
 `libx11-dev libxcb1-dev libxcb-shm0-dev`. No new Windows runtime DLL is
 introduced; Win32 uses User32/GDI32 and Windows 10+ DPI APIs. Native host
 remains opt-in until real desktop acceptance has passed.
+
+
+## Layout-aware keyboard translation
+
+Linux X11 uses libxkbcommon, its X11 integration and the installed XKB
+keyboard database. Voa imports the server's real core keymap, subscribes to
+XKB keyboard/map changes, and translates each key using the captured effective
+modifier and layout bits from that event. This avoids racing a newer server
+keyboard state against previously queued presses. Compose/dead-key sequences
+commit Unicode only on completion; a mapping change or focus loss resets
+pending composition and repeat tracking. Unconsumed Ctrl/Alt/Super shortcuts
+do not produce text. Key navigation is kept separate from committed text.
+Ordinary Portuguese input, Caps Lock + Shift, AltGr, numeric keypad,
+multiple layout groups, and repeated keys are checked headlessly using the
+same XKB translator and C FIFO used by the native host.
+
+Win32 continues to use the active Windows keyboard layout via TranslateMessage
+and WM_CHAR, ignores dead-character notifications, decodes surrogate pairs
+without leaking invalid scalars, and accepts WM_UNICHAR. Keyboard-language and
+focus changes reset Voa's surrogate decoder. Windows owns dead-key state.
+Full IME candidate/preedit lifecycle, clipboard, universal shortcuts and
+desktop event acceptance are separate milestones; neither the headless XKB
+fixture nor the UTF-16 fixture establishes real desktop behavior.
+
+```sh
+go test -count=1 ./internal/platform -run '^TestNativeKeyboard'
+bash model/verify-native-keyboard.sh
+python tools/acceptance/run.py NativeKeyboard
+python tools/acceptance/run.py NativeKeyboard --negative-control
+```
+
+The Linux fixture requires `xkb-data`. The model checks five injected
+state/commit faults; it does not model the external XKB/Win32 implementations.
