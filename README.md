@@ -149,6 +149,8 @@ go run -tags nativevulkan ./cmd/behaviorlab
 go run -tags nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
+The first opt-in [native Wayland CPU host](docs/native-wayland.md) is available with `libwayland-dev` and `make run-studio BACKEND=wayland` on a Wayland desktop. This milestone implements windowing and framebuffer presentation; native input, GPU and protocol parity remain separate work.
+
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
 
 For headless verification, `go test ./...` uses the production rasterizer with explicitly constructed native C host and memory presentation fixtures. These tests do not prove visible desktop behavior. The capture commands above require a real desktop.

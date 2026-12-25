@@ -114,6 +114,15 @@ func (p *cpuPresentation) submit(s *ownraster.Surface, dirty []image.Rectangle) 
 		p.invalidate()
 		return 0, err
 	}
+	if target, ok := p.target.(interface{ transferredPixels() int }); ok {
+		// A rotating compositor slot can require more copies than the
+		// visible damage. Report actual transferred source pixels.
+		pixels = target.transferredPixels()
+		if pixels < 1 || pixels > s.W*s.H {
+			p.invalidate()
+			return 0, fmt.Errorf("invalid native transfer count")
+		}
+	}
 	p.valid = true
 	p.w, p.h = s.W, s.H
 	return pixels, nil

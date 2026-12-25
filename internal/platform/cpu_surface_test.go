@@ -361,3 +361,29 @@ func TestNativeCPUSurfaceClose(t *testing.T) {
 		t.Fatal("window did not retire presenter")
 	}
 }
+
+// A rotating slot may copy stale content in addition to current visible damage.
+type measuredCPUSurface struct {
+	memoryCPUSurface
+	actual int
+}
+
+func (p *measuredCPUSurface) transferredPixels() int { return p.actual }
+
+func TestCPUPresentationReportsActualSlotTransfer(t *testing.T) {
+	target := &measuredCPUSurface{memoryCPUSurface: memoryCPUSurface{width: 40, height: 40}, actual: 1600}
+	p := cpuPresentation{target: target}
+	s := ownraster.New(40, 40)
+	s.Clear(0x102030)
+	if n, err := p.submit(s, nil); err != nil || n != 1600 {
+		t.Fatal(n, err)
+	}
+	target.actual = 120
+	if n, err := p.submit(s, []image.Rectangle{image.Rect(1, 1, 3, 3)}); err != nil || n != 120 {
+		t.Fatalf("reported damage instead of actual catchup: %d %v", n, err)
+	}
+	target.actual = 1601
+	if _, err := p.submit(s, []image.Rectangle{image.Rect(1, 1, 3, 3)}); err == nil || p.valid {
+		t.Fatal("invalid measurement was accepted")
+	}
+}

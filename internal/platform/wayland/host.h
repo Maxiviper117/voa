@@ -1,0 +1,30 @@
+#ifndef VOA_WAYLAND_HOST_H
+#define VOA_WAYLAND_HOST_H
+#include <stdint.h>
+typedef struct VoaWL VoaWL;
+typedef struct {int x,y,w,h;} VoaWLRect;
+typedef struct {int lw,lh,pw,ph,scale120,refresh,suspended,configured;} VoaWLMetrics;
+typedef struct {uint64_t commits,releases,copied;int busy,last;} VoaWLStats;
+enum { VOA_WL_ERROR=-1, VOA_WL_BUSY=0, VOA_WL_COMMITTED=1 };
+VoaWL *voa_wl_open(const char*,int,int);
+VoaWL *voa_wl_fixture(int,int);
+void voa_wl_close(VoaWL*);
+VoaWLStats voa_wl_stats(VoaWL*);
+int voa_wl_metrics(VoaWL*,VoaWLMetrics*);
+int voa_wl_pump(VoaWL*,int);
+int voa_wl_wake(VoaWL*);
+int voa_wl_take_wake(VoaWL*);
+int voa_wl_changed(VoaWL*,int);
+int voa_wl_closing(VoaWL*);
+int voa_wl_expose(VoaWL*);
+int voa_wl_resize(VoaWL*,int,int);
+int voa_wl_submit(VoaWL*,const uint32_t*,int,int,const VoaWLRect*,int,int*);
+int voa_wl_read(VoaWL*,uint32_t*,int,int);
+int voa_wl_fixture_configure(VoaWL*,uint32_t,int,int,int);
+int voa_wl_fixture_scale(VoaWL*,int);
+int voa_wl_fixture_release(VoaWL*,int);
+int voa_wl_fixture_read_slot(VoaWL*,int,uint32_t*,int,int);
+int voa_wl_fixture_last_slot(VoaWL*);
+int voa_wl_fixture_busy(VoaWL*);
+uint32_t voa_wl_fixture_acked(VoaWL*);
+#endif

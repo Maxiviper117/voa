@@ -8,6 +8,13 @@ BACKEND ?= native
 ifeq ($(BACKEND),native)
 BIN := dist/$(HOST)-native/bin
 GO_GPU := -tags=nativevulkan
+else ifeq ($(BACKEND),wayland)
+ifneq ($(HOST),linux)
+$(error Wayland is Linux-only)
+endif
+BIN := dist/linux-wayland/bin
+GO_GPU := -tags=nativewayland
+RUN_ENV := VOA_WINDOW_HOST=wayland
 else ifeq ($(BACKEND),sdl3gpu)
 BIN := dist/$(HOST)-sdl3gpu/bin
 WINDOWS_GPU := -SDL3GPU
@@ -20,7 +27,7 @@ else ifeq ($(BACKEND),sdl2)
 WINDOWS_GPU := -SDL2Legacy
 GO_GPU := -tags=legacysdl
 else
-$(error BACKEND must be native, sdl2, sdl3gpu or blend2d)
+$(error BACKEND must be native, wayland, sdl2, sdl3gpu or blend2d)
 endif
 
 ifeq ($(HOST),windows)
@@ -67,4 +74,4 @@ $(BUILD_TARGETS): build-%:
 endif
 
 $(RUN_TARGETS): run-%: build-%
-	$(BIN)/$*$(EXE) $(ARGS)
+	$(RUN_ENV) $(BIN)/$*$(EXE) $(ARGS)

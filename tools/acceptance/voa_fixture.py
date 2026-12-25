@@ -298,3 +298,27 @@ class CPUDeferred:
 
     def prior_unchanged(self):
         return int(self.report["PriorUnchanged"])
+
+
+class WaylandBuffers:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_REPORT"]) / "wayland.json").read_text())
+
+    def initial(self): return self.report["Initial"]
+    def first_slot(self): return self.report["FirstSlot"]
+    def second_slot(self): return self.report["SecondSlot"]
+    def third_slot(self): return self.report["ThirdSlot"]
+    def deferred(self): return self.report["Deferred"]
+    def catchup(self): return self.report["Catchup"]
+    def resize(self): return self.report["Resize"]
+    def fractional(self): return self.report["Fractional"]
+    def commits(self): return self.report["Commits"]
+    def releases(self): return self.report["Releases"]
+    def max_busy(self): return self.report["MaxBusy"]
+    def preconfigure_rejected(self): return int(self.report["PreconfigureRejected"])
+    def exact(self): return int(self.report["Exact"])
+    def wake(self): return int(self.report["Wake"])
+    def suspension(self): return int(self.report["Suspension"])
+    def no_busy_overwrite(self): return int(self.report["NoBusyOverwrite"])

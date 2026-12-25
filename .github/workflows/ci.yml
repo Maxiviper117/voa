@@ -54,7 +54,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev libgl1-mesa-dri libvulkan-dev fonts-dejavu-core
+          sudo apt-get install -y build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev libgl1-mesa-dri libvulkan-dev libwayland-dev weston fonts-dejavu-core
 
       - name: Install Windows UCRT64 compiler
         if: runner.os == 'Windows'
@@ -151,6 +151,34 @@ jobs:
             "$RUNNER_TEMP/commands/$demo" -capture "$RUNNER_TEMP/$demo"
             test -s "$(find "$RUNNER_TEMP/$demo" -name '*.png' -print -quit)"
           done
+
+      - name: Compile and test native Wayland CPU
+        if: runner.os == 'Linux'
+        run: |
+          export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
+          go test -tags nativewayland ./internal/platform/wayland ./internal/platform
+          go test -race -tags nativewayland ./internal/platform/wayland
+          go build -tags nativewayland -o "$RUNNER_TEMP/wayland-commands/" ./cmd/...
+          for exe in "$RUNNER_TEMP/wayland-commands/"*; do
+            if ldd "$exe" | grep -Ei "SDL|not found"; then exit 1; fi
+          done
+
+      - name: Exercise a real headless Wayland compositor
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export WAYLAND_DISPLAY=voa-ci
+          weston --backend=headless-backend.so --use-pixman --socket="$WAYLAND_DISPLAY" --idle-time=0 --width=1280 --height=960 --no-config --log="$RUNNER_TEMP/weston.log" &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; cat "$RUNNER_TEMP/weston.log" || true; rm -rf "$XDG_RUNTIME_DIR"' EXIT
+          for i in $(seq 1 100); do
+            if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+            if ! kill -0 "$compositor" 2>/dev/null; then exit 1; fi
+            sleep .1
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          VOA_WAYLAND_DESKTOP=1 go test -count=1 -tags nativewayland -run '^TestWayland(Desktop|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
 
       - name: Check Windows distribution notices
         if: runner.os == 'Windows'
