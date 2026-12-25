@@ -50,19 +50,29 @@ func (d *Driver) Close() uint32 {
 // Draw presents ordered solid GPU triangles. False with no error means the
 // frame was deferred, including zero extent, acquire not ready or resize.
 func (d *Driver) Draw(width, height uint32, clear [3]float32, vertices []Vertex, batches []Batch, atlas Atlas, capture bool) (bool, error) {
+	draws := make([]DrawBatch, len(batches))
+	for i, b := range batches {
+		draws[i] = DrawBatch{Batch: b, Pose: IdentityPose()}
+	}
+	return d.DrawScene(width, height, clear, vertices, 0, nil, draws, atlas, capture)
+}
+
+// DrawScene retains immutable geometry per slot for nonzero revisions. Transient
+// vertices are uploaded separately and do not invalidate the stable buffer.
+func (d *Driver) DrawScene(width, height uint32, clear [3]float32, vertices []Vertex, revision uint64, dynamic []Vertex, batches []DrawBatch, atlas Atlas, capture bool) (bool, error) {
 	if d.handle == nil {
 		return false, fmt.Errorf("Vulkan driver closed")
 	}
 	if (atlas.Revision == 0 && len(atlas.Pixels) != 0) || (atlas.Revision != 0 && len(atlas.Pixels) != AtlasSize*AtlasSize) {
 		return false, fmt.Errorf("invalid coverage atlas")
 	}
-	if unsafe.Sizeof(Vertex{}) != C.sizeof_VoaVulkanVertex || unsafe.Sizeof(Batch{}) != C.sizeof_VoaVulkanBatch ||
-		uint64(len(vertices)) > 67108864/C.sizeof_VoaVulkanVertex || len(batches) > 1000000 {
+	if unsafe.Sizeof(Vertex{}) != C.sizeof_VoaVulkanVertex || unsafe.Sizeof(DrawBatch{}) != C.sizeof_VoaVulkanBatch || unsafe.Sizeof(AtlasChange{}) != C.sizeof_VoaVulkanAtlasChange || len(atlas.Changes) > 256 ||
+		uint64(len(vertices))+uint64(len(dynamic)) > 67108864/C.sizeof_VoaVulkanVertex || len(batches) > 1000000 {
 		return false, fmt.Errorf("invalid Vulkan geometry ABI or length")
 	}
 	r := C.voa_vk_draw(d.handle, C.uint32_t(width), C.uint32_t(height), C.float(clear[0]), C.float(clear[1]), C.float(clear[2]),
-		(*C.VoaVulkanVertex)(unsafe.Pointer(unsafe.SliceData(vertices))), C.uint32_t(len(vertices)),
-		(*C.VoaVulkanBatch)(unsafe.Pointer(unsafe.SliceData(batches))), C.uint32_t(len(batches)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(atlas.Pixels))), C.uint64_t(atlas.Revision), flag(capture))
+		(*C.VoaVulkanVertex)(unsafe.Pointer(unsafe.SliceData(vertices))), C.uint32_t(len(vertices)), C.uint64_t(revision), (*C.VoaVulkanVertex)(unsafe.Pointer(unsafe.SliceData(dynamic))), C.uint32_t(len(dynamic)),
+		(*C.VoaVulkanBatch)(unsafe.Pointer(unsafe.SliceData(batches))), C.uint32_t(len(batches)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(atlas.Pixels))), C.uint64_t(atlas.Revision), C.uint64_t(atlas.Base), (*C.VoaVulkanAtlasChange)(unsafe.Pointer(unsafe.SliceData(atlas.Changes))), C.uint32_t(len(atlas.Changes)), flag(capture))
 	if r < 0 {
 		return false, fmt.Errorf("Vulkan: %s", C.GoString(C.voa_vk_error(d.handle)))
 	}
@@ -78,7 +88,7 @@ func (d *Driver) Stats() Stats {
 	return Stats{
 		Width: uint32(s.width), Height: uint32(s.height), Format: uint32(s.format), ViewFormat: uint32(s.viewFormat),
 		DeviceType: uint32(s.deviceType), Generations: uint32(s.generations),
-		Submitted: uint64(s.submitted), Presented: uint64(s.presented), AtlasUploads: uint64(s.atlasUploads), ValidationErrors: uint32(s.validationErrors),
+		Submitted: uint64(s.submitted), Presented: uint64(s.presented), AtlasUploads: uint64(s.atlasUploads), AtlasBytes: uint64(s.atlasBytes), GeometryBytes: uint64(s.geometryBytes), DynamicBytes: uint64(s.dynamicBytes), StagingBytes: uint64(s.stagingBytes), ValidationErrors: uint32(s.validationErrors),
 		Device: C.GoString(&s.device[0]),
 	}
 }

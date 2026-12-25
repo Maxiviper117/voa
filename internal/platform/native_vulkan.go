@@ -14,41 +14,61 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 )
 
+var vkGeometryRevision atomic.Uint64
+
 type vulkanGeometry struct {
-	atlas    vulkan.Atlas
-	vertices []vulkan.Vertex
-	batches  []vulkan.Batch
-	capture  bool
+	atlas     vulkan.Atlas
+	vertices  []vulkan.Vertex
+	batches   []vulkan.DrawBatch
+	dynamic   []vulkan.Vertex
+	stable    []vulkan.Batch
+	layers    []*Node
+	revision  uint64
+	capture   bool
+	reference bool
 }
 
+func (g *vulkanGeometry) invalidate() { g.revision = 0 }
+
 func (g *vulkanGeometry) begin() {
+	g.invalidate()
 	g.vertices = g.vertices[:0]
+	g.dynamic = g.dynamic[:0]
 	g.batches = g.batches[:0]
 }
 
-func (g *vulkanGeometry) draw(textured bool, vertices []C.GPUVertex, indices []C.int, width, height int) error {
+func appendVulkanVertices(target *[]vulkan.Vertex, textured bool, vertices []C.GPUVertex, indices []C.int, width, height int) (vulkan.Batch, error) {
 	if len(indices)%3 != 0 {
-		return fmt.Errorf("invalid triangle range")
+		return vulkan.Batch{}, fmt.Errorf("invalid triangle range")
 	}
-	first := len(g.vertices)
+	first := len(*target)
 	for _, i := range indices {
 		if i < 0 || int(i) >= len(vertices) {
-			return fmt.Errorf("invalid vertex index")
+			return vulkan.Batch{}, fmt.Errorf("invalid vertex index")
 		}
 		v := vertices[i]
 		p := vulkan.Vertex{X: float32(v.position.x), Y: float32(v.position.y), R: float32(v.color.r) / float32(C.channelMax), G: float32(v.color.g) / float32(C.channelMax), B: float32(v.color.b) / float32(C.channelMax), A: float32(v.color.a) / float32(C.channelMax), U: float32(v.tex_coord.x), V: float32(v.tex_coord.y)}
 		if textured {
 			p.Mask = 1
 		}
-		g.vertices = append(g.vertices, p)
+		*target = append(*target, p)
 	}
-	g.batches = append(g.batches, vulkan.Batch{First: uint32(first), Count: uint32(len(indices)), Width: uint32(width), Height: uint32(height)})
-	return nil
+	return vulkan.Batch{First: uint32(first), Count: uint32(len(indices)), Width: uint32(width), Height: uint32(height)}, nil
+}
+
+func (g *vulkanGeometry) draw(textured bool, vertices []C.GPUVertex, indices []C.int, width, height int) error {
+	batch, err := appendVulkanVertices(&g.vertices, textured, vertices, indices, width, height)
+	if err == nil {
+		g.batches = append(g.batches, vulkan.DrawBatch{Batch: batch, Pose: vulkan.IdentityPose()})
+	}
+	return err
 }
 
 func linearColor(v float32) float32 {
@@ -61,14 +81,88 @@ func linearColor(v float32) float32 {
 }
 
 func (g *vulkanGeometry) finish(w *Window, st *AtlasStats) error {
-	before := w.vulkan.Stats().AtlasUploads
-	ok, err := w.vulkan.Draw(uint32(w.Width), uint32(w.Height), [3]float32{linearColor(2. / 255), linearColor(6. / 255), linearColor(23. / 255)}, g.vertices, g.batches, g.atlas, g.capture)
+	before := w.vulkan.Stats()
+	atlas := g.atlas
+	if g.reference {
+		atlas.Base = 0
+		atlas.Changes = nil
+	}
+	ok, err := w.vulkan.DrawScene(uint32(w.Width), uint32(w.Height), [3]float32{linearColor(2. / 255), linearColor(6. / 255), linearColor(23. / 255)}, g.vertices, g.revision, g.dynamic, g.batches, atlas, g.capture)
 	if err != nil {
 		return renderError{err}
 	}
-	st.UploadBytes += int(w.vulkan.Stats().AtlasUploads-before) * vulkan.AtlasSize * vulkan.AtlasSize
+	after := w.vulkan.Stats()
+	st.UploadBytes += int(after.AtlasBytes - before.AtlasBytes)
+	st.GeometryUploadBytes += int(after.GeometryBytes - before.GeometryBytes)
+	st.DynamicGeometryBytes += int(after.DynamicBytes - before.DynamicBytes)
+	st.StagingBytes += int(after.StagingBytes - before.StagingBytes)
 	st.Deferred = !ok
 	return nil
+}
+
+// drawVulkanMotion caches static and per-layer original vertices. Only poses
+// and coverage requiring subpixel rerasterization change on a warm frame.
+func (a *AtlasRenderer) drawVulkanMotion(poses []LayerPose, spans, textSpans []vertexSpan, st *AtlasStats, start motionClock, shot string) error {
+	g := &a.vkGeometry
+	g.capture = shot != ""
+	width, height := a.w.Width, a.w.Height
+	if g.revision == 0 || !slices.EqualFunc(g.layers, poses, func(n *Node, p LayerPose) bool { return n == p.Node }) {
+		g.begin()
+		g.stable = g.stable[:0]
+		g.layers = g.layers[:0]
+		appendStable := func(textured bool, v []C.GPUVertex, indices []C.int) error {
+			b, e := appendVulkanVertices(&g.vertices, textured, v, indices, width, height)
+			if e == nil {
+				g.stable = append(g.stable, b)
+			}
+			return e
+		}
+		if e := appendStable(false, a.solid, staticIndices(a.solidIndices, spans)); e != nil {
+			return e
+		}
+		if e := appendStable(true, a.textured, staticIndices(a.texturedIndices, textSpans)); e != nil {
+			return e
+		}
+		for i, p := range poses {
+			r, t := spans[i], textSpans[i]
+			if e := appendStable(false, a.solid, a.solidIndices[r.indexStart:r.indexEnd]); e != nil {
+				return e
+			}
+			if e := appendStable(true, a.textured, a.texturedIndices[t.indexStart:t.indexEnd]); e != nil {
+				return e
+			}
+			g.layers = append(g.layers, p.Node)
+		}
+		g.revision = vkGeometryRevision.Add(1)
+	}
+	g.dynamic = g.dynamic[:0]
+	g.batches = g.batches[:0]
+	add := func(b vulkan.Batch, p vulkan.Pose, dynamic uint32) {
+		if b.Count == 0 {
+			return
+		}
+		g.batches = append(g.batches, vulkan.DrawBatch{Batch: b, Pose: p, Dynamic: dynamic})
+	}
+	add(g.stable[0], vulkan.IdentityPose(), 0)
+	add(g.stable[1], vulkan.IdentityPose(), 0)
+	for i, p := range poses {
+		sn, cs := math.Sincos(p.Angle)
+		pose := vulkan.Pose{CX: float32(p.Node.Bounds.X + p.Node.Bounds.W/2), CY: float32(p.Node.Bounds.Y + p.Node.Bounds.H/2), CS: float32(cs * p.Scale), SN: float32(sn * p.Scale), X: float32(p.X), Y: float32(p.Y), Opacity: float32(p.Opacity)}
+		if a.rerasterShapePose(p) {
+			v, indices := a.coveragePose(p)
+			b, e := appendVulkanVertices(&g.dynamic, false, v, indices, width, height)
+			if e != nil {
+				return e
+			}
+			add(b, vulkan.IdentityPose(), 1)
+		} else {
+			add(g.stable[2+2*i], pose, 0)
+		}
+		add(g.stable[3+2*i], pose, 0)
+	}
+	st.GeometryCalls = len(g.batches)
+	st.Prepare = start.elapsed()
+	return g.finish(a.w, st)
 }
 
 func openVulkanRenderer(title string, width, height int, policy Renderer) (*Window, *AtlasRenderer, error) {

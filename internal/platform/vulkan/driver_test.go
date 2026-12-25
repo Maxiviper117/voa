@@ -175,3 +175,68 @@ func TestHeadlessCaptureOnDemand(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestHeadlessIncrementalAtlas(t *testing.T) {
+	if os.Getenv("VOA_VULKAN_HEADLESS") != "1" {
+		t.Skip("requires explicit headless WSI and validation")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	d, err := Open(Surface{Headless: true, Validation: true, Readback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if n := d.Close(); n != 0 {
+			t.Errorf("validation errors: %d", n)
+		}
+	}()
+	v := rect(0, 0, 8, 8, [4]float32{0, 0, 0, 1})
+	for i := range v {
+		v[i].Mask = 1
+		v[i].U = 0.5 / AtlasSize
+		v[i].V = 0.5 / AtlasSize
+	}
+	b := []Batch{{0, 6, 0, 0, 32, 32}}
+	a := Atlas{Revision: 1, Pixels: make([]byte, AtlasSize*AtlasSize)}
+	draw := func(want byte) {
+		until(t, func() (bool, error) { return d.Draw(32, 32, [3]float32{1, 1, 1}, v, b, a, false) })
+		p := make([]byte, 32*32*4)
+		until(t, func() (bool, error) { return d.Read(p) })
+		if p[0] != want || p[1] != want || p[2] != want {
+			t.Fatalf("mask %v, expected %d", p[:4], want)
+		}
+	}
+	draw(255)
+	draw(255)
+	base := d.Stats()
+	a.Pixels[0] = 255
+	if !a.Record(2, 0, 0, 1, 1) {
+		t.Fatal("change rejected")
+	}
+	draw(0)
+	draw(0)
+	s := d.Stats()
+	if s.AtlasBytes-base.AtlasBytes != 2 {
+		t.Fatalf("expected one byte per slot, got %d", s.AtlasBytes-base.AtlasBytes)
+	}
+	// Both slots missed two overlapping changes; copy the final rectangle once.
+	a.Pixels[0] = 0
+	a.Record(3, 0, 0, 1, 1)
+	a.Pixels[0] = 255
+	a.Record(4, 0, 0, 1, 1)
+	draw(0)
+	draw(0)
+	s2 := d.Stats()
+	if s2.AtlasBytes-s.AtlasBytes != 2 || s2.ValidationErrors != 0 {
+		t.Fatal(s2)
+	}
+	// Dropped history must force complete replacement rather than stale sampling.
+	a = Atlas{Revision: 500, Pixels: make([]byte, AtlasSize*AtlasSize), Base: 500}
+	draw(255)
+	draw(255)
+	if got := d.Stats().AtlasBytes - s2.AtlasBytes; got != 2*AtlasSize*AtlasSize {
+		t.Fatal(got)
+	}
+	t.Logf("delta: two one-byte GPU uploads vs two full 1 MiB atlases; overlap coalesced, history gap fully replaced")
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	engine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/internal/threadid"
 	"github.com/Maxiviper117/voa/ui"
 	"github.com/Maxiviper117/voa/unified"
@@ -171,7 +172,7 @@ func RunUnified() {
 		if ok {
 			must(r.Apply(s))
 		}
-		_, e = r.Present("")
+		_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present("") })
 		must(e)
 	}
 	native := func(i ui.NativeInput) unified.Event {
@@ -277,9 +278,11 @@ func RunUnified() {
 		r.Advance(time.Since(start))
 		st, e := r.Present("")
 		must(e)
-		frames++
-		bytes += st.UploadBytes
-		positions[int(r.Position(3))] = true
+		if !st.Deferred {
+			frames++
+			bytes += st.UploadBytes
+			positions[int(r.Position(3))] = true
+		}
 		if !queuedOK && time.Since(stallStart) > 160*time.Millisecond {
 			queued = native(ui.NativeInput{Kind: 4, Text: " [queued]"})
 			if queued.Target.ID != 4 || !queue.Offer(queued) {
@@ -309,9 +312,11 @@ func RunUnified() {
 	}
 	// Let reorder settle and re-present. Hit-testing after actual resize must still target the intended key.
 	r.Advance(time.Since(start) + 3*time.Second)
-	_, e = r.Present(filepath.Join(*out, "unified-after.png"))
+	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
 	must(e)
-	_, e = atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
+	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) {
+		return atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
+	})
 	must(e)
 	final := click(3, "toggle")
 	if !final.Accepted || !final.Done3 || final.Done4 {
@@ -323,9 +328,11 @@ func RunUnified() {
 		log.Fatal("missing final revision")
 	}
 	must(r.Apply(s))
-	_, e = r.Present(filepath.Join(*out, "unified-after.png"))
+	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
 	must(e)
-	_, e = atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
+	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) {
+		return atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
+	})
 	must(e)
 	name, device := w.Backend()
 	if atlas.OwnCPU() {

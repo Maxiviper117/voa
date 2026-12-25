@@ -247,3 +247,17 @@ class NativeVulkanWSI:
     def clip(self): return min(self.report["Clip"][:3])
     def blend(self): return int(all(187 <= x <= 189 for x in self.report["Blend"][:3]))
     def green(self): return self.report["Green"][1]
+
+
+class NativeVulkanRetained:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_VULKAN_RETAINED_REPORT"]) / "retained.json").read_text())
+
+    def atlas_delta(self): return self.report["atlas_delta"]
+    def warm_staging(self): return self.report["warm_staging"]
+    def warm_geometry(self): return self.report["warm_geometry"]
+    def warm_frames(self): return self.report["warm_frames"]
+    def validation(self): return self.report["validation"]
+    def exact_frames(self): return self.report["exact_frames"]

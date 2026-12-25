@@ -65,6 +65,7 @@ type AtlasStats struct {
 	Deferred                                                                            bool
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls      int
 	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles, DirectRects, FullRepaint int
+	GeometryUploadBytes, DynamicGeometryBytes, StagingBytes                             int
 	Layout, Prepare, Submit                                                             time.Duration
 	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present                   time.Duration
 	TileDamage, TileReplay, TileJoin, TileCopy                                          time.Duration
@@ -274,7 +275,9 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 				a.vkGeometry.atlas.Pixels[(e.y+y)*vulkan.AtlasSize+e.x+x] = byte(pixels[y*e.w+x] >> 24)
 			}
 		}
-		a.vkGeometry.atlas.Revision = vkAtlasRevision.Add(1)
+		if !a.vkGeometry.atlas.Record(vkAtlasRevision.Add(1), uint32(e.x), uint32(e.y), uint32(e.w), uint32(e.h)) {
+			return e, fmt.Errorf("invalid native Vulkan atlas revision")
+		}
 		a.stats.CPUAtlasBytes += e.w * e.h
 	} else if a.blend.enabled() {
 		if err := a.blend.upload(e.x, e.y, e.w, e.h, unsafe.Pointer(m.pixels)); err != nil {
@@ -442,7 +445,11 @@ func (a *AtlasRenderer) vectorBorder(b Rect, radius, width float64, stroke, back
 
 func (a *AtlasRenderer) shapes(n *Node) {
 	start, indexStart := len(a.solid), len(a.solidIndices)
+	clips := a.shapeCoverage.clipCount
 	defer func() {
+		if a.shapeCoverage.clippedLayers != nil {
+			a.shapeCoverage.clippedLayers[n] = a.shapeCoverage.clipCount != clips
+		}
 		if a.expFixedPatch && n.Kind == "input" && n.Caret >= 0 && len(a.solid) > start {
 			a.solid, a.solidIndices = experimentReserve(a.solid, a.solidIndices, start, 16, 48)
 		}
@@ -611,6 +618,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 }
 
 func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (AtlasStats, error) {
+	a.vkGeometry.invalidate()
 	defer a.withScaledStyles(root)()
 	a.stats = AtlasStats{}
 	if a.own != nil {
@@ -625,7 +633,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		root.Layout(Rect{X: 0, Y: 0, W: float64(a.w.Width), H: float64(a.w.Height)})
 		a.stats.Layout = time.Since(t)
 		a.solidRanges = map[*Node]vertexSpan{}
-		a.shapeCoverage.clipped = false
+		a.resetShapeClipping()
 		a.shapeCoverage.group = 0
 		a.solid = a.solid[:0]
 		a.solidIndices = a.solidIndices[:0]

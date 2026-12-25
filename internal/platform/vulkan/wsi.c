@@ -48,7 +48,8 @@ typedef struct {
     VkSemaphore acquire,rendered;
     VkFence acquired,submit,present;
     int acquiring,submitting,presenting;
-    Buffer vertices,readback,staging;
+    Buffer vertices,dynamic,readback,staging;
+    uint64_t geometryRevision;uint32_t geometryCount;
     VkImage atlas;VkDeviceMemory atlasMemory;VkImageView atlasView;VkDescriptorSet atlasSet;
     uint64_t atlasRevision;int atlasReady;
     uint32_t readSize;
@@ -145,7 +146,7 @@ uint32_t voa_vk_close(VoaVulkan *v){
                 v->WaitForFences(v->device,1,&f->acquired,VK_TRUE,UINT64_MAX);
             if(f->presenting&&v->WaitForFences)
                 v->WaitForFences(v->device,1,&f->present,VK_TRUE,UINT64_MAX);
-            free_buffer(v,&f->vertices);free_buffer(v,&f->readback);free_buffer(v,&f->staging);
+            free_buffer(v,&f->vertices);free_buffer(v,&f->dynamic);free_buffer(v,&f->readback);free_buffer(v,&f->staging);
             if(f->atlasView)v->DestroyImageView(v->device,f->atlasView,NULL);
             if(f->atlas)v->DestroyImage(v->device,f->atlas,NULL);
             if(f->atlasMemory)v->FreeMemory(v->device,f->atlasMemory,NULL);
@@ -414,7 +415,7 @@ static int create_pipeline(VoaVulkan *v){
     shader.codeSize=sizeof(solid_frag);shader.pCode=solid_frag;
     VkResult result=v->CreateShaderModule(v->device,&shader,NULL,&fragment);
     if(result!=VK_SUCCESS){v->DestroyShaderModule(v->device,vertex,NULL);return fail(v,"fragment shader",result);}
-    VkPushConstantRange push={.stageFlags=VK_SHADER_STAGE_VERTEX_BIT,.size=2*sizeof(float)};
+    VkPushConstantRange push={.stageFlags=VK_SHADER_STAGE_VERTEX_BIT,.size=9*sizeof(float)};
     VkPipelineLayoutCreateInfo layout={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&v->descriptors,.pushConstantRangeCount=1,.pPushConstantRanges=&push};
     result=v->CreatePipelineLayout(v->device,&layout,NULL,&v->layout);
     if(result==VK_SUCCESS){
@@ -446,6 +447,57 @@ static int create_pipeline(VoaVulkan *v){
     v->DestroyShaderModule(v->device,fragment,NULL);v->DestroyShaderModule(v->device,vertex,NULL);
     if(result!=VK_SUCCESS)return fail(v,"solid pipeline",result);
     return 1;
+}
+// Build a bounded set of tightly packed dirty copies. A slot that missed
+// journal history receives a full replacement, never a stale partial atlas.
+static int atlas_copies(Frame *f,uint64_t revision,uint64_t base,const VoaVulkanAtlasChange *changes,uint32_t count,
+                        VkBufferImageCopy *copies,uint32_t *copyCount,VkDeviceSize *bytes){
+    *bytes=0;*copyCount=0;
+    if(f->atlasReady&&f->atlasRevision==revision)return 0;
+    int valid=f->atlasReady&&base&&base<=f->atlasRevision&&f->atlasRevision<revision&&count&&count<=256&&changes;
+    uint64_t previous=base;int known=f->atlasRevision==base;
+    VkDeviceSize offset=0;
+    if(valid)for(uint32_t i=0;i<count;i++){
+        const VoaVulkanAtlasChange *p=changes+i;
+        if(p->revision<=previous||p->revision>revision||!p->width||!p->height||p->x>=ATLAS_SIZE||p->y>=ATLAS_SIZE||
+            p->width>ATLAS_SIZE-p->x||p->height>ATLAS_SIZE-p->y){valid=0;break;}
+        previous=p->revision;known|=p->revision==f->atlasRevision;
+        if(p->revision<=f->atlasRevision)continue;
+        offset=(offset+3)&~(VkDeviceSize)3;
+        VkDeviceSize size=(VkDeviceSize)p->width*p->height;
+        if(offset+size>ATLAS_BYTES){valid=0;break;}
+        copies[*copyCount]=(VkBufferImageCopy){.bufferOffset=offset,.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
+            .imageOffset={(int32_t)p->x,(int32_t)p->y,0},.imageExtent={p->width,p->height,1}};
+        (*copyCount)++;offset+=size;*bytes+=size;
+    }
+    // Vulkan copy regions must not race on the same destination pixels.
+    // Collapse overlapping journal writes into a single final-state rectangle.
+    if(valid&&*copyCount>1){
+        int overlap=0;uint32_t left=ATLAS_SIZE,top=ATLAS_SIZE,right=0,bottom=0;
+        for(uint32_t i=0;i<*copyCount;i++){
+            VkBufferImageCopy *a=copies+i;
+            uint32_t ax=(uint32_t)a->imageOffset.x,ay=(uint32_t)a->imageOffset.y,ar=ax+a->imageExtent.width,ab=ay+a->imageExtent.height;
+            if(ax<left)left=ax;
+            if(ay<top)top=ay;
+            if(ar>right)right=ar;
+            if(ab>bottom)bottom=ab;
+            for(uint32_t j=0;j<i;j++){
+                VkBufferImageCopy *b=copies+j;
+                uint32_t bx=(uint32_t)b->imageOffset.x,by=(uint32_t)b->imageOffset.y;
+                if(ax<bx+b->imageExtent.width&&bx<ar&&ay<by+b->imageExtent.height&&by<ab)overlap=1;
+            }
+        }
+        if(overlap){
+            copies[0]=(VkBufferImageCopy){.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageOffset={(int32_t)left,(int32_t)top,0},
+                .imageExtent={right-left,bottom-top,1}};
+            *copyCount=1;*bytes=(VkDeviceSize)(right-left)*(bottom-top);offset=*bytes;
+        }
+    }
+    if(!valid||!known||previous!=revision||!*copyCount){
+        copies[0]=(VkBufferImageCopy){.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={ATLAS_SIZE,ATLAS_SIZE,1}};
+        *copyCount=1;*bytes=ATLAS_BYTES;offset=ATLAS_BYTES;
+    }
+    return (int)offset;
 }
 static uint32_t clamp(uint32_t x,uint32_t low,uint32_t high){return x<low?low:x>high?high:x;}
 static int recreate_swapchain(VoaVulkan *v,uint32_t width,uint32_t height){
@@ -533,14 +585,16 @@ static int recreate_swapchain(VoaVulkan *v,uint32_t width,uint32_t height){
     return 1;
 }
 int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,float b,
-    const VoaVulkanVertex *vertices,uint32_t vertexCount,const VoaVulkanBatch *batches,uint32_t batchCount,const uint8_t *atlas,uint64_t atlasRevision,int capture){
+    const VoaVulkanVertex *vertices,uint32_t vertexCount,uint64_t geometryRevision,const VoaVulkanVertex *dynamic,uint32_t dynamicCount,const VoaVulkanBatch *batches,uint32_t batchCount,const uint8_t *atlas,uint64_t atlasRevision,uint64_t atlasBase,const VoaVulkanAtlasChange *changes,uint32_t changeCount,int capture){
     if(v->failed)return VOA_VK_FAILED;
     if(!width||!height)return VOA_VK_DEFERRED;
-    if((vertexCount&&!vertices)||(batchCount&&!batches)||vertexCount>67108864/sizeof(*vertices)||batchCount>1000000)
+    if((vertexCount&&!vertices)||(batchCount&&!batches)||(dynamicCount&&!dynamic)||(uint64_t)vertexCount+dynamicCount>67108864/sizeof(*vertices)||batchCount>1000000)
         return fail(v,"invalid geometry count",VK_ERROR_INITIALIZATION_FAILED);
-    for(uint32_t i=0;i<batchCount;i++)
-        if(batches[i].first>vertexCount||batches[i].count>vertexCount-batches[i].first||batches[i].count%3)
+    for(uint32_t i=0;i<batchCount;i++){
+        uint32_t count=batches[i].dynamic?dynamicCount:vertexCount;
+        if(batches[i].dynamic>1||batches[i].first>count||batches[i].count>count-batches[i].first||batches[i].count%3)
             return fail(v,"invalid draw range",VK_ERROR_INITIALIZATION_FAILED);
+    }
     if(!v->swapchain||v->recreate||v->requested.width!=width||v->requested.height!=height){
         int result=recreate_swapchain(v,width,height);if(result<=0)return result;
     }
@@ -548,21 +602,6 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
     if(capture&&!v->captureSupported)return fail(v,"surface lacks capture support",VK_ERROR_FORMAT_NOT_SUPPORTED);
     Frame *f=v->frames+v->slot;
     int ready=release_frame(v,f);if(ready<=0)return ready;
-    int upload=!f->atlasReady||f->atlasRevision!=atlasRevision;
-    if(upload){
-        if(reserve_buffer(v,&f->staging,ATLAS_BYTES,VK_BUFFER_USAGE_TRANSFER_SRC_BIT)<0)return VOA_VK_FAILED;
-        if(atlas)memcpy(f->staging.mapped,atlas,ATLAS_BYTES);else memset(f->staging.mapped,0,ATLAS_BYTES);
-    }
-    if(vertexCount){
-        VkDeviceSize size=(VkDeviceSize)vertexCount*sizeof(*vertices);
-        if(reserve_buffer(v,&f->vertices,size,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)<0)return VOA_VK_FAILED;
-        memcpy(f->vertices.mapped,vertices,(size_t)size);
-    }
-    if(capture){
-        VkDeviceSize size=(VkDeviceSize)v->extent.width*v->extent.height*4;
-        if(reserve_buffer(v,&f->readback,size,VK_BUFFER_USAGE_TRANSFER_DST_BIT)<0)return VOA_VK_FAILED;
-        f->readSize=(uint32_t)size;
-    }else f->readSize=0;
     uint32_t index;
     CHECK(v,ResetFences(v->device,1,&f->acquired));
     VkResult result=v->AcquireNextImageKHR(v->device,v->swapchain,0,f->acquire,f->acquired,&index);
@@ -571,6 +610,35 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
     if(result!=VK_SUCCESS&&result!=VK_SUBOPTIMAL_KHR)return fail(v,"acquire image",result);
     f->acquiring=1;
     if(result==VK_SUBOPTIMAL_KHR)v->recreate=1;
+    VkBufferImageCopy copies[256];uint32_t copyCount;VkDeviceSize atlasBytes;
+    int upload=atlas_copies(f,atlasRevision,atlasBase,changes,changeCount,copies,&copyCount,&atlasBytes);
+    if(upload){
+        if(reserve_buffer(v,&f->staging,(VkDeviceSize)upload,VK_BUFFER_USAGE_TRANSFER_SRC_BIT)<0)return VOA_VK_FAILED;
+        for(uint32_t i=0;i<copyCount;i++){
+            VkBufferImageCopy *p=copies+i;
+            for(uint32_t row=0;row<p->imageExtent.height;row++){
+                uint8_t *dst=(uint8_t*)f->staging.mapped+p->bufferOffset+(size_t)row*p->imageExtent.width;
+                if(atlas)memcpy(dst,atlas+(p->imageOffset.y+row)*ATLAS_SIZE+p->imageOffset.x,p->imageExtent.width);
+                else memset(dst,0,p->imageExtent.width);
+            }
+        }
+    }
+    int geometryUpload=vertexCount&&(!geometryRevision||f->geometryRevision!=geometryRevision||f->geometryCount!=vertexCount);
+    if(geometryUpload){
+        VkDeviceSize size=(VkDeviceSize)vertexCount*sizeof(*vertices);
+        if(reserve_buffer(v,&f->vertices,size,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)<0)return VOA_VK_FAILED;
+        memcpy(f->vertices.mapped,vertices,(size_t)size);
+    }
+    if(dynamicCount){
+        VkDeviceSize size=(VkDeviceSize)dynamicCount*sizeof(*dynamic);
+        if(reserve_buffer(v,&f->dynamic,size,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)<0)return VOA_VK_FAILED;
+        memcpy(f->dynamic.mapped,dynamic,(size_t)size);
+    }
+    if(capture){
+        VkDeviceSize size=(VkDeviceSize)v->extent.width*v->extent.height*4;
+        if(reserve_buffer(v,&f->readback,size,VK_BUFFER_USAGE_TRANSFER_DST_BIT)<0)return VOA_VK_FAILED;
+        f->readSize=(uint32_t)size;
+    }else f->readSize=0;
     CHECK(v,ResetCommandBuffer(f->command,0));
     VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     CHECK(v,BeginCommandBuffer(f->command,&begin));
@@ -582,8 +650,7 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
             .subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         v->CmdPipelineBarrier(f->command,f->atlasReady?VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&image);
-        VkBufferImageCopy copy={.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={ATLAS_SIZE,ATLAS_SIZE,1}};
-        v->CmdCopyBufferToImage(f->command,f->staging.buffer,f->atlas,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        v->CmdCopyBufferToImage(f->command,f->staging.buffer,f->atlas,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,copyCount,copies);
         image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         image.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         v->CmdPipelineBarrier(f->command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,NULL,0,NULL,1,&image);
@@ -592,20 +659,24 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
     VkRenderPassBeginInfo pass={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=capture?v->capturePass:v->pass,.framebuffer=v->framebuffers[index],
         .renderArea={{0,0},v->extent},.clearValueCount=1,.pClearValues=&color};
     v->CmdBeginRenderPass(f->command,&pass,VK_SUBPASS_CONTENTS_INLINE);
-    if(vertexCount){
+    if(vertexCount||dynamicCount){
         VkViewport viewport={0,0,(float)v->extent.width,(float)v->extent.height,0,1};
-        float scale[]={2.f/v->extent.width,2.f/v->extent.height};
         VkDeviceSize offset=0;
         v->CmdBindPipeline(f->command,VK_PIPELINE_BIND_POINT_GRAPHICS,v->pipeline);
         v->CmdBindDescriptorSets(f->command,VK_PIPELINE_BIND_POINT_GRAPHICS,v->layout,0,1,&f->atlasSet,0,NULL);
         v->CmdSetViewport(f->command,0,1,&viewport);
-        v->CmdPushConstants(f->command,v->layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(scale),scale);
-        v->CmdBindVertexBuffers(f->command,0,1,&f->vertices.buffer,&offset);
+        uint32_t bound=2;
         for(uint32_t i=0;i<batchCount;i++){
             const VoaVulkanBatch *draw=batches+i;
             uint32_t x=clamp(draw->x,0,v->extent.width),y=clamp(draw->y,0,v->extent.height);
             VkRect2D clip={{(int32_t)x,(int32_t)y},{clamp(draw->width,0,v->extent.width-x),clamp(draw->height,0,v->extent.height-y)}};
             if(!clip.extent.width||!clip.extent.height||!draw->count)continue;
+            if(bound!=draw->dynamic){
+                VkBuffer buffer=draw->dynamic?f->dynamic.buffer:f->vertices.buffer;
+                v->CmdBindVertexBuffers(f->command,0,1,&buffer,&offset);bound=draw->dynamic;
+            }
+            float pose[]={2.f/v->extent.width,2.f/v->extent.height,draw->cx,draw->cy,draw->cs,draw->sn,draw->dx,draw->dy,draw->opacity};
+            v->CmdPushConstants(f->command,v->layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(pose),pose);
             v->CmdSetScissor(f->command,0,1,&clip);v->CmdDraw(f->command,draw->count,1,draw->first,0);
         }
     }
@@ -628,7 +699,11 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
     CHECK(v,ResetFences(v->device,1,&f->submit));
     CHECK(v,QueueSubmit(v->queue,1,&submit,f->submit));
     f->submitting=1;v->stats.submitted++;v->lastSlot=(int)v->slot;
-    if(upload){f->atlasReady=1;f->atlasRevision=atlasRevision;v->stats.atlasUploads++;}
+    if(upload){f->atlasReady=1;f->atlasRevision=atlasRevision;v->stats.atlasUploads++;v->stats.atlasBytes+=atlasBytes;}
+        if(geometryUpload){v->stats.geometryBytes+=(uint64_t)vertexCount*sizeof(*vertices);}
+    f->geometryRevision=geometryRevision;f->geometryCount=vertexCount;
+    v->stats.dynamicBytes+=(uint64_t)dynamicCount*sizeof(*dynamic);
+    v->stats.stagingBytes+=atlasBytes+(geometryUpload?(uint64_t)vertexCount*sizeof(*vertices):0)+(uint64_t)dynamicCount*sizeof(*dynamic);
     CHECK(v,ResetFences(v->device,1,&f->present));
     VkSwapchainPresentFenceInfoEXT fence={.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT,.swapchainCount=1,.pFences=&f->present};
     VkPresentInfoKHR present={.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,.pNext=&fence,.waitSemaphoreCount=1,.pWaitSemaphores=&f->rendered,

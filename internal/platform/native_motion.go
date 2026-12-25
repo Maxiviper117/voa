@@ -112,6 +112,10 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if err := a.drawOwnMotion(poses, spans, textSpans, &st, start); err != nil {
 			return st, err
 		}
+	} else if a.w.vulkan != nil && !a.vkGeometry.reference {
+		if err := a.drawVulkanMotion(poses, spans, textSpans, &st, start, shot); err != nil {
+			return st, err
+		}
 	} else if !preciseMotion && !a.blend.enabled() && a.gpu.enabled(a.w) {
 		if err := a.drawGPU(poses, spans, textSpans, &st, start); err != nil {
 			return st, err
@@ -217,6 +221,7 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.expDamage.prepare(root)
 
 	a.gpu.invalidate()
+	a.vkGeometry.invalidate()
 	if a.own != nil {
 		a.own.invalidateStatic()
 	}
@@ -231,7 +236,7 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.solid = a.solid[:0]
 	a.solidIndices = a.solidIndices[:0]
 	a.solidRanges = map[*Node]vertexSpan{}
-	a.shapeCoverage.clipped = false
+	a.resetShapeClipping()
 	a.shapeCoverage.group = 0
 	a.shapes(root)
 	a.textured = a.textured[:0]

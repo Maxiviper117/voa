@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	engine "github.com/Maxiviper117/voa/internal/render"
 	"github.com/Maxiviper117/voa/internal/threadid"
 	"github.com/Maxiviper117/voa/ui"
 	"github.com/Maxiviper117/voa/unified"
@@ -88,7 +89,11 @@ func main() {
 	if app.appTID == renderTID {
 		log.Fatal("app and renderer share a thread")
 	}
-	draw := func(path string) ui.AtlasStats { st, e := l.Present(path); must(e); return st }
+	draw := func(path string) ui.AtlasStats {
+		st, e := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return l.Present(path) })
+		must(e)
+		return st
+	}
 	draw("")
 	if *gallery {
 		x, y, ok := l.Displayed.Point(0, more)
