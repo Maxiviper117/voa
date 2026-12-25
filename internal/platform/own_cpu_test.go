@@ -15,7 +15,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 	if os.Getenv("SDL_VIDEODRIVER") == "" {
 		t.Setenv("SDL_VIDEODRIVER", "dummy")
 	}
-	w, a, e := OpenRenderer("Voa CPU complete scene", 400, 300, CPU)
+	w, a, e := openDefaultTestRenderer(t, "Voa CPU complete scene", 400, 300, CPU)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -112,7 +112,7 @@ func TestProductionOwnCPUAutoFallback(t *testing.T) {
 	if os.Getenv("SDL_VIDEODRIVER") == "" {
 		t.Setenv("SDL_VIDEODRIVER", "dummy")
 	}
-	w, a, e := OpenRenderer("Auto fallback", 340, 260, Auto)
+	w, a, e := openDefaultTestRenderer(t, "Auto fallback", 340, 260, Auto)
 	if e != nil {
 		t.Fatal(e)
 	}

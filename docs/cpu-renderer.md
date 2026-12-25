@@ -157,7 +157,7 @@ SDL_VIDEODRIVER=dummy make run-unified BACKEND=blend2d ARGS="-blend2d -capture d
 
 Native renderer tests can keep the screenshots by setting
 `VOA_TEST_CAPTURE_DIR` to a different directory per run. Use
-`VOA_TEST_RENDERER=sdl2` without tags, `sdl3software` with `-tags=sdl3gpu`,
+`VOA_TEST_RENDERER=sdl2` with `-tags legacysdl`, `sdl3software` with `-tags=sdl3gpu`,
 `sdl3gpu` with that tag and lavapipe configured, or `blend2d` with both tags.
 
 ## Baseline instrumentation (work in progress)

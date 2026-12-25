@@ -27,7 +27,8 @@ func QueueWindowClose(w *Window) bool {
 // QueueQuit enqueues native quit for owner-thread lifecycle fixtures.
 func QueueQuit() bool { return queueLegacyQuit() }
 
-// QueueExpose requests a redraw through the native window watch.
+// QueueExpose requests a redraw through the native window watch. Native
+// hosts require the owner thread; workers must use a registered FrameWake.
 func QueueExpose(w *Window) bool { return w.injectChange(false) }
 
 // QueueKey enqueues a native key without consuming earlier pending input.

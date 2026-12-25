@@ -3,7 +3,7 @@
 Native single-window interactive control gallery (no browser). Run:
 ```sh
 go run ./cmd/kitchen
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/kitchen -capture artifacts/kitchen
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/kitchen -capture artifacts/kitchen
 go test -race ./...
 go vet ./...
 bash model/verify-controls.sh

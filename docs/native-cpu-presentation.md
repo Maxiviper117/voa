@@ -1,7 +1,10 @@
 # Native CPU framebuffer presentation
 
-This is the first dependency-removal slice, not a replacement of the entire
-SDL host. `ui.CPU` and the CPU branch of `ui.Auto` still use SDL to create the
+This document describes the original framebuffer dependency-removal slice.
+The current default build uses the [native window host](native-window-host.md),
+which owns both window and framebuffer without SDL. For the historical
+SDL-host comparisons below, explicitly build with `legacysdl` or `sdl3gpu`.
+In those builds, `ui.CPU` and the CPU branch of `ui.Auto` still use SDL to create the
 window, deliver input, pump lifecycle events, and query logical display units.
 The native presentation target owns the physical surface and presents Voa's
 opaque ARGB canvas directly. SDL's renderer, framebuffer texture and glyph
@@ -18,8 +21,8 @@ texture are not created for that path; Cairo is retained as a 1×1 font context.
   presentation failures, never silently fall back.
 
 ```sh
-VOA_CPU_PRESENT=auto make run-kitchen
-VOA_CPU_PRESENT=native make run-workspace
+VOA_CPU_PRESENT=auto make run-kitchen BACKEND=sdl2
+VOA_CPU_PRESENT=native make run-workspace BACKEND=sdl2
 ```
 
 PowerShell: `$env:VOA_CPU_PRESENT = 'native'` before launching a CPU app.

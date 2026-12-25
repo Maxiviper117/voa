@@ -24,9 +24,9 @@ Headless rendering and verification:
 ```sh
 go test -race ./...
 go vet ./...
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/kitchen -capture artifacts/kitchen
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/behaviorlab -capture artifacts/behavior-lab
-SDL_VIDEODRIVER=offscreen go run -race ./cmd/unified -capture artifacts/unified
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/kitchen -capture artifacts/kitchen
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/behaviorlab -capture artifacts/behavior-lab
+SDL_VIDEODRIVER=offscreen go run -tags legacysdl -race ./cmd/unified -capture artifacts/unified
 ```
 
 The optional formal models need the TLA-ts CLI (`tla`) on PATH.

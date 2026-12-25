@@ -1,4 +1,4 @@
-//go:build nativeonly || ((linux || (windows && amd64)) && sdl3gpu)
+//go:build (nativeonly || !legacysdl || sdl3gpu) && (linux || (windows && amd64))
 
 package platform
 
@@ -8,6 +8,7 @@ import (
 	"image"
 )
 
+// OwnWindowSurface is the unsupported legacy surface experiment on this build.
 type OwnWindowSurface struct{}
 
 // OpenOwnWindowSurface opens an experimental software framebuffer window.
@@ -22,6 +23,7 @@ func (n *OwnWindowSurface) Close() {}
 func (n *OwnWindowSurface) Present(s *ownraster.Surface, damage []image.Rectangle) (int, error) {
 	return 0, fmt.Errorf("SDL2 experiment only")
 }
+// Verify reports that the legacy experiment is unavailable.
 func (n *OwnWindowSurface) Verify(s *ownraster.Surface) error {
 	return fmt.Errorf("SDL2 experiment only")
 }

@@ -49,7 +49,7 @@ def main():
     if args.native_only:
         if any("sdl3gpu" in tag or "blend2d" in tag for tag in tags):
             parser.error("this comparative fixture requires a legacy backend")
-        tags = ["-tags=nativeonly,nativevulkan"]
+        tags = ["-tags=nativevulkan"]
     CACHE.mkdir(parents=True, exist_ok=True)
     jar = pinned("agnesse-20261120-standalone.jar",
                  "https://github.com/unclebob/agnesse/releases/download/20261120/agnesse-20261120-standalone.jar",

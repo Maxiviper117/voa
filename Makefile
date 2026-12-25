@@ -7,7 +7,7 @@ BIN := dist/$(HOST)/bin
 BACKEND ?= native
 ifeq ($(BACKEND),native)
 BIN := dist/$(HOST)-native/bin
-GO_GPU := -tags=nativeonly,nativevulkan
+GO_GPU := -tags=nativevulkan
 else ifeq ($(BACKEND),sdl3gpu)
 BIN := dist/$(HOST)-sdl3gpu/bin
 WINDOWS_GPU := -SDL3GPU
@@ -18,6 +18,7 @@ WINDOWS_GPU := -SDL3GPU -Blend2DPrefix "$(BLEND2D_PREFIX)"
 GO_GPU := -tags=sdl3gpu,blend2d
 else ifeq ($(BACKEND),sdl2)
 WINDOWS_GPU := -SDL2Legacy
+GO_GPU := -tags=legacysdl
 else
 $(error BACKEND must be native, sdl2, sdl3gpu or blend2d)
 endif

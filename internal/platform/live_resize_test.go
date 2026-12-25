@@ -14,7 +14,7 @@ func TestLiveExposeSameThreadAndRetainedGlyphs(t *testing.T) {
 	if os.Getenv("SDL_VIDEODRIVER") == "" {
 		t.Setenv("SDL_VIDEODRIVER", "dummy")
 	}
-	w, a, e := OpenRenderer("live resize", 400, 300, CPU)
+	w, a, e := openDefaultTestRenderer(t, "live resize", 400, 300, CPU)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -48,7 +48,18 @@ func TestLiveExposeSameThreadAndRetainedGlyphs(t *testing.T) {
 	// An unarmed event (including an event posted from a worker) only
 	// sets redraw. It must never execute the render callback.
 	done := make(chan bool, 1)
-	go func() { done <- QueueExpose(w) }()
+	if w.host != nil {
+		// Native expose is owner-only. Workers notify via FrameWake; an
+		// attempted direct expose must be rejected rather than racing the owner.
+		wake := w.NewFrameWake()
+		go func() {
+			rejected := !QueueExpose(w)
+			wake.Notify()
+			done <- rejected
+		}()
+	} else {
+		go func() { done <- QueueExpose(w) }()
+	}
 	if !<-done || calls != 0 {
 		t.Fatal("worker executed render callback")
 	}

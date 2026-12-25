@@ -8,8 +8,7 @@ import (
 )
 
 func TestPresentedIMECaret(t *testing.T) {
-	t.Setenv("VOA_WINDOW_HOST", "sdl")
-	w, a, err := platform.OpenRenderer("IME geometry", 400, 300, platform.CPU)
+	w, a, err := platform.OpenCPUFixture(400, 300)
 	if err != nil {
 		t.Fatal(err)
 	}

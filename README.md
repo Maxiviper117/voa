@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping with Pango complex-script itemization, SVG masks, signals, behavior controllers and motion code. SDL2 is the default. An experimental SDL3 GPU build is available separately.
+Voa is an experimental native Go UI framework. Windows amd64 and Linux share the Cairo/FreeType glyph atlas, HarfBuzz shaping with Pango complex-script itemization, SVG masks, signals, behavior controllers and motion code. Native Win32/XCB hosting and Voa’s own CPU renderer are the default. Native Vulkan is enabled with the `nativevulkan` tag; SDL2/SDL3 are explicit legacy comparison builds.
 
 ## Writing an application
 
@@ -45,7 +45,7 @@ make run DEMO=kitchen ARGS="-capture dist/kitchen-check"
 
 Use `build-<name>` or `run-<name>` with any name from `make help`.
 Make builds the SDL-free native CPU/Vulkan distribution by default using
-`nativeonly,nativevulkan`. Linux builds go to `dist/linux-native/bin/`.
+`nativevulkan`. Linux builds go to `dist/linux-native/bin/`.
 On Windows, Make calls [the PowerShell build](windows/build.ps1) to put
 the selected executables and their DLLs in `dist/windows-native/bin/`. For a custom
 MSYS2 location, use `make build MSYS2=D:/msys64`. The PowerShell environment
@@ -70,7 +70,7 @@ From the repository root in PowerShell, run the following. Close each window to 
 .\dist\windows-native\bin\unified.exe
 ```
 
-For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -tags nativeonly,nativevulkan -o dist/windows-native/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
+For another MSYS2 location use `.\windows\build.ps1 -MSYS2 D:\msys64`. The script sets the current shell's PATH, CC, GOOS, GOARCH, CGO_ENABLED and cgo include and linker flags. It runs `go build -trimpath -tags nativevulkan -o dist/windows-native/bin/ ./cmd/kitchen ./cmd/behaviorlab ./cmd/unified`. The tested toolchain was Go 1.27.4 and UCRT64 GCC 15.2.0. No WSL or MSYS runtime is needed to launch these executables.
 
 ### Native shape rendering
 
@@ -126,15 +126,15 @@ For local testing, copy **the entire dist/windows-native directory**. Before sha
 
 ### Verification
 
-Run in the same PowerShell session after the build. Native captures open real windows and inject native events, so use an interactive desktop. The legacy full suite requires the explicit SDL2Legacy SDK build; native-only verification uses the nativeonly,nativevulkan tags. The unified fixture checks thread separation, stale input, resize and animation during an application stall.
+Run in the same PowerShell session after the build. Native captures open real windows and inject native events, so use an interactive desktop. The ordinary test suite uses explicit native CPU host fixtures where a desktop is unnecessary. For legacy comparison, build the SDL2Legacy SDK and pass `-tags legacysdl`. The unified fixture checks thread separation, stale input, resize and animation during an application stall.
 
 ```powershell
 go test ./...
 go test -race ./...
 go vet ./...
-.\dist\windows\bin\kitchen.exe -capture "$env:TEMP\voa-kitchen"
-.\dist\windows\bin\behaviorlab.exe -capture "$env:TEMP\voa-behaviorlab"
-.\dist\windows\bin\unified.exe -capture "$env:TEMP\voa-unified"
+.\dist\windows-native\bin\kitchen.exe -capture "$env:TEMP\voa-kitchen"
+.\dist\windows-native\bin\behaviorlab.exe -capture "$env:TEMP\voa-behaviorlab"
+.\dist\windows-native\bin\unified.exe -capture "$env:TEMP\voa-unified"
 ```
 
 ## Linux
@@ -143,13 +143,15 @@ On Ubuntu or Debian with Go 1.27+ and cgo enabled, run the following.
 
 ```sh
 sudo apt install build-essential libvulkan-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev
-go run -tags nativeonly,nativevulkan ./cmd/kitchen
-go run -tags nativeonly,nativevulkan ./cmd/behaviorlab
+go run -tags nativevulkan ./cmd/kitchen
+go run -tags nativevulkan ./cmd/behaviorlab
 # Actual native desktop capture
-go run -tags nativeonly,nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
+go run -tags nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
+
+For headless verification, `go test ./...` uses the production rasterizer with explicitly constructed native C host and memory presentation fixtures. These tests do not prove visible desktop behavior. The capture commands above require a real desktop.
 
 ## Packages and ownership
 
@@ -298,7 +300,7 @@ need no shader compiler.
 For native pixel and input regression tests, set
 `VOA_TEST_RENDERER=sdl3gpu` and run `go test -tags=sdl3gpu -count=1 ./internal/platform`
 in the configured build environment. For the baseline set
-`VOA_TEST_RENDERER=sdl2` and omit the tag. To exercise SDL3's software
+`VOA_TEST_RENDERER=sdl2` and use `-tags legacysdl`. To exercise SDL3's software
 renderer instead, use `VOA_TEST_RENDERER=sdl3software` with the SDL3 tag.
 
 ## Motion Lab
@@ -354,15 +356,14 @@ software window and is selected explicitly at runtime. It has separate native
 dependencies, build instructions, and documented correctness limitations.
 
 
-### Native window host (opt-in)
+### Native window host (default)
 
 Voa can run its own CPU renderer and native framebuffer presentation with a
 Win32 or X11 window that Voa creates and owns, with no SDL initialization.
 Set `VOA_WINDOW_HOST=native` to require native window ownership. With the
 `nativevulkan` tag, Auto first selects qualified native Vulkan; otherwise native
 mode uses CPU (explicit GPU fails). `VOA_WINDOW_HOST=auto` probes the native
-host and permits existing SDL fallback on startup failure. The legacy default
-is SDL; builds with `nativevulkan` default to auto.
+host and permits existing SDL fallback on startup failure. An untagged or `nativevulkan` build has no SDL fallback. In explicit legacy builds, the SDL host is available and can be selected for comparisons.
 See [native window host](docs/native-window-host.md) for coverage and limits.
 
 ### Native Vulkan backend (opt-in build)
@@ -381,16 +382,15 @@ Build all production executables without SDL headers, linker libraries, or
 runtime DLLs:
 
 ```sh
-go build -tags nativeonly,nativevulkan ./cmd/...
+go build -tags nativevulkan ./cmd/...
 ```
 
-Omit `nativevulkan` for a CPU-only native build. With both tags Auto tries
+Omit `nativevulkan` for an ordinary CPU-only native build (`go build ./cmd/...`). With the Vulkan tag Auto tries
 qualified Vulkan hardware and falls back to native CPU (not SDL); an explicit
 GPU request never silently falls back. Vulkan is loaded from the installed
 graphics runtime on demand. The native build accepts Win32 and XCB hosts.
 Use `make BACKEND=sdl2`, `windows/build.ps1 -SDL2Legacy` or `BACKEND=sdl3gpu`
-only for legacy comparative paths; the untagged Go build still uses the
-transitional SDL-compatible path. Legacy packages are kept in separate
+only for legacy comparative paths; for direct Go commands use `-tags legacysdl` or `-tags sdl3gpu`. The earlier `nativeonly` tag remains a compatibility alias. Legacy packages are kept in separate
 directories and never mixed into the native runtime manifest.
 
 For SDL-only comparison fixtures on Linux, install `libsdl2-dev` separately and select `BACKEND=sdl2`; the native package does not require it.

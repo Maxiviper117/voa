@@ -94,8 +94,9 @@ jobs:
             printf '#error SDL header forbidden in native-only build\n' > "$RUNNER_TEMP/no-sdl-headers/$header"
           done
           export CGO_CFLAGS="-I$RUNNER_TEMP/no-sdl-headers"
-          go build -tags nativeonly,nativevulkan -o "$RUNNER_TEMP/native-commands/" ./cmd/...
-          for exe in "$RUNNER_TEMP/native-commands/"*; do
+          go build -o "$RUNNER_TEMP/native-cpu-commands/" ./cmd/...
+          go build -tags nativevulkan -o "$RUNNER_TEMP/native-commands/" ./cmd/...
+          for exe in "$RUNNER_TEMP/native-cpu-commands/"* "$RUNNER_TEMP/native-commands/"*; do
             if readelf -d "$exe" | grep -i SDL; then exit 1; fi
             if ldd "$exe" | grep -Ei "SDL|not found"; then exit 1; fi
           done
@@ -116,20 +117,29 @@ jobs:
       - name: Test native-only CPU host contracts
         shell: pwsh
         run: |
-          go test -tags nativeonly,nativevulkan -run '^$' ./...
+          go test -tags nativevulkan -run '^$' ./...
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go test -tags nativeonly,nativevulkan -run 'TestWindowHostContract|TestCPUPresentationContract|TestNativeCPUSurfaceClose|TestNativeKeyboardContract|TestNativePointerContract|TestNativeClipboardContract|TestNativeDropContract|TestNativeIMEContract|TestAtlasJournal|TestPacerDeferred' ./internal/platform ./internal/platform/vulkan ./internal/render
+          go test -tags nativevulkan -run 'TestWindowHostContract|TestCPUPresentationContract|TestNativeCPUSurfaceClose|TestNativeKeyboardContract|TestNativePointerContract|TestNativeClipboardContract|TestNativeDropContract|TestNativeIMEContract|TestAtlasJournal|TestPacerDeferred' ./internal/platform ./internal/platform/vulkan ./internal/render
 
-      - name: Build all commands, test and vet
+      - name: Test default SDL-free Go build
         shell: pwsh
         run: |
-          go build -o "$env:RUNNER_TEMP/commands/" ./cmd/...
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test ./...
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test -race ./...
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go vet ./...
+
+      - name: Build all legacy commands, test and vet
+        shell: pwsh
+        run: |
+          go build -tags legacysdl -o "$env:RUNNER_TEMP/commands/" ./cmd/...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -tags legacysdl ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -race -tags legacysdl ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go vet -tags legacysdl ./...
 
       - name: Exercise Linux rendering and input
         if: runner.os == 'Linux'

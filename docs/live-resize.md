@@ -21,7 +21,7 @@ generation or device loss still uses the complete resource-recovery path.
 
 ## Verify
 
-- `SDL_VIDEODRIVER=dummy VOA_ACTOR_NATIVE=cpu go test ./internal/platform ./app -run 'TestLive(Expose|Resize)' -v`: native synchronous expose and 20 consecutive sizes while the ordinary render loop is withheld, verify retained fonts and advancing motion.
+- `SDL_VIDEODRIVER=dummy VOA_ACTOR_NATIVE=cpu go test -tags legacysdl ./internal/platform ./app -run 'TestLive(Expose|Resize)' -v`: native synchronous expose and 20 consecutive sizes while the ordinary render loop is withheld, verify retained fonts and advancing motion.
 - `VOA_WINDOWS_MODAL=cpu go test ./app -run '^TestWindowsLiveResizeModal$' -v`: interactive Windows desktop only. Enters Win32's SC_SIZE modal loop with asynchronously posted sizes targeted to a uniquely named test window; checks actual callback frames before the normal loop resumes. Repeat with `VOA_WINDOWS_MODAL=gpu` and `-tags=sdl3gpu` on hardware.
 - On a physical desktop drag a resize border for several seconds with motion running. Confirm updated layout, clipping, footer and scrollbar positions before releasing the mouse. Check move/resize completion, close, minimize and DPI transitions as well.
 

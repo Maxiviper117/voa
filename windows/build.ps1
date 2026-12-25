@@ -23,11 +23,11 @@ $buildFlags = @()
 if ($nativeOnly) {
     $distribution = 'dist/windows-native'
     $sdk += '-native'
-    $buildFlags += '-tags=nativeonly,nativevulkan'
+    $buildFlags += '-tags=nativevulkan'
 }
 if ($Blend2DPrefix -and !$SDL3GPU) { throw 'Blend2D requires -SDL3GPU' }
 $archives = Get-Content "$PSScriptRoot\packages.sha256"
-if ($nativeOnly) { $archives = @($archives -notmatch '-SDL2-') }
+if ($nativeOnly) { $archives = @($archives -notmatch '-SDL2-') } elseif ($SDL2Legacy) { $buildFlags += '-tags=legacysdl' }
 if ($SDL3GPU) {
     $distribution = 'dist/windows-sdl3gpu'
     if ($Blend2DPrefix) {
