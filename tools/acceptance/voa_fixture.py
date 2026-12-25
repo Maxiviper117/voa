@@ -322,3 +322,29 @@ class WaylandBuffers:
     def wake(self): return int(self.report["Wake"])
     def suspension(self): return int(self.report["Suspension"])
     def no_busy_overwrite(self): return int(self.report["NoBusyOverwrite"])
+
+
+class WaylandSeat:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_SEAT_REPORT"]) / "seat.json").read_text())
+
+    def pointer_events(self): return self.report["PointerEvents"]
+    def coalesced_motions(self): return self.report["CoalescedMotions"]
+    def cancelled(self): return self.report["Cancelled"]
+    def key_events(self): return self.report["KeyEvents"]
+    def text_events(self): return self.report["TextEvents"]
+    def repeats(self): return self.report["Repeats"]
+    def long_text_bytes(self): return self.report["LongTextBytes"]
+    def wheel(self): return self.report["Wheel"]
+    def fractional_wheel(self): return self.report["FractionalWheel"]
+    def compose(self): return int(self.report["Compose"])
+    def shortcut(self): return int(self.report["Shortcut"])
+    def alt_gr(self): return int(self.report["AltGr"])
+    def focus_stops_repeat(self): return int(self.report["FocusStopsRepeat"])
+    def fifo(self): return int(self.report["FIFO"])
+    def cursor(self): return int(self.report["Cursor"])
+
+    def touch_cancel_no_frame(self): return int(self.report["TouchCancelNoFrame"])
+    def touch_id_reused(self): return int(self.report["TouchIDReused"])

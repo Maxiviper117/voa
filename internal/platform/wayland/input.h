@@ -1,0 +1,35 @@
+#ifndef VOA_WAYLAND_INPUT_H
+#define VOA_WAYLAND_INPUT_H
+#include <stdint.h>
+#include <stddef.h>
+#include <wayland-client.h>
+typedef struct VoaWLInputState VoaWLInputState;
+typedef struct {
+    int kind,key,shift,repeat,ctrl,clipboard_ok;
+    uint64_t pointer_id,clipboard_id,ime_generation,ime_serial;
+    int pointer_type,primary;
+    double x,y,wheel;
+    char text[32];
+    char *payload;
+    size_t payload_size;
+} VoaWLInput;
+VoaWLInputState *voa_input_new(void);
+void voa_input_close(VoaWLInputState*);
+int voa_input_bind(VoaWLInputState*,struct wl_registry*,uint32_t,uint32_t);
+void voa_input_remove(VoaWLInputState*,uint32_t);
+void voa_input_surface(VoaWLInputState*,struct wl_surface*,struct wl_compositor*,struct wl_shm*,int);
+int voa_input_failed(VoaWLInputState*);
+int voa_input_pending(VoaWLInputState*);
+int voa_input_timeout(VoaWLInputState*,int,int64_t);
+void voa_input_tick(VoaWLInputState*,int64_t);
+int voa_input_next(VoaWLInputState*,int,VoaWLInput*);
+int voa_input_inject(VoaWLInputState*,VoaWLInput,const char*,size_t);
+int voa_input_cursor(VoaWLInputState*,int);
+int voa_input_fixture_layout(VoaWLInputState*,const char*,const char*);
+int voa_input_fixture_mods(VoaWLInputState*,int,int,int,int);
+int voa_input_fixture_key(VoaWLInputState*,const char*,int,int64_t);
+int voa_input_fixture_pointer(VoaWLInputState*,int,int,uint64_t,double,double);
+void voa_input_fixture_repeat(VoaWLInputState*,int,int);
+void voa_input_fixture_touch_cancel(VoaWLInputState*);
+int voa_input_fixture_wheel(VoaWLInputState*,double,double,double,int32_t,int32_t);
+#endif

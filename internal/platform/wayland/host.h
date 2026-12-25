@@ -1,6 +1,7 @@
 #ifndef VOA_WAYLAND_HOST_H
 #define VOA_WAYLAND_HOST_H
 #include <stdint.h>
+#include "input.h"
 typedef struct VoaWL VoaWL;
 typedef struct {int x,y,w,h;} VoaWLRect;
 typedef struct {int lw,lh,pw,ph,scale120,refresh,suspended,configured;} VoaWLMetrics;
@@ -23,6 +24,17 @@ int voa_wl_read(VoaWL*,uint32_t*,int,int);
 int voa_wl_fixture_configure(VoaWL*,uint32_t,int,int,int);
 int voa_wl_fixture_scale(VoaWL*,int);
 int voa_wl_fixture_release(VoaWL*,int);
+int voa_wl_input_next(VoaWL*,int,VoaWLInput*);
+int voa_wl_input_inject(VoaWL*,VoaWLInput,const char*,size_t);
+int voa_wl_cursor(VoaWL*,int);
+int voa_wl_fixture_layout(VoaWL*,const char*,const char*);
+int voa_wl_fixture_mods(VoaWL*,int,int,int,int);
+int voa_wl_fixture_key(VoaWL*,const char*,int,int64_t);
+int voa_wl_fixture_input_pointer(VoaWL*,int,int,uint64_t,double,double);
+void voa_wl_fixture_repeat(VoaWL*,int,int);
+void voa_wl_fixture_tick(VoaWL*,int64_t);
+void voa_wl_fixture_touch_cancel(VoaWL*);
+int voa_wl_fixture_wheel(VoaWL*,double,double,double,int32_t,int32_t);
 int voa_wl_fixture_read_slot(VoaWL*,int,uint32_t*,int,int);
 int voa_wl_fixture_last_slot(VoaWL*);
 int voa_wl_fixture_busy(VoaWL*);
