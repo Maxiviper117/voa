@@ -15,6 +15,22 @@ const IMEUpdateKind = 15
 type IMEPreedit struct {
 	Text                   string
 	CursorBegin, CursorEnd int
+	// Anchored and MarkOnly belong to the validated actor projection, never
+	// the incoming composing text. Anchor indices address committed runes.
+	Anchored, MarkOnly     bool
+	AnchorStart, AnchorEnd int
+}
+
+// IMEByteRange is an exact, ordered UTF-8 byte range in the offered context.
+type IMEByteRange struct {
+	Present    bool
+	Start, End int
+}
+
+// IMEByteSelection retains the direction of an explicit native selection.
+type IMEByteSelection struct {
+	Present        bool
+	Cursor, Anchor int
 }
 
 // IMEUpdate is emitted atomically on the native protocol's batch boundary.
@@ -25,6 +41,13 @@ type IMEUpdate struct {
 	CommitCaret               *IMECommitCaret `json:",omitempty"`
 	DeleteBefore, DeleteAfter uint32
 	Preedit                   IMEPreedit
+	// ContextRevision binds explicit ranges to the actor's exact offered
+	// revision, even when several edits share the same focus generation.
+	ContextRevision uint64 `json:",omitempty"`
+	// Replace addresses the pre-edit context. Mark and Selection address
+	// the deterministic resulting context before applying explicit selection.
+	Replace, Mark IMEByteRange     `json:",omitzero"`
+	Selection     IMEByteSelection `json:",omitzero"`
 }
 
 // IMESurrounding describes an explicitly opted-in bounded editor snapshot.
@@ -54,6 +77,16 @@ func ByteBoundary(s string, i int) bool {
 
 // Valid reports whether the entire preedit and its cursor geometry are valid.
 func (p IMEPreedit) Valid() bool {
+	if p.Anchored {
+		if p.AnchorStart < 0 || p.AnchorEnd < p.AnchorStart {
+			return false
+		}
+	} else if p.MarkOnly || p.AnchorStart != 0 || p.AnchorEnd != 0 {
+		return false
+	}
+	if p.MarkOnly && p.Text != "" {
+		return false
+	}
 	if len(p.Text) > 4096 || utf8.RuneCountInString(p.Text) > 256 || !ValidIMEText(p.Text) {
 		return false
 	}
@@ -63,8 +96,33 @@ func (p IMEPreedit) Valid() bool {
 	return ByteBoundary(p.Text, p.CursorBegin) && ByteBoundary(p.Text, p.CursorEnd)
 }
 
+// ValidForLabel additionally validates actor-owned absolute projection bounds.
+func (p IMEPreedit) ValidForLabel(text string) bool {
+	return p.Valid() && (!p.Anchored || (utf8.ValidString(text) && p.AnchorEnd <= utf8.RuneCountInString(text)))
+}
+
+func validContextOffset(n int) bool { return n >= 0 && n <= 4000 }
+func (r IMEByteRange) valid() bool {
+	if !r.Present {
+		return r.Start == 0 && r.End == 0
+	}
+	return validContextOffset(r.Start) && validContextOffset(r.End) && r.Start <= r.End
+}
+func (s IMEByteSelection) valid() bool {
+	if !s.Present {
+		return s.Cursor == 0 && s.Anchor == 0
+	}
+	return validContextOffset(s.Cursor) && validContextOffset(s.Anchor)
+}
+
 // Valid reports whether all components can be evaluated as one transaction.
 func (u IMEUpdate) Valid() bool {
+	if u.Preedit.Anchored || !u.Replace.valid() || !u.Mark.valid() || !u.Selection.valid() ||
+		((u.Replace.Present || u.Mark.Present || u.Selection.Present) && u.ContextRevision == 0) ||
+		(u.Replace.Present && (!u.HasCommit() || u.DeleteBefore != 0 || u.DeleteAfter != 0)) ||
+		(u.Selection.Present && u.CommitCaret != nil) {
+		return false
+	}
 	if u.CommitCaret != nil && (!u.HasCommit() || u.CommitCaret.Delta < -MaxClipboardBytes || u.CommitCaret.Delta > MaxClipboardBytes) {
 		return false
 	}
@@ -87,7 +145,11 @@ type TextPresentation struct {
 func (n *Node) TextPresentation() TextPresentation {
 	p := TextPresentation{Text: n.Label, Caret: n.Caret, CandidateCaret: n.Caret, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd}
 	pre := n.IMEPreedit
-	if n.Kind != "input" || n.IMEGeneration == 0 || pre == nil || pre.Text == "" || !pre.Valid() {
+	if n.Kind != "input" || n.IMEGeneration == 0 || pre == nil || !pre.ValidForLabel(n.Label) || (pre.Text == "" && !pre.MarkOnly) {
+		return p
+	}
+	if pre.MarkOnly {
+		p.PreeditStart, p.PreeditEnd = pre.AnchorStart, pre.AnchorEnd
 		return p
 	}
 	runes := []rune(n.Label)
@@ -98,6 +160,9 @@ func (n *Node) TextPresentation() TextPresentation {
 	if start == end {
 		start = max(0, min(n.Caret, len(runes)))
 		end = start
+	}
+	if pre.Anchored {
+		start, end = pre.AnchorStart, pre.AnchorEnd
 	}
 	p.Text = string(runes[:start]) + pre.Text + string(runes[end:])
 	p.PreeditStart, p.PreeditEnd = start, start+utf8.RuneCountInString(pre.Text)
@@ -129,13 +194,9 @@ func (n *Node) BuildIMESurrounding() *IMESurrounding {
 	if n.Kind != "input" || !n.AllowIMESurrounding || n.IMEGeneration == 0 || n.Caret < 0 || !utf8.ValidString(n.Label) {
 		return nil
 	}
-	const maxBytes = 4000
 	r := []rune(n.Label)
 	caret := max(0, min(n.Caret, len(r)))
 	start, end := max(0, min(n.SelectionStart, len(r))), max(0, min(n.SelectionEnd, len(r)))
-	if start > end {
-		start, end = end, start
-	}
 	anchor := caret
 	if start != end {
 		if caret == start {
@@ -146,28 +207,63 @@ func (n *Node) BuildIMESurrounding() *IMESurrounding {
 			return nil
 		}
 	}
+	return BuildIMESurrounding(n.Label, caret, anchor)
+}
+
+// BuildIMESurrounding computes a bounded context from immutable editor data.
+// The caller must independently authorize disclosure.
+func BuildIMESurrounding(label string, caret, anchor int) *IMESurrounding {
+	const maxBytes = 4000
+	if !utf8.ValidString(label) {
+		return nil
+	}
+	r := []rune(label)
+	if caret < 0 || anchor < 0 || caret > len(r) || anchor > len(r) {
+		return nil
+	}
 	c, a := len(string(r[:caret])), len(string(r[:anchor]))
 	lo, hi := min(c, a), max(c, a)
 	if hi-lo > maxBytes {
 		return nil
 	}
-	from, to := 0, len(n.Label)
+	from, to := 0, len(label)
 	if to > maxBytes {
 		from = max(0, lo-(maxBytes-(hi-lo))/2)
-		for from < lo && !ByteBoundary(n.Label, from) {
+		for from < lo && !ByteBoundary(label, from) {
 			from++
 		}
-		to = min(len(n.Label), from+maxBytes)
-		for to > hi && !ByteBoundary(n.Label, to) {
+		to = min(len(label), from+maxBytes)
+		for to > hi && !ByteBoundary(label, to) {
 			to--
 		}
 		if to < hi {
 			return nil
 		}
 	}
-	text := n.Label[from:to]
+	text := label[from:to]
 	if !ValidIMEText(text) {
 		return nil
 	}
 	return &IMESurrounding{Text: text, Cursor: c - from, Anchor: a - from}
+}
+
+// ResolveOffsets translates ordered or directional context offsets back to
+// committed rune indices, verifying that the offered text is the exact
+// substring at the latent selection. No offsets from an unrelated document
+// or split scalar are accepted.
+func (s IMESurrounding) ResolveOffsets(text string, caret, anchor, first, last int) (int, int, bool) {
+	if _, _, ok := s.UTF16Selection(); !ok || !ByteBoundary(s.Text, first) || !ByteBoundary(s.Text, last) || !utf8.ValidString(text) {
+		return 0, 0, false
+	}
+	r := []rune(text)
+	if caret < 0 || anchor < 0 || caret > len(r) || anchor > len(r) {
+		return 0, 0, false
+	}
+	base := len(string(r[:caret])) - s.Cursor
+	if base < 0 || base > len(text) || len(s.Text) > len(text)-base ||
+		!ByteBoundary(text, base) || text[base:base+len(s.Text)] != s.Text ||
+		len(string(r[:anchor])) != base+s.Anchor {
+		return 0, 0, false
+	}
+	return utf8.RuneCountInString(text[:base+first]), utf8.RuneCountInString(text[:base+last]), true
 }

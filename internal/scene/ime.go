@@ -7,7 +7,7 @@ const IMECommitKind = 14
 // IMEFocus is the immutable presented editor generation and shaped caret
 // rectangle. Zero generation disables the platform input context.
 type IMEFocus struct {
-	Session, Generation uint64
-	Caret               Rect
-	Surrounding         *IMESurrounding
+	Session, Generation, Revision uint64
+	Caret                         Rect
+	Surrounding                   *IMESurrounding
 }

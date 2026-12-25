@@ -86,6 +86,8 @@ func TestPortableIMEHostRoundTrip(t *testing.T) {
 	for i, u := range []scene.IMEUpdate{
 		{CommitPresent: true, CommitCaret: &caret},
 		{Commit: strings.Repeat("😀é", 20), CommitCaret: &caret, Preedit: scene.IMEPreedit{Text: "日本", CursorBegin: 3, CursorEnd: 6}},
+		{ContextRevision: 81, Commit: "é", Replace: scene.IMEByteRange{Present: true, Start: 1, End: 5}, Mark: scene.IMEByteRange{Present: true, Start: 0, End: 3}, Selection: scene.IMEByteSelection{Present: true, Cursor: 0, Anchor: 3}},
+		{ContextRevision: 82, Mark: scene.IMEByteRange{Present: true, Start: 1, End: 5}},
 	} {
 		e := ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: 2, IMESerial: uint64(i + 1), IMEUpdate: u}
 		if !h.inject(e) {

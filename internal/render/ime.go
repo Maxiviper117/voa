@@ -31,5 +31,5 @@ func (r *Renderer) presentedIME(metrics platform.DisplayMetrics) scene.IMEFocus 
 	if rect.W <= 0 || rect.H <= 0 {
 		return scene.IMEFocus{}
 	}
-	return scene.IMEFocus{Session: n.IMESession, Generation: n.IMEGeneration, Caret: rect, Surrounding: n.BuildIMESurrounding()}
+	return scene.IMEFocus{Session: n.IMESession, Generation: n.IMEGeneration, Revision: n.IMERevision, Caret: rect, Surrounding: n.BuildIMESurrounding()}
 }

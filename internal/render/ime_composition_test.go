@@ -117,6 +117,26 @@ func verifyIMEComposition(t *testing.T, open func(int, int) (*platform.Window, *
 		t.Fatal("cleared composition did not restore exact pixels")
 	}
 	report.ClearRestores = true
+	// Mark-only on existing disjoint text keeps the actual caret rectangle,
+	// changes the underline pixels, and shares the CPU/Vulkan projection.
+	node.IMERevision = 3
+	node.IMEPreedit = &scene.IMEPreedit{Anchored: true, MarkOnly: true, AnchorStart: 0, AnchorEnd: 1}
+	marked, mf := draw("marked")
+	if bytes.Equal(marked, base) || mf.Caret.X != old.Caret.X || mf.Revision != 3 || mf.Surrounding == nil || mf.Surrounding.Text != "abc" {
+		t.Fatal("mark-only presentation", mf, old)
+	}
+	node.IMERevision++
+	node.IMEPreedit = &scene.IMEPreedit{Text: "日本", CursorBegin: 6, CursorEnd: 6, Anchored: true, AnchorStart: 0, AnchorEnd: 1}
+	anchored, af := draw("anchored")
+	if bytes.Equal(anchored, marked) || r.Tree.Root.Children[0].TextPresentation().Text != "日本bc" || af.Revision != 4 || af.Surrounding.Text != "abc" {
+		t.Fatal("disjoint preedit presentation", af)
+	}
+	node.IMEPreedit = nil
+	restored, _ := draw("range-clear")
+	if !bytes.Equal(restored, base) {
+		t.Fatal("clear marked region not pixel exact")
+	}
+
 	report.SceneValid = r.Tree.IMEKey != ""
 	if out := os.Getenv("VOA_IME_COMPOSITION_REPORT"); acceptance && out != "" {
 		data, err := json.MarshalIndent(report, "", "  ")

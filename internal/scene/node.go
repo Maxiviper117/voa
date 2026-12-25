@@ -19,6 +19,7 @@ type Node struct {
 	Bound                        bool
 	Caret                        int
 	IMESession                   uint64 `json:",omitempty"`
+	IMERevision                  uint64 `json:",omitempty"`
 	IMEGeneration                uint64 `json:",omitempty"`
 	SelectionStart, SelectionEnd int
 	IMEPreedit                   *IMEPreedit `json:",omitempty"`
