@@ -182,7 +182,7 @@ func TestIMEExplicitContextValidation(t *testing.T) {
 	if !ok || !scene.DecodeIMEUpdate(payload, wire).Valid() {
 		t.Fatal(wire)
 	}
-	wire.RangeFlags = 8
+	wire.RangeFlags = 32
 	if scene.DecodeIMEUpdate(payload, wire).Valid() {
 		t.Fatal("unknown flags")
 	}

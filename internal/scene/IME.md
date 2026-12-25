@@ -46,3 +46,19 @@ Android connection will still need synchronous shadow state and batch/receipt
 reconciliation. Cocoa's native range origins must be normalized by its own
 adapter before using this contract. Existing XIM, IMM and Wayland protocols
 remain supported through the original non-range paths.
+
+
+## Synchronous native queries and receipt
+
+The presented focus also carries the last accepted native serial, an
+explicit cropped-window indicator and UTF-16 origin/length, and a detached
+composing projection only with full opt-in context. The native owner must
+not infer full content from a cropped or private editor.
+
+An explicit empty composing replacement is distinct from marking existing
+text or finishing composition. Its projected text omits the reserved region
+until commit. A visual selection can be in the entire projected document,
+including outside the mark, while the editor's latent selection remains
+separate. Both are validated before applying the candidate. See
+[the shared synchronous native owner](../platform/imeowner/README.md) for
+nested batch, query and receipt semantics.

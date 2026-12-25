@@ -134,8 +134,9 @@ type IMEWire struct {
 	CommitPresent                                                                  bool
 	CaretMode, CaretDelta                                                          int // 0 absent, 1 from insertion start, 2 from end.
 	ContextRevision                                                                uint64
-	RangeFlags                                                                     int // 1 replacement, 2 mark, 4 selection
+	RangeFlags                                                                     int // 1 replacement, 2 mark, 4 selection, 8 visual selection, 16 empty preedit
 	ReplaceStart, ReplaceEnd, MarkStart, MarkEnd, SelectionCursor, SelectionAnchor int
+	VisualCursor, VisualAnchor                                                     int
 }
 
 // EncodeIMEUpdate creates an owned native FIFO payload description.
@@ -164,6 +165,13 @@ func EncodeIMEUpdate(u IMEUpdate) (string, IMEWire, bool) {
 		wire.RangeFlags |= 4
 		wire.SelectionCursor, wire.SelectionAnchor = u.Selection.Cursor, u.Selection.Anchor
 	}
+	if u.VisualSelection.Present {
+		wire.RangeFlags |= 8
+		wire.VisualCursor, wire.VisualAnchor = u.VisualSelection.Cursor, u.VisualSelection.Anchor
+	}
+	if u.ExplicitEmptyPreedit {
+		wire.RangeFlags |= 16
+	}
 	return u.Commit + u.Preedit.Text, wire, true
 }
 
@@ -171,7 +179,7 @@ func EncodeIMEUpdate(u IMEUpdate) (string, IMEWire, bool) {
 // rather than dropping them silently and leaving stale composition visible.
 func DecodeIMEUpdate(text string, w IMEWire) IMEUpdate {
 	u := IMEUpdate{DeleteBefore: w.DeleteBefore, DeleteAfter: w.DeleteAfter, CommitPresent: w.CommitPresent}
-	if uint64(w.CommitSize) > uint64(len(text)) || len(text) > MaxClipboardBytes || w.CaretMode < 0 || w.CaretMode > 2 || w.RangeFlags < 0 || w.RangeFlags > 7 {
+	if uint64(w.CommitSize) > uint64(len(text)) || len(text) > MaxClipboardBytes || w.CaretMode < 0 || w.CaretMode > 2 || w.RangeFlags < 0 || w.RangeFlags > 31 {
 		u.Preedit = IMEPreedit{CursorBegin: -2, CursorEnd: -2}
 		return u
 	}
@@ -185,5 +193,7 @@ func DecodeIMEUpdate(text string, w IMEWire) IMEUpdate {
 	u.Replace = IMEByteRange{Present: w.RangeFlags&1 != 0, Start: w.ReplaceStart, End: w.ReplaceEnd}
 	u.Mark = IMEByteRange{Present: w.RangeFlags&2 != 0, Start: w.MarkStart, End: w.MarkEnd}
 	u.Selection = IMEByteSelection{Present: w.RangeFlags&4 != 0, Cursor: w.SelectionCursor, Anchor: w.SelectionAnchor}
+	u.VisualSelection = IMEByteSelection{Present: w.RangeFlags&8 != 0, Cursor: w.VisualCursor, Anchor: w.VisualAnchor}
+	u.ExplicitEmptyPreedit = w.RangeFlags&16 != 0
 	return u
 }

@@ -565,3 +565,32 @@ class IMERanges:
     def empty_mark(self): return int(self.report["EmptyMark"])
     def snapshot_bounds(self): return int(self.report["SnapshotBounds"])
     def anchored_projection(self): return int(self.report["AnchoredProjection"])
+
+
+class IMEOwner:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_IME_SHADOW_REPORT"]) / "ime-shadow.json").read_text())
+
+    def nested_batch(self): return int(self.report["NestedBatch"])
+    def synchronous_query(self): return int(self.report["SynchronousQuery"])
+    def no_premature_commit(self): return int(self.report["NoPrematureCommit"])
+    def preserved_mark(self): return int(self.report["PreservedMark"])
+    def queued_behind_receipt(self): return int(self.report["QueuedBehindReceipt"])
+    def stale_receipt(self): return int(self.report["StaleReceipt"])
+    def exact_receipt(self): return int(self.report["ExactReceipt"])
+    def rejected_receipt(self): return int(self.report["RejectedReceipt"])
+    def half_surrogate(self): return int(self.report["HalfSurrogate"])
+    def scalar_delete(self): return int(self.report["ScalarDelete"])
+    def private_query(self): return int(self.report["PrivateQuery"])
+    def cropped_range(self): return int(self.report["CroppedRange"])
+    def empty_composition(self): return int(self.report["EmptyComposition"])
+    def disjoint_cocoa(self): return int(self.report["DisjointCocoa"])
+    def partial_remark(self): return int(self.report["PartialRemark"])
+    def surrounding_delete(self): return int(self.report["SurroundingDelete"])
+    def generation_retired(self): return int(self.report["GenerationRetired"])
+    def query_boundaries(self): return int(self.report["QueryBoundaries"])
+    def blind_receipt(self): return int(self.report["BlindReceipt"])
+    def barrier_before_dispatch(self): return int(self.report["BarrierBeforeDispatch"])
+    def barrier_without_receipt(self): return int(self.report["BarrierWithoutReceipt"])

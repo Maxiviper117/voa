@@ -27,6 +27,7 @@ type SnapshotNode struct {
 	Style                        style.Style
 	Caret                        int
 	IMESession                   uint64      `json:",omitempty"`
+	IMEAcceptedSerial            uint64      `json:",omitempty"`
 	IMERevision                  uint64      `json:",omitempty"`
 	IMEGeneration                uint64      `json:",omitempty"`
 	SelectionStart, SelectionEnd int         `json:",omitempty"`

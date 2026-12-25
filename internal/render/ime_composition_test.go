@@ -131,6 +131,24 @@ func verifyIMEComposition(t *testing.T, open func(int, int) (*platform.Window, *
 	if bytes.Equal(anchored, marked) || r.Tree.Root.Children[0].TextPresentation().Text != "日本bc" || af.Revision != 4 || af.Surrounding.Text != "abc" {
 		t.Fatal("disjoint preedit presentation", af)
 	}
+	node.IMERevision++
+	node.IMEAcceptedSerial = 12
+	node.IMEPreedit = &scene.IMEPreedit{Text: "日本", Anchored: true, AnchorStart: 0, AnchorEnd: 1, VisualSelection: scene.IMEByteSelection{Present: true, Cursor: 8, Anchor: 7}}
+	external, ef := draw("visual-selection")
+	if bytes.Equal(external, anchored) || ef.AcceptedSerial != 12 || ef.Preedit == nil || ef.Caret.X <= af.Caret.X {
+		t.Fatal("external projected selection", ef, af)
+	}
+	ef.Preedit.Text = "detached"
+	if node.IMEPreedit.Text != "日本" || r.Tree.Root.Children[0].IMEPreedit.Text != "日本" {
+		t.Fatal("receipt aliases scene")
+	}
+	node.IMERevision++
+	node.IMEAcceptedSerial = 13
+	node.IMEPreedit = &scene.IMEPreedit{Anchored: true, AnchorStart: 0, AnchorEnd: 1, EmptyComposition: true, VisualSelection: scene.IMEByteSelection{Present: true, Cursor: 0, Anchor: 0}}
+	empty, ep := draw("empty-composition")
+	if bytes.Equal(empty, base) || ep.AcceptedSerial != 13 || ep.Preedit == nil || !ep.Preedit.EmptyComposition || r.Tree.Root.Children[0].TextPresentation().Text != "bc" || ep.Surrounding.Text != "abc" {
+		t.Fatal("empty composing pixels", ep)
+	}
 	node.IMEPreedit = nil
 	restored, _ := draw("range-clear")
 	if !bytes.Equal(restored, base) {

@@ -245,7 +245,7 @@ change the committed value or selection, and a commit replaces the marked
 range instead of unioning it with selection. Explicit successor ranges are
 validated atomically before publishing the model or rendering the preedit.
 See [the editor contract](internal/scene/IME.md) for native adapter rules.
-This portable contract does not imply that native macOS and Android hosts
+The [shared native owner](internal/platform/imeowner/README.md) supports synchronous UTF-16 query shadow, nested batches, and exact presented actor receipt without speculative model writes. This portable contract does not imply that native macOS and Android hosts
 have been implemented or verified.
 
 ## Experimental SDL3 GPU backend

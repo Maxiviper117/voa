@@ -19,6 +19,10 @@ type IMEPreedit struct {
 	// the incoming composing text. Anchor indices address committed runes.
 	Anchored, MarkOnly     bool
 	AnchorStart, AnchorEnd int
+	// EmptyComposition is an active, ephemeral empty replacement, rather
+	// than marking the old text. VisualSelection is in projected UTF-8.
+	EmptyComposition bool
+	VisualSelection  IMEByteSelection
 }
 
 // IMEByteRange is an exact, ordered UTF-8 byte range in the offered context.
@@ -48,6 +52,11 @@ type IMEUpdate struct {
 	// the deterministic resulting context before applying explicit selection.
 	Replace, Mark IMEByteRange     `json:",omitzero"`
 	Selection     IMEByteSelection `json:",omitzero"`
+	// ExplicitEmptyPreedit preserves an empty composing replacement.
+	ExplicitEmptyPreedit bool `json:",omitempty"`
+	// VisualSelection addresses the entire projected document, including
+	// the ephemeral composing text, not just the composing string.
+	VisualSelection IMEByteSelection `json:",omitzero"`
 }
 
 // IMESurrounding describes an explicitly opted-in bounded editor snapshot.
@@ -55,6 +64,9 @@ type IMEUpdate struct {
 type IMESurrounding struct {
 	Text           string
 	Cursor, Anchor int
+	// Cropped distinguishes a bounded window from a full document.
+	Cropped                 bool
+	OriginUTF16, TotalUTF16 int
 }
 
 // ValidIMEText rejects invalid Unicode and controls for a single-line editor.
@@ -84,7 +96,13 @@ func (p IMEPreedit) Valid() bool {
 	} else if p.MarkOnly || p.AnchorStart != 0 || p.AnchorEnd != 0 {
 		return false
 	}
-	if p.MarkOnly && p.Text != "" {
+	if p.MarkOnly && (p.Text != "" || p.EmptyComposition || p.VisualSelection.Present) {
+		return false
+	}
+	if p.EmptyComposition && (!p.Anchored || p.Text != "") {
+		return false
+	}
+	if !p.VisualSelection.validProjected() || (p.VisualSelection.Present && (!p.Anchored || p.MarkOnly)) {
 		return false
 	}
 	if len(p.Text) > 4096 || utf8.RuneCountInString(p.Text) > 256 || !ValidIMEText(p.Text) {
@@ -98,7 +116,15 @@ func (p IMEPreedit) Valid() bool {
 
 // ValidForLabel additionally validates actor-owned absolute projection bounds.
 func (p IMEPreedit) ValidForLabel(text string) bool {
-	return p.Valid() && (!p.Anchored || (utf8.ValidString(text) && p.AnchorEnd <= utf8.RuneCountInString(text)))
+	if !p.Valid() || (p.Anchored && (!utf8.ValidString(text) || p.AnchorEnd > utf8.RuneCountInString(text))) {
+		return false
+	}
+	if p.VisualSelection.Present {
+		r := []rune(text)
+		projected := string(r[:p.AnchorStart]) + p.Text + string(r[p.AnchorEnd:])
+		return ByteBoundary(projected, p.VisualSelection.Cursor) && ByteBoundary(projected, p.VisualSelection.Anchor)
+	}
+	return true
 }
 
 func validContextOffset(n int) bool { return n >= 0 && n <= 4000 }
@@ -115,9 +141,21 @@ func (s IMEByteSelection) valid() bool {
 	return validContextOffset(s.Cursor) && validContextOffset(s.Anchor)
 }
 
+func (s IMEByteSelection) validProjected() bool {
+	if !s.Present {
+		return s.Cursor == 0 && s.Anchor == 0
+	}
+	// A bounded context and a separate bounded preedit may be combined.
+	return s.Cursor >= 0 && s.Cursor <= 8096 && s.Anchor >= 0 && s.Anchor <= 8096
+}
+
 // Valid reports whether all components can be evaluated as one transaction.
 func (u IMEUpdate) Valid() bool {
-	if u.Preedit.Anchored || !u.Replace.valid() || !u.Mark.valid() || !u.Selection.valid() ||
+	if u.Preedit.Anchored || u.Preedit.EmptyComposition || u.Preedit.VisualSelection.Present ||
+		!u.VisualSelection.validProjected() ||
+		(u.ExplicitEmptyPreedit && (!u.Mark.Present || u.Preedit.Text != "")) ||
+		(u.VisualSelection.Present && (!u.Mark.Present || (u.Preedit.Text == "" && !u.ExplicitEmptyPreedit))) ||
+		!u.Replace.valid() || !u.Mark.valid() || !u.Selection.valid() ||
 		((u.Replace.Present || u.Mark.Present || u.Selection.Present) && u.ContextRevision == 0) ||
 		(u.Replace.Present && (!u.HasCommit() || u.DeleteBefore != 0 || u.DeleteAfter != 0)) ||
 		(u.Selection.Present && u.CommitCaret != nil) {
@@ -145,7 +183,7 @@ type TextPresentation struct {
 func (n *Node) TextPresentation() TextPresentation {
 	p := TextPresentation{Text: n.Label, Caret: n.Caret, CandidateCaret: n.Caret, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd}
 	pre := n.IMEPreedit
-	if n.Kind != "input" || n.IMEGeneration == 0 || pre == nil || !pre.ValidForLabel(n.Label) || (pre.Text == "" && !pre.MarkOnly) {
+	if n.Kind != "input" || n.IMEGeneration == 0 || pre == nil || !pre.ValidForLabel(n.Label) || (pre.Text == "" && !pre.MarkOnly && !pre.EmptyComposition) {
 		return p
 	}
 	if pre.MarkOnly {
@@ -167,6 +205,13 @@ func (n *Node) TextPresentation() TextPresentation {
 	p.Text = string(runes[:start]) + pre.Text + string(runes[end:])
 	p.PreeditStart, p.PreeditEnd = start, start+utf8.RuneCountInString(pre.Text)
 	p.SelectionStart, p.SelectionEnd = 0, 0
+	if pre.VisualSelection.Present {
+		a := utf8.RuneCountInString(p.Text[:pre.VisualSelection.Anchor])
+		b := utf8.RuneCountInString(p.Text[:pre.VisualSelection.Cursor])
+		p.Caret, p.CandidateCaret = b, b
+		p.SelectionStart, p.SelectionEnd = min(a, b), max(a, b)
+		return p
+	}
 	if pre.CursorBegin == -1 && pre.CursorEnd == -1 {
 		p.Caret = -1
 		p.CandidateCaret = p.PreeditEnd
@@ -244,7 +289,21 @@ func BuildIMESurrounding(label string, caret, anchor int) *IMESurrounding {
 	if !ValidIMEText(text) {
 		return nil
 	}
-	return &IMESurrounding{Text: text, Cursor: c - from, Anchor: a - from}
+	total := 0
+	for _, scalar := range label {
+		total++
+		if scalar > 0xffff {
+			total++
+		}
+	}
+	origin := 0
+	for _, scalar := range label[:from] {
+		origin++
+		if scalar > 0xffff {
+			origin++
+		}
+	}
+	return &IMESurrounding{Text: text, Cursor: c - from, Anchor: a - from, Cropped: from != 0 || to != len(label), OriginUTF16: origin, TotalUTF16: total}
 }
 
 // ResolveOffsets translates ordered or directional context offsets back to
