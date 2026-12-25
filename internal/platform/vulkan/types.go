@@ -16,7 +16,10 @@ const (
 // Headless and Validation are explicit verification settings, never automatic
 // fallback. VerifySoftware is restricted to explicit validated Wayland tests.
 type Surface struct {
-	Connection, Window             uintptr
+	Connection, Window uintptr
+	// PresentHook and PresentContext borrow an owner-thread native hook for
+	// staging synchronized child surfaces immediately before WSI present.
+	PresentHook, PresentContext    uintptr
 	Kind                           SurfaceKind
 	VerifySoftware                 bool
 	Headless, Validation, Readback bool

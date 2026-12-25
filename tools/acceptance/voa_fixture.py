@@ -468,3 +468,36 @@ class WaylandIME:
     def commits(self): return int(self.report["Commits"])
     def batches(self): return int(self.report["Batches"])
     def rejected(self): return int(self.report["Rejected"])
+
+
+class WaylandDecoration:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_DECOR_REPORT"]) / "decor.json").read_text())
+
+    def client_geometry(self): return int(self.report["ClientGeometry"])
+    def fractional(self): return int(self.report["Fractional"])
+    def pixels(self): return int(self.report["Pixels"])
+    def main_independent(self): return int(self.report["MainIndependent"])
+    def reserved_before_commit(self): return int(self.report["ReservedBeforeCommit"])
+    def backpressure(self): return int(self.report["Backpressure"])
+    def latest_catchup(self): return int(self.report["LatestCatchup"])
+    def maximize(self): return int(self.report["Maximize"])
+    def fullscreen(self): return int(self.report["Fullscreen"])
+    def server_side(self): return int(self.report["ServerSide"])
+    def move(self): return int(self.report["Move"])
+    def resize(self): return int(self.report["Resize"])
+    def menu(self): return int(self.report["Menu"])
+    def release_qualified(self): return int(self.report["ReleaseQualified"])
+    def cancelled_touch(self): return int(self.report["CancelledTouch"])
+    def no_gesture(self): return int(self.report["NoGesture"])
+    def no_fallthrough(self): return int(self.report["NoFallthrough"])
+    def close(self): return int(self.report["Close"])
+    def double_click(self): return int(self.report["DoubleClick"])
+    def tiny_geometry(self): return int(self.report["TinyGeometry"])
+    def reservations(self): return int(self.report["Reservations"])
+    def stages(self): return int(self.report["Stages"])
+    def commits(self): return int(self.report["Commits"])
+    def releases(self): return int(self.report["Releases"])
+    def actions(self): return int(self.report["Actions"])

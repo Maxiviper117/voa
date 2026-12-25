@@ -5,7 +5,7 @@
 package wayland
 
 /*
-#cgo LDFLAGS: -lwayland-client -lwayland-cursor -lxkbcommon -pthread
+#cgo LDFLAGS: -lwayland-client -lwayland-cursor -lxkbcommon -lcairo -lpango-1.0 -lpangocairo-1.0 -lgobject-2.0 -lm -pthread
 #include <stdlib.h>
 #include "host.h"
 */
@@ -408,3 +408,75 @@ func (h *Host) fixtureIMEDelete(a, b uint32) {
 	C.voa_wl_fixture_ime_delete(h.h, C.uint32_t(a), C.uint32_t(b))
 }
 func (h *Host) fixtureIMEDone(serial uint32) { C.voa_wl_fixture_ime_done(h.h, C.uint32_t(serial)) }
+
+// GPUPresentHook returns a borrowed native owner-thread callback. The Vulkan
+// driver invokes it only after acquiring and submitting a swapchain image,
+// immediately around QueuePresentKHR. The driver must close before Host.
+func (h *Host) GPUPresentHook() (uintptr, uintptr) {
+	if h.h == nil {
+		return 0, 0
+	}
+	return uintptr(C.voa_wl_gpu_present_hook()), uintptr(C.voa_wl_gpu_present_context(h.h))
+}
+
+type decorGeometry struct {
+	Client, Maximized, Fullscreen, Active bool
+	Border, Title, W, H, Scale            int
+	Window                                image.Rectangle
+	Parts                                 [4]image.Rectangle
+}
+
+func (h *Host) fixtureDecorGeometry() decorGeometry {
+	var g C.VoaWLDecorGeometry
+	if C.voa_wl_decor_geometry(h.h, &g) == 0 {
+		return decorGeometry{}
+	}
+	rect := func(r C.VoaWLDecorRect) image.Rectangle {
+		return image.Rect(int(r.x), int(r.y), int(r.x+r.w), int(r.y+r.h))
+	}
+	out := decorGeometry{Client: g.client != 0, Maximized: g.maximized != 0, Fullscreen: g.fullscreen != 0, Active: g.active != 0, Border: int(g.border), Title: int(g.title), W: int(g.w), H: int(g.h), Scale: int(g.scale), Window: rect(g.window)}
+	for i, r := range g.part {
+		out.Parts[i] = rect(r)
+	}
+	return out
+}
+
+type decorStats struct {
+	Reservations, Stages, Commits, Releases, Actions uint64
+	Busy, Reserved, LastAction, LastEdge             int
+	Close                                            bool
+}
+
+func (h *Host) fixtureDecorStats() decorStats {
+	s := C.voa_wl_decor_stats(h.h)
+	return decorStats{uint64(s.reservations), uint64(s.stages), uint64(s.commits), uint64(s.releases), uint64(s.actions), int(s.busy), int(s.reserved), int(s.lastAction), int(s.lastEdge), s.close != 0}
+}
+func (h *Host) fixtureDecorConfigure(serial uint32, client, maximized, fullscreen, active bool, w, height int) bool {
+	return C.voa_wl_fixture_decor_configure(h.h, C.uint32_t(serial), flag(client), flag(maximized), flag(fullscreen), flag(active), C.int(w), C.int(height)) != 0
+}
+func (h *Host) fixtureDecorHit(part int, x, y float64) (int, int) {
+	var edge C.int
+	a := C.voa_wl_fixture_decor_hit(h.h, C.int(part), C.double(x), C.double(y), &edge)
+	return int(a), int(edge)
+}
+func (h *Host) fixtureDecorPress(serial uint32, part int, x, y float64, time uint32, right, touch bool) {
+	C.voa_wl_fixture_decor_press(h.h, C.uint32_t(serial), C.int(part), C.double(x), C.double(y), C.uint32_t(time), flag(right), flag(touch))
+}
+func (h *Host) fixtureDecorReleasePress(part int, x, y float64, touch bool) {
+	C.voa_wl_fixture_decor_release_press(h.h, C.int(part), C.double(x), C.double(y), flag(touch))
+}
+func (h *Host) fixtureDecorCancel(touch bool) { C.voa_wl_fixture_decor_cancel(h.h, flag(touch)) }
+func (h *Host) fixtureDecorRelease(part, slot int) bool {
+	return C.voa_wl_fixture_decor_release(h.h, C.int(part), C.int(slot)) != 0
+}
+func (h *Host) fixtureDecorPixel(part, x, y int) (uint32, bool) {
+	var p C.uint32_t
+	ok := C.voa_wl_fixture_decor_pixel(h.h, C.int(part), C.int(x), C.int(y), &p) != 0
+	return uint32(p), ok
+}
+
+func (h *Host) fixtureGPUPhase(phase int) bool {
+	return C.voa_wl_fixture_gpu_present_phase(h.h, C.int(phase)) != 0
+}
+
+func (h *Host) fixtureDecorCaps(caps int) { C.voa_wl_fixture_decor_caps(h.h, C.int(caps)) }

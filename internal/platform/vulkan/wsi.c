@@ -92,6 +92,8 @@ struct VoaVulkan {
     _Atomic uint32_t validationErrors;
     VoaVulkanStats stats;
     char error[256];
+    int (*presentHook)(uintptr_t,int);
+    uintptr_t presentContext;
 };
 #undef DECLARE
 
@@ -370,6 +372,7 @@ VoaVulkan *voa_vk_open(VoaVulkanSurface s,char *error,uint32_t errorSize){
     if(v){
         int verify=s.nativeKind==1&&s.verifySoftware&&s.validation&&s.readback&&!s.headless;
         v->readback=(s.headless||verify)&&s.readback;v->lastSlot=-1;
+        v->presentHook=(int (*)(uintptr_t,int))s.presentHook;v->presentContext=s.presentContext;
         if(open_instance(v,s)>0&&open_device(v,s.headless||verify)>0)return v;
         if(error&&errorSize)snprintf(error,errorSize,"%s",v->error);
         voa_vk_close(v);
@@ -722,9 +725,15 @@ int voa_vk_draw(VoaVulkan *v,uint32_t width,uint32_t height,float r,float g,floa
     VkSwapchainPresentFenceInfoEXT fence={.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_EXT,.swapchainCount=1,.pFences=&f->present};
     VkPresentInfoKHR present={.sType=VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,.pNext=&fence,.waitSemaphoreCount=1,.pWaitSemaphores=&f->rendered,
         .swapchainCount=1,.pSwapchains=&v->swapchain,.pImageIndices=&index};
+    // Once a swapchain image is acquired and submitted, stage native child
+    // geometry at the last possible owner-thread boundary. A failed acquire
+    // never calls this hook and never hands decoration buffers to compositors.
+    int nativeReady=!v->presentHook||v->presentHook(v->presentContext,0);
     result=v->QueuePresentKHR(v->queue,&present);
+    if(v->presentHook)v->presentHook(v->presentContext,nativeReady&&(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR)?1:-1);
     if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR||result==VK_ERROR_OUT_OF_DATE_KHR||result==VK_ERROR_SURFACE_LOST_KHR)f->presenting=1;
     v->slot=(v->slot+1)%FRAME_COUNT;
+    if(!nativeReady)return fail(v,"native presentation hook",VK_ERROR_SURFACE_LOST_KHR);
     if(result==VK_ERROR_OUT_OF_DATE_KHR){v->recreate=1;return VOA_VK_DEFERRED;}
     if(result==VK_SUBOPTIMAL_KHR)v->recreate=1;
     else if(result!=VK_SUCCESS)return fail(v,"present",result);

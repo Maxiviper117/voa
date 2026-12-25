@@ -206,6 +206,9 @@ func OpenVulkanFixture(width, height int) (*Window, *AtlasRenderer, error) {
 func pairVulkanHost(h windowHost, s vulkan.Surface, policy Renderer) (*Window, *AtlasRenderer, error) {
 	w := &Window{host: h, state: &presentation{policy: policy}, accelerated: true}
 	var err error
+	if hook, ok := h.(interface{ gpuPresentHook() (uintptr, uintptr) }); ok {
+		s.PresentHook, s.PresentContext = hook.gpuPresentHook()
+	}
 	w.vulkan, err = vulkan.Open(s)
 	if err != nil {
 		w.Close()

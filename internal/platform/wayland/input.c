@@ -4,6 +4,7 @@
 #include "input.h"
 #include "data.h"
 #include "ime.h"
+#include "decor.h"
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -25,6 +26,11 @@ struct VoaWLInputState {
     struct wl_data_device_manager *dataManager;
     VoaWLData *data;
     VoaWLIME *ime;
+    VoaWLDecor *decor;
+    struct wl_surface *decorSurface;
+    int decorPart,decorCursor,decorTouchActive,decorTouchPart;
+    int32_t decorTouchID;
+    double decorTouchX,decorTouchY;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
@@ -122,6 +128,7 @@ static void cancel_type(VoaWLInputState*s,int type){
 static void focus_lost(VoaWLInputState*s){
     reset_repeat(s);if(s->compose)xkb_compose_state_reset(s->compose);
     voa_data_focus(s->data,0);
+    voa_decor_cancel(s->decor,0);voa_decor_cancel(s->decor,1);s->decorTouchActive=0;
     cancel_type(s,0);enqueue(s,(VoaWLInput){.kind=8},NULL,0);
 }
 static void axis_frame(VoaWLInputState*s){
@@ -134,11 +141,10 @@ static void cursor_drop(VoaWLInputState*s){
     if(s->theme)wl_cursor_theme_destroy(s->theme);
     s->cursorSurface=NULL;s->theme=NULL;s->cursorScale=0;
 }
-int voa_input_cursor(VoaWLInputState*s,int shape){
+static int cursor_apply(VoaWLInputState*s,int shape){
     static const char *names[]={"left_ptr","text","wait","crosshair","progress","nwse-resize","nesw-resize","ew-resize","ns-resize","move","not-allowed","pointer"};
     if(shape<0||shape>=(int)(sizeof(names)/sizeof(*names)))return 0;
-    s->cursor=shape;
-    if(!s->pointerFocused||!s->pointer||!s->surface)return 1;
+    if((!s->pointerFocused&&!s->decorSurface)||!s->pointer||!s->surface)return 1;
     if(!s->shm||!s->compositor)return 0;
     int scale=max_i(1,(s->scale120+119)/120);
     if(!s->theme||s->cursorScale!=scale){
@@ -159,26 +165,59 @@ int voa_input_cursor(VoaWLInputState*s,int shape){
     wl_surface_damage_buffer(s->cursorSurface,0,0,i->width,i->height);
     wl_surface_commit(s->cursorSurface);return 1;
 }
+int voa_input_cursor(VoaWLInputState*s,int shape){
+    if(shape<0||shape>11)return 0;
+    s->cursor=shape;
+    return s->decorSurface?1:cursor_apply(s,shape);
+}
+void voa_input_decor(VoaWLInputState*s,VoaWLDecor*d){s->decor=d;}
+void voa_input_cancel_decor(VoaWLInputState*s){
+    if(s->decorSurface){s->decorSurface=NULL;s->enterSerial=0;}
+    s->decorTouchActive=0;voa_decor_cancel(s->decor,0);voa_decor_cancel(s->decor,1);
+}
 void voa_input_surface(VoaWLInputState*s,struct wl_surface*surface,struct wl_compositor*c,struct wl_shm*shm,int scale){
     voa_ime_surface(s->ime,surface);
     s->surface=surface;s->compositor=c;s->shm=shm;voa_data_surface(s->data,surface);
-    if(s->scale120!=scale){s->scale120=scale;if(s->pointerFocused)voa_input_cursor(s,s->cursor);}
+    if(s->scale120!=scale){s->scale120=scale;if(s->decorSurface)cursor_apply(s,s->decorCursor);else if(s->pointerFocused)voa_input_cursor(s,s->cursor);}
 }
 static void p_enter(void*d,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface,wl_fixed_t x,wl_fixed_t y){
-    (void)p;VoaWLInputState*s=d;if(surface!=s->surface)return;
-    s->pointerFocused=1;s->enterSerial=serial;s->x=wl_fixed_to_double(x);s->y=wl_fixed_to_double(y);
+    (void)p;VoaWLInputState*s=d;int part=voa_decor_part(s->decor,surface);
+    if(surface!=s->surface&&part<0)return;
+    s->enterSerial=serial;s->x=wl_fixed_to_double(x);s->y=wl_fixed_to_double(y);
+    voa_decor_cancel(s->decor,0);
+    if(part>=0){
+        if(s->pointerFocused)cancel_type(s,1);
+        s->pointerFocused=0;s->decorSurface=surface;s->decorPart=part;
+        s->decorCursor=voa_decor_cursor(s->decor,part,s->x,s->y);cursor_apply(s,s->decorCursor);return;
+    }
+    s->decorSurface=NULL;s->pointerFocused=1;
     voa_input_cursor(s,s->cursor);pointer_event(s,6,1,1,s->x,s->y);
 }
 static void p_leave(void*d,struct wl_pointer*p,uint32_t serial,struct wl_surface*surface){
-    (void)p;(void)serial;VoaWLInputState*s=d;if(surface!=s->surface)return;
+    (void)p;(void)serial;VoaWLInputState*s=d;
+    if(surface==s->decorSurface){voa_decor_cancel(s->decor,0);s->decorSurface=NULL;s->enterSerial=0;return;}
+    if(surface!=s->surface)return;
     cancel_type(s,1);s->pointerFocused=0;s->enterSerial=0;axis_frame(s);
 }
 static void p_motion(void*d,struct wl_pointer*p,uint32_t time,wl_fixed_t x,wl_fixed_t y){
-    (void)p;(void)time;VoaWLInputState*s=d;if(!s->pointerFocused)return;
+    (void)p;(void)time;VoaWLInputState*s=d;
+    if(s->decorSurface){
+        s->x=wl_fixed_to_double(x);s->y=wl_fixed_to_double(y);
+        int shape=voa_decor_cursor(s->decor,s->decorPart,s->x,s->y);
+        if(shape!=s->decorCursor){s->decorCursor=shape;cursor_apply(s,shape);}return;
+    }
+    if(!s->pointerFocused)return;
     s->x=wl_fixed_to_double(x);s->y=wl_fixed_to_double(y);pointer_event(s,6,1,1,s->x,s->y);
 }
 static void p_button(void*d,struct wl_pointer*p,uint32_t serial,uint32_t time,uint32_t button,uint32_t state){
-    (void)p;(void)time;VoaWLInputState*s=d;
+    (void)p;VoaWLInputState*s=d;
+    if(s->decorSurface){
+        if(button==BTN_LEFT||button==BTN_RIGHT){
+            if(state==WL_POINTER_BUTTON_STATE_PRESSED)voa_decor_press(s->decor,s->seat,serial,s->decorPart,s->x,s->y,time,button==BTN_RIGHT,0);
+            else if(button==BTN_LEFT)voa_decor_release_press(s->decor,s->decorPart,s->x,s->y,0);
+        }
+        return;
+    }
     if(!s->pointerFocused||button!=BTN_LEFT)return;
     if(state==WL_POINTER_BUTTON_STATE_PRESSED)voa_data_serial(s->data,serial,now_ms());
     pointer_event(s,state==WL_POINTER_BUTTON_STATE_PRESSED?7:2,1,1,s->x,s->y);
@@ -200,16 +239,27 @@ static void p_value120(void*d,struct wl_pointer*p,uint32_t axis,int32_t value){
 static const struct wl_pointer_listener pointer_listener={.enter=p_enter,.leave=p_leave,.motion=p_motion,.button=p_button,.axis=p_axis,.frame=p_frame,.axis_source=p_source,.axis_stop=p_stop,.axis_discrete=p_discrete,.axis_value120=p_value120};
 static uint64_t touch_id(int32_t id){return (uint64_t)(uint32_t)id+1;}
 static void t_down(void*d,struct wl_touch*t,uint32_t serial,uint32_t time,struct wl_surface*surface,int32_t id,wl_fixed_t x,wl_fixed_t y){
-    (void)t;(void)time;VoaWLInputState*s=d;if(surface==s->surface){voa_data_serial(s->data,serial,now_ms());pointer_event(s,7,2,touch_id(id),wl_fixed_to_double(x),wl_fixed_to_double(y));}
+    (void)t;VoaWLInputState*s=d;
+    if(surface==s->surface){voa_data_serial(s->data,serial,now_ms());pointer_event(s,7,2,touch_id(id),wl_fixed_to_double(x),wl_fixed_to_double(y));return;}
+    int part=voa_decor_part(s->decor,surface);
+    if(part<0||s->decorTouchActive)return;
+    s->decorTouchActive=1;s->decorTouchID=id;s->decorTouchPart=part;s->decorTouchX=wl_fixed_to_double(x);s->decorTouchY=wl_fixed_to_double(y);
+    voa_decor_press(s->decor,s->seat,serial,part,s->decorTouchX,s->decorTouchY,time,0,1);
 }
 static void t_up(void*d,struct wl_touch*t,uint32_t serial,uint32_t time,int32_t id){
-    (void)t;(void)serial;(void)time;VoaWLInputState*s=d;Contact*c=find(s,2,touch_id(id));if(c)pointer_event(s,2,2,c->id,c->x,c->y);
+    (void)t;(void)serial;(void)time;VoaWLInputState*s=d;
+    if(s->decorTouchActive&&s->decorTouchID==id){
+        voa_decor_release_press(s->decor,s->decorTouchPart,s->decorTouchX,s->decorTouchY,1);s->decorTouchActive=0;return;
+    }
+    Contact*c=find(s,2,touch_id(id));if(c)pointer_event(s,2,2,c->id,c->x,c->y);
 }
 static void t_motion(void*d,struct wl_touch*t,uint32_t time,int32_t id,wl_fixed_t x,wl_fixed_t y){
-    (void)t;(void)time;pointer_event(d,6,2,touch_id(id),wl_fixed_to_double(x),wl_fixed_to_double(y));
+    (void)t;(void)time;VoaWLInputState*s=d;
+    if(s->decorTouchActive&&s->decorTouchID==id){s->decorTouchX=wl_fixed_to_double(x);s->decorTouchY=wl_fixed_to_double(y);return;}
+    pointer_event(s,6,2,touch_id(id),wl_fixed_to_double(x),wl_fixed_to_double(y));
 }
 static void t_frame(void*d,struct wl_touch*t){(void)d;(void)t;}
-static void t_cancel(void*d,struct wl_touch*t){(void)t;cancel_type(d,2);}
+static void t_cancel(void*d,struct wl_touch*t){(void)t;VoaWLInputState*s=d;voa_decor_cancel(s->decor,1);s->decorTouchActive=0;cancel_type(s,2);}
 static void t_shape(void*d,struct wl_touch*t,int32_t id,wl_fixed_t major,wl_fixed_t minor){(void)d;(void)t;(void)id;(void)major;(void)minor;}
 static void t_orientation(void*d,struct wl_touch*t,int32_t id,wl_fixed_t orientation){(void)d;(void)t;(void)id;(void)orientation;}
 static const struct wl_touch_listener touch_listener={.down=t_down,.up=t_up,.motion=t_motion,.frame=t_frame,.cancel=t_cancel,.shape=t_shape,.orientation=t_orientation};
@@ -333,6 +383,7 @@ static void k_repeat(void*d,struct wl_keyboard*k,int32_t rate,int32_t delay){(vo
 static const struct wl_keyboard_listener keyboard_listener={.keymap=k_keymap,.enter=k_enter,.leave=k_leave,.key=k_key,.modifiers=k_modifiers,.repeat_info=k_repeat};
 static void pointer_close(VoaWLInputState*s){
     if(!s->pointer)return;
+    voa_decor_cancel(s->decor,0);s->decorSurface=NULL;
     cancel_type(s,1);s->pointerFocused=0;s->enterSerial=0;
     if(wl_pointer_get_version(s->pointer)>=WL_POINTER_RELEASE_SINCE_VERSION)wl_pointer_release(s->pointer);else wl_pointer_destroy(s->pointer);
     s->pointer=NULL;s->axis=0;s->discrete=s->value120=0;s->hasDiscrete=s->has120=0;cursor_drop(s);
@@ -346,6 +397,7 @@ static void keyboard_close(VoaWLInputState*s){
 }
 static void touch_close(VoaWLInputState*s){
     if(!s->touch)return;
+    voa_decor_cancel(s->decor,1);s->decorTouchActive=0;
     cancel_type(s,2);
     if(wl_touch_get_version(s->touch)>=WL_TOUCH_RELEASE_SINCE_VERSION)wl_touch_release(s->touch);else wl_touch_destroy(s->touch);
     s->touch=NULL;

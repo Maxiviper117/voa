@@ -66,6 +66,7 @@ func pairWayland(h *wayland.Host, policy Renderer) (*Window, *AtlasRenderer, err
 	return pairNativeHost(host, host.cpuSurface(), policy)
 }
 func (h *waylandWindowHost) cpuSurface() cpuSurface                 { return &waylandCPUSurface{host: h} }
+func (h *waylandWindowHost) gpuPresentHook() (uintptr, uintptr)     { return h.h.GPUPresentHook() }
 func (h *waylandWindowHost) prepareGPU(w, height int) (bool, error) { return h.h.PrepareGPU(w, height) }
 func (h *waylandWindowHost) name() string                           { return "wayland" }
 func (h *waylandWindowHost) metrics() (DisplayMetrics, bool) {
