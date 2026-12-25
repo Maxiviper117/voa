@@ -27,3 +27,28 @@ func TestAtomicIMEEdit(t *testing.T) {
 		t.Fatal("over-limit transaction mutated editor")
 	}
 }
+
+func TestPortableIMECommitCaret(t *testing.T) {
+	s := EditorSelection{Caret: 1, Anchor: 1}
+	c := IMECommitCaret{Delta: 0}
+	v, ok := s.ApplyIMEWithOptions("az", "😀", 0, 0, 256, IMEOptions{Caret: &c})
+	if !ok || v != "a😀z" || s.Caret != 1 || s.Anchor != 1 || s.Revision != 1 {
+		t.Fatal(v, s, ok)
+	}
+	s = EditorSelection{Caret: 1, Anchor: 1}
+	c = IMECommitCaret{FromEnd: true, Delta: 1}
+	v, ok = s.ApplyIMEWithOptions("az", "😀", 0, 0, 256, IMEOptions{Caret: &c})
+	if !ok || v != "a😀z" || s.Caret != 3 || s.Anchor != 3 || s.Revision != 1 {
+		t.Fatal(v, s, ok)
+	}
+	s = EditorSelection{Caret: 1, Anchor: 1}
+	before := s
+	c = IMECommitCaret{Delta: 1}
+	if v, ok = s.ApplyIMEWithOptions("az", "😀", 0, 0, 256, IMEOptions{Caret: &c}); ok || v != "az" || s != before {
+		t.Fatal("non-atomic surrogate edit", v, s, ok)
+	}
+	s = EditorSelection{Caret: 2, Anchor: 1}
+	if v, ok = s.ApplyIMEWithOptions("a😀z", "", 0, 0, 256, IMEOptions{CommitPresent: true}); !ok || v != "az" || s.Caret != 1 || s.Anchor != 1 {
+		t.Fatal(v, s, ok)
+	}
+}

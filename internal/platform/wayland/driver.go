@@ -188,16 +188,7 @@ func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
 		C.free(unsafe.Pointer(e.payload))
 	}
 	if int(e.kind) == scene.IMEUpdateKind {
-		u := scene.IMEUpdate{DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after)}
-		n := int(e.ime_commit_size)
-		if n < 0 || n > len(text) {
-			u.Preedit = scene.IMEPreedit{CursorBegin: -2, CursorEnd: -2}
-		} else {
-			u.Commit = text[:n]
-			u.Preedit = scene.IMEPreedit{Text: text[n:], CursorBegin: int(e.ime_cursor_begin), CursorEnd: int(e.ime_cursor_end)}
-		}
-		// Invalid batches reach the editor as invalid transactions, so it
-		// retires the context rather than leaving stale preedit visible.
+		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta)})
 		return scene.ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), IMEUpdate: u}, true
 	}
 	if int(e.kind) == scene.DropInputKind {
@@ -227,14 +218,15 @@ func (h *Host) Inject(e scene.ControlInput) bool {
 	in := C.VoaWLInput{kind: C.int(e.Kind), key: C.int(e.Key), shift: flag(e.Shift), repeat: flag(e.Repeat), ctrl: flag(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: flag(e.ClipboardOK), ime_generation: C.uint64_t(e.IMEGeneration), ime_serial: C.uint64_t(e.IMESerial), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: flag(e.Primary), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
 	text := e.Text
 	if e.Kind == scene.IMEUpdateKind {
-		u := e.IMEUpdate
-		if !u.Valid() || len(u.Commit)+len(u.Preedit.Text) > scene.MaxClipboardBytes {
+		payload, wire, ok := scene.EncodeIMEUpdate(e.IMEUpdate)
+		if !ok {
 			return false
 		}
-		text = u.Commit + u.Preedit.Text
-		in.ime_commit_size = C.uint32_t(len(u.Commit))
-		in.ime_delete_before, in.ime_delete_after = C.uint32_t(u.DeleteBefore), C.uint32_t(u.DeleteAfter)
-		in.ime_cursor_begin, in.ime_cursor_end = C.int(u.Preedit.CursorBegin), C.int(u.Preedit.CursorEnd)
+		text = payload
+		in.ime_commit_size = C.uint32_t(wire.CommitSize)
+		in.ime_delete_before, in.ime_delete_after = C.uint32_t(wire.DeleteBefore), C.uint32_t(wire.DeleteAfter)
+		in.ime_cursor_begin, in.ime_cursor_end = C.int(wire.Begin), C.int(wire.End)
+		in.ime_commit_present, in.ime_caret_mode, in.ime_caret_delta = flag(wire.CommitPresent), C.int(wire.CaretMode), C.int(wire.CaretDelta)
 	}
 	return C.voa_wl_input_inject(h.h, in, (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text))) != 0
 }

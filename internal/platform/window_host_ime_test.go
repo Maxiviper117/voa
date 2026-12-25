@@ -7,6 +7,8 @@ import (
 	"github.com/Maxiviper117/voa/internal/scene"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -67,6 +69,31 @@ func TestNativeIMEContract(t *testing.T) {
 		data, _ := json.Marshal(map[string]any{"Unfocused": 0, "Retired": 0, "Canceled": 0, "Oversize": 0, "Duplicate": 0, "Results": 2, "Bytes": len(text), "Blurred": 0})
 		if err := os.WriteFile(filepath.Join(dir, "ime.json"), data, 0600); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestPortableIMEHostRoundTrip(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h := newNativeHostFixture(320, 240)
+	if h == nil {
+		t.Fatal("host fixture")
+	}
+	defer h.close()
+	h.changed(true)
+	caret := scene.AndroidCommitCaret(-1)
+	for i, u := range []scene.IMEUpdate{
+		{CommitPresent: true, CommitCaret: &caret},
+		{Commit: strings.Repeat("😀é", 20), CommitCaret: &caret, Preedit: scene.IMEPreedit{Text: "日本", CursorBegin: 3, CursorEnd: 6}},
+	} {
+		e := ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: 2, IMESerial: uint64(i + 1), IMEUpdate: u}
+		if !h.inject(e) {
+			t.Fatal("inject")
+		}
+		got, err := h.poll(0, false)
+		if err != nil || got.Kind != e.Kind || got.IMEGeneration != e.IMEGeneration || got.IMESerial != e.IMESerial || !reflect.DeepEqual(got.IMEUpdate, u) {
+			t.Fatal(got, err)
 		}
 	}
 }

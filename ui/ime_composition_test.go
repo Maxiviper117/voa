@@ -70,3 +70,31 @@ func TestIMECompositionPrivacyAndVeto(t *testing.T) {
 		t.Fatal("veto leaked composition or changed model")
 	}
 }
+
+func TestPortableIMECaretAndEmptyReplacement(t *testing.T) {
+	s := NewRuntime().Scope()
+	defer s.Dispose()
+	v := s.State("ab")
+	c := TextInput(s, "Input", v, ControlOptions{})
+	f := NewFocusScope(Box("", c.Root), c)
+	f.Focus(c, true)
+	gen := c.Root.IMEGeneration
+	caret := scene.AndroidCommitCaret(0)
+	u := scene.IMEUpdate{Commit: "😀", CommitCaret: &caret, Preedit: scene.IMEPreedit{Text: "日", CursorBegin: 3, CursorEnd: 3}}
+	if !f.Handle(ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: gen, IMESerial: 1, IMEUpdate: u}) || v.Peek() != "ab😀" || c.Root.Caret != 2 || c.Root.TextPresentation().Text != "ab日😀" {
+		t.Fatal(v.Peek(), c.Root.TextPresentation())
+	}
+	bad := scene.IMECommitCaret{Delta: 1}
+	u = scene.IMEUpdate{Commit: "😀", CommitCaret: &bad}
+	if !f.Handle(ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: gen, IMESerial: 2, IMEUpdate: u}) || v.Peek() != "ab😀" || c.Root.IMEGeneration == gen || c.Root.IMEPreedit != nil {
+		t.Fatal("invalid cursor not atomically retired")
+	}
+	// Native explicit empty commit replaces the selected text, not merely
+	// clears the ephemeral composition.
+	f.Handle(ControlInput{Kind: 5, Key: 'a', Ctrl: true})
+	f.SyncIME()
+	gen = c.Root.IMEGeneration
+	if !f.Handle(ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: gen, IMESerial: 3, IMEUpdate: scene.IMEUpdate{CommitPresent: true}}) || v.Peek() != "" || c.Root.Caret != 0 {
+		t.Fatal(v.Peek(), c.Root.Caret)
+	}
+}

@@ -97,6 +97,10 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 		text = C.GoStringN(e.payload, C.int(e.payload_size))
 		C.free(unsafe.Pointer(e.payload))
 	}
+	if k == scene.IMEUpdateKind {
+		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta)})
+		return ControlInput{Kind: k, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), IMEUpdate: u}, nil
+	}
 	if k == scene.ClipboardResultKind && (!utf8.ValidString(text) || strings.ContainsRune(text, 0)) {
 		e.clipboard_ok = 0
 		text = ""
@@ -131,13 +135,25 @@ func (h *nativeWindowHost) expose() bool      { return C.voa_host_expose(h.handl
 func (h *nativeWindowHost) wake() bool        { return C.voa_host_wake(h.handle) != 0 }
 func (h *nativeWindowHost) inject(e ControlInput) bool {
 	in := C.VoaHostInput{kind: C.int(e.Kind), ime_generation: C.uint64_t(e.IMEGeneration), ime_serial: C.uint64_t(e.IMESerial), ctrl: boolInt(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: boolInt(e.ClipboardOK), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
-	if len(e.Text) >= len(in.text) {
-		if len(e.Text) > scene.MaxClipboardBytes {
+	text := e.Text
+	if e.Kind == scene.IMEUpdateKind {
+		payload, wire, ok := scene.EncodeIMEUpdate(e.IMEUpdate)
+		if !ok {
 			return false
 		}
-		return C.voa_host_inject_text(h.handle, in, (*C.char)(unsafe.Pointer(unsafe.StringData(e.Text))), C.size_t(len(e.Text))) != 0
+		text = payload
+		in.ime_commit_size = C.uint32_t(wire.CommitSize)
+		in.ime_delete_before, in.ime_delete_after = C.uint32_t(wire.DeleteBefore), C.uint32_t(wire.DeleteAfter)
+		in.ime_cursor_begin, in.ime_cursor_end = C.int(wire.Begin), C.int(wire.End)
+		in.ime_commit_present, in.ime_caret_mode, in.ime_caret_delta = boolInt(wire.CommitPresent), C.int(wire.CaretMode), C.int(wire.CaretDelta)
 	}
-	for i, c := range []byte(e.Text) {
+	if len(text) >= len(in.text) {
+		if len(text) > scene.MaxClipboardBytes {
+			return false
+		}
+		return C.voa_host_inject_text(h.handle, in, (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text))) != 0
+	}
+	for i, c := range []byte(text) {
 		in.text[i] = C.char(c)
 	}
 	return C.voa_host_inject(h.handle, in) != 0

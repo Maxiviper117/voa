@@ -8,6 +8,8 @@ typedef struct {
     int kind, key, shift, repeat, ctrl, clipboard_ok;
  uint64_t clipboard_id,drop_id,drop_revision,drop_serial,drop_deadline;
  uint64_t ime_generation,ime_serial;
+ uint32_t ime_commit_size,ime_delete_before,ime_delete_after;
+ int ime_cursor_begin,ime_cursor_end,ime_commit_present,ime_caret_mode,ime_caret_delta;
  int drop_format,drop_uri_list;
  char *payload;
  size_t payload_size;

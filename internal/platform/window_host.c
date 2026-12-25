@@ -163,7 +163,7 @@ static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
 }
 // Payload ownership is transferred to the queue only on successful admission.
 static int enqueue_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
-    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12&&e.kind!=13&&e.kind!=14))return 0;
+    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12&&e.kind!=13&&e.kind!=14&&e.kind!=15))return 0;
     e.payload=NULL;e.payload_size=0;
     if(size){
         e.payload=malloc(size);if(!e.payload)return 0;

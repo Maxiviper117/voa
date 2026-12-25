@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -331,5 +332,29 @@ func TestWaylandIMEPrivacyChange(t *testing.T) {
 	h.fixtureIMEDone(h.imeStats().Serial)
 	if e, ok := h.NextInput(false); !ok || e.IMEUpdate.Valid() {
 		t.Fatal("private deletion not rejected", e)
+	}
+}
+
+func TestPortableIMEWaylandRoundTrip(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	h, e := openFixture(320, 240)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer h.Close()
+	caret := scene.AndroidCommitCaret(0)
+	for i, u := range []scene.IMEUpdate{
+		{CommitPresent: true, CommitCaret: &caret},
+		{Commit: strings.Repeat("😀é", 20), CommitCaret: &caret, Preedit: scene.IMEPreedit{Text: "日本", CursorBegin: 3, CursorEnd: 6}},
+	} {
+		e := scene.ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: 2, IMESerial: uint64(i + 1), IMEUpdate: u}
+		if !h.Inject(e) {
+			t.Fatal("inject")
+		}
+		got, ok := h.NextInput(false)
+		if !ok || got.Kind != e.Kind || got.IMEGeneration != e.IMEGeneration || got.IMESerial != e.IMESerial || !reflect.DeepEqual(got.IMEUpdate, u) {
+			t.Fatal(got)
+		}
 	}
 }
