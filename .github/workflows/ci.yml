@@ -180,7 +180,7 @@ jobs:
             sleep .1
           done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          VOA_WAYLAND_DESKTOP=1 go test -count=1 -tags nativewayland -run '^TestWayland(Desktop|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
+          VOA_WAYLAND_DESKTOP=1 go test -count=1 -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
 
       - name: Check Windows distribution notices
         if: runner.os == 'Windows'

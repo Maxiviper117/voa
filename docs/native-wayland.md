@@ -53,7 +53,50 @@ make run-studio BACKEND=wayland-gpu
   pixels separately from compositor-visible damage. Readback is the latest
   committed client buffer, not output scanout.
 - XDG close and suspended state propagate to the Voa owner. Request
-  server-side decoration where supported.
+  server-side decoration where supported; fall back to Voa-owned client chrome.
+
+## Native window frame
+
+Voa requests XDG server-side decorations when available. If the decoration
+manager is missing or the compositor selects client-side mode, Voa draws a
+titlebar and thin resize edges in four synchronized wl_subsurface children.
+They are separate from the application's scene, input coordinate space and
+renderer. Title glyphs use the existing native Pango/Cairo font stack; the
+frame, antialiased icons and borders are Voa's own pixels. The caption controls
+honor compositor window-management capabilities.
+
+XDG window geometry includes decoration margins; configured window sizes
+are converted back to content sizes. Maximized windows retain the titlebar
+without resize borders; fullscreen and server-decorated windows hide the
+client chrome. Fractional-scale child buffers use viewporter destinations
+in surface-local units. Mouse and touch route decoration gestures outside
+application controls: move, edge/corner resize, window menu, minimize,
+maximize/restore, and double-click maximize. Window-system move/resize/menu
+requests use the exact native seat gesture serial. Close and other buttons
+require release over the pressed target; cancelled touch or changed geometry
+cannot activate a button.
+
+Each child owns three bounded wl_shm slots. Unchanged children retain their
+buffers: height-only resize regenerates the side strips, width-only resize
+regenerates caption and bottom, and activation repaints only the caption.
+The frame reserves the complete latest geometry before any child is staged. If a slot is unavailable, the
+parent frame defers without transferring content or committing a partial
+frame. CPU stages children immediately before its parent commit; Vulkan
+reserves before acquire and invokes a borrowed owner-thread hook only after
+a real image has been acquired and submitted, immediately before QueuePresent.
+A deferred acquire never transfers child ownership. Failed present after
+staging destroys those child roles and their mappings instead of rewriting
+compositor-owned memory; the next attempt builds fresh children. The
+hook is not a Go callback, renderer dependency, or extra per-frame copy.
+
+The fixture renders actual frame pixels and checks geometry/lifetime/controller
+actions. Genuine headless Vulkan verifies the late hook and failed-stage
+recovery, but a real compositor is still required to validate child surfaces,
+interactive move/resize, decorations, output transitions and accessibility.
+For compositor verification, VOA_WAYLAND_DECORATION=client requests client
+chrome explicitly; the compositor still decides the negotiated mode.
+TestWaylandDesktopCSD measures actual synchronized child buffer releases
+when that mode is selected.
 
 ## Native seat input
 
@@ -72,8 +115,8 @@ make run-studio BACKEND=wayland-gpu
 - Cursor theme shapes use the pointer-enter serial, current scale and a native
   cursor surface. A static fallback image is used; animation remains separate.
 
-Client-side decorations, multiple independent seats, pen tablets,
-drag initiation and accessibility require separate protocol integrations and tests.
+Multiple independent seats, pen tablets, drag initiation and accessibility
+require separate protocol integrations and tests.
 Physical input and cursor display remain unverified
 in the restricted cloud; this is not yet full production platform parity.
 
@@ -190,6 +233,9 @@ bash model/verify-wayland-clipboard.sh
 bash model/verify-wayland-drop.sh
 bash model/verify-wayland-gpu.sh
 bash model/verify-wayland-ime.sh
+bash model/verify-wayland-decoration.sh
+python tools/acceptance/run.py WaylandDecoration
+python tools/acceptance/run.py WaylandDecoration --negative-control
 python tools/acceptance/run.py WaylandIME
 python tools/acceptance/run.py WaylandIME --negative-control
 python tools/acceptance/run.py WaylandGPUGeometry
@@ -206,7 +252,7 @@ python tools/acceptance/run.py WaylandSeat --negative-control
 python tools/acceptance/run.py WaylandBuffers
 python tools/acceptance/run.py WaylandBuffers --negative-control
 # With an actual Wayland compositor (including a CI Weston headless backend):
-VOA_WAYLAND_DESKTOP=1 go test -tags nativewayland -run '^TestWayland(Desktop|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
+VOA_WAYLAND_DESKTOP=1 go test -tags nativewayland -run '^TestWayland(Desktop|DesktopCSD|NativeCPUDesktop)$' -v ./internal/platform/wayland ./internal/platform
 ```
 
 The C fixture runs the same configure, slot selection, release, damage catchup,

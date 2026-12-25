@@ -19,6 +19,9 @@ typedef struct {
 } VoaWLInput;
 typedef struct {uint64_t id,revision;int formats;double x,y,w,h;} VoaWLDropZone;
 typedef struct VoaWLIME VoaWLIME;
+typedef struct VoaWLDecor VoaWLDecor;
+void voa_input_decor(VoaWLInputState*,VoaWLDecor*);
+void voa_input_cancel_decor(VoaWLInputState*);
 VoaWLIME *voa_input_ime(VoaWLInputState*);
 VoaWLInputState *voa_input_new(void);
 void voa_input_close(VoaWLInputState*);

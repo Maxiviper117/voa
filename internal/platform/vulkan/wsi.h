@@ -5,7 +5,7 @@ typedef struct VoaVulkan VoaVulkan;
 // The native connection/instance and window are borrowed from the window owner.
 // Only an explicit headless fixture may select a software Vulkan implementation.
 typedef struct {
-    uintptr_t connection, window;
+    uintptr_t connection, window,presentHook,presentContext;
     int headless, validation, readback,nativeKind,verifySoftware;
 } VoaVulkanSurface;
 typedef struct {

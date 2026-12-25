@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "input.h"
 #include "ime.h"
+#include "decor.h"
 typedef struct VoaWL VoaWL;
 typedef struct {int x,y,w,h;} VoaWLRect;
 typedef struct {int lw,lh,pw,ph,scale120,refresh,suspended,configured;} VoaWLMetrics;
@@ -15,6 +16,19 @@ VoaWLStats voa_wl_stats(VoaWL*);
 int voa_wl_metrics(VoaWL*,VoaWLMetrics*);
 int voa_wl_gpu_handles(VoaWL*,uintptr_t*,uintptr_t*);
 int voa_wl_gpu_prepare(VoaWL*,int,int);
+uintptr_t voa_wl_gpu_present_hook(void);
+uintptr_t voa_wl_gpu_present_context(VoaWL*);
+int voa_wl_fixture_gpu_present_phase(VoaWL*,int);
+int voa_wl_fixture_decor_configure(VoaWL*,uint32_t,int,int,int,int,int,int);
+void voa_wl_fixture_decor_caps(VoaWL*,int);
+int voa_wl_fixture_decor_hit(VoaWL*,int,double,double,int*);
+void voa_wl_fixture_decor_press(VoaWL*,uint32_t,int,double,double,uint32_t,int,int);
+void voa_wl_fixture_decor_release_press(VoaWL*,int,double,double,int);
+void voa_wl_fixture_decor_cancel(VoaWL*,int);
+VoaWLDecorStats voa_wl_decor_stats(VoaWL*);
+int voa_wl_fixture_decor_release(VoaWL*,int,int);
+int voa_wl_fixture_decor_pixel(VoaWL*,int,int,int,uint32_t*);
+int voa_wl_decor_geometry(VoaWL*,VoaWLDecorGeometry*);
 int voa_wl_pump(VoaWL*,int);
 int voa_wl_wake(VoaWL*);
 int voa_wl_take_wake(VoaWL*);

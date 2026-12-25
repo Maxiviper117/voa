@@ -29,6 +29,9 @@ func Open(s Surface) (*Driver, error) {
 	if s.Kind > SurfaceWayland || s.Headless && s.Kind != SurfaceDefault || s.Kind == SurfaceWayland && runtime.GOOS != "linux" {
 		return nil, fmt.Errorf("unsupported Vulkan surface kind")
 	}
+	if (s.PresentHook == 0) != (s.PresentContext == 0) || s.PresentHook != 0 && s.Kind != SurfaceWayland && !(s.Headless && s.Validation && s.Readback) {
+		return nil, fmt.Errorf("native present hook requires Wayland or explicit validated headless fixture")
+	}
 	if s.VerifySoftware && (s.Kind != SurfaceWayland || !s.Validation || !s.Readback || s.Headless) {
 		return nil, fmt.Errorf("software WSI admission requires explicit Wayland validation and readback")
 	}
@@ -37,7 +40,7 @@ func Open(s Surface) (*Driver, error) {
 	}
 	var detail [256]C.char
 	handle := C.voa_vk_open(C.VoaVulkanSurface{
-		connection: C.uintptr_t(s.Connection), window: C.uintptr_t(s.Window),
+		connection: C.uintptr_t(s.Connection), window: C.uintptr_t(s.Window), presentHook: C.uintptr_t(s.PresentHook), presentContext: C.uintptr_t(s.PresentContext),
 		headless: flag(s.Headless), validation: flag(s.Validation), readback: flag(s.Readback), nativeKind: C.int(s.Kind), verifySoftware: flag(s.VerifySoftware),
 	}, &detail[0], C.uint32_t(len(detail)))
 	if handle == nil {
