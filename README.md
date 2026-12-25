@@ -149,7 +149,7 @@ go run -tags nativevulkan ./cmd/behaviorlab
 go run -tags nativevulkan ./cmd/kitchen -capture /tmp/voa-kitchen
 ```
 
-The first opt-in [native Wayland CPU host](docs/native-wayland.md) is available with `libwayland-dev` and `make run-studio BACKEND=wayland` on a Wayland desktop. Windowing, framebuffer presentation, mouse/touch, XKB keyboard input and data-device clipboard are implemented; native IME/drop, GPU and full protocol parity remain separate work.
+The first opt-in [native Wayland CPU host](docs/native-wayland.md) is available with `libwayland-dev` and `make run-studio BACKEND=wayland` on a Wayland desktop. Windowing, framebuffer presentation, mouse/touch, XKB keyboard input, data-device clipboard and receive-only native drop are implemented; compositor IME, GPU and full protocol parity remain separate work.
 
 See the [component gallery](README-kitchen.md) and [behavior lab](README-behaviors.md) for details.
 

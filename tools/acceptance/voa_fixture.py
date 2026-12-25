@@ -372,3 +372,29 @@ class WaylandClipboard:
     def reads(self): return self.report["Reads"]
     def writes(self): return self.report["Writes"]
     def bytes(self): return self.report["Bytes"]
+
+
+class WaylandDrop:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_WAYLAND_DROP_REPORT"]) / "drop.json").read_text())
+
+    def files(self): return self.report["Files"]
+    def text_bytes(self): return self.report["TextBytes"]
+    def finished(self): return self.report["Finished"]
+    def topmost(self): return int(self.report["Topmost"])
+    def no_before_drop(self): return int(self.report["NoBeforeDrop"])
+    def partial_read(self): return int(self.report["PartialRead"])
+    def leave_after_drop(self): return int(self.report["LeaveAfterDrop"])
+    def stale_receipt(self): return int(self.report["StaleReceipt"])
+    def duplicate_receipt(self): return int(self.report["DuplicateReceipt"])
+    def retired_zone(self): return int(self.report["RetiredZone"])
+    def remote_uri(self): return int(self.report["RemoteURI"])
+    def no_move(self): return int(self.report["NoMove"])
+    def oversize(self): return int(self.report["Oversize"])
+    def timeout(self): return int(self.report["Timeout"])
+    def suspended(self): return int(self.report["Suspended"])
+    def queued_expiry(self): return int(self.report["QueuedExpiry"])
+    def no_fallthrough(self): return int(self.report["NoFallthrough"])
+    def stale_revision(self): return int(self.report["StaleRevision"])

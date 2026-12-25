@@ -16,4 +16,13 @@ void voa_data_fixture(VoaWLData*);
 int voa_data_fixture_confirm(VoaWLData*,int);
 int voa_data_fixture_read(VoaWLData*,uint64_t,int64_t);
 int voa_data_fixture_send(VoaWLData*,int64_t);
+void voa_data_surface(VoaWLData*,struct wl_surface*);
+void voa_data_suspend(VoaWLData*,int);
+int voa_data_drop_zones(VoaWLData*,const VoaWLDropZone*,size_t);
+int voa_data_drop_remaining(VoaWLData*,uint64_t,int64_t);
+int voa_data_drop_ack(VoaWLData*,uint64_t,int,int64_t);
+int voa_data_fixture_drop_enter(VoaWLData*,int,int,double,double);
+int voa_data_fixture_drop_begin(VoaWLData*,int64_t);
+void voa_data_fixture_drop_leave(VoaWLData*);
+uint64_t voa_data_fixture_drop_finished(VoaWLData*);
 #endif

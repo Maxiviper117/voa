@@ -81,3 +81,6 @@ protocol-equivalent fixture; the negative control rejects its pointer count.
 `python tools/acceptance/run.py WaylandClipboard` checks 16 measured
 clipboard contract properties. The fixture uses real nonblocking pipes, not a
 real compositor selection exchange.
+
+`python tools/acceptance/run.py WaylandDrop` measures 18 native drop properties
+using real pipes and protocol-equivalent drag events, plus its negative control.
