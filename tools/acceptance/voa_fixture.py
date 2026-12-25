@@ -594,3 +594,29 @@ class IMEOwner:
     def blind_receipt(self): return int(self.report["BlindReceipt"])
     def barrier_before_dispatch(self): return int(self.report["BarrierBeforeDispatch"])
     def barrier_without_receipt(self): return int(self.report["BarrierWithoutReceipt"])
+
+
+class AndroidSurface:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_SURFACE_REPORT"]) / "android-surface.json").read_text())
+
+    def first_full(self): return int(self.report["FirstFull"])
+    def idle_skip(self): return int(self.report["IdleSkip"])
+    def partial_damage(self): return int(self.report["PartialDamage"])
+    def expanded_damage(self): return int(self.report["ExpandedDamage"])
+    def invalid_damage(self): return int(self.report["InvalidDamage"])
+    def deferred_recovery(self): return int(self.report["DeferredRecovery"])
+    def same_size_epoch(self): return int(self.report["SameSizeEpoch"])
+    def stale_attach_consumed(self): return int(self.report["StaleAttachConsumed"])
+    def stale_frame_rejected(self): return int(self.report["StaleFrameRejected"])
+    def resize_while_blocked(self): return int(self.report["ResizeWhileBlocked"])
+    def lease_survives(self): return int(self.report["LeaseSurvives"])
+    def stale_post_not_published(self): return int(self.report["StalePostNotPublished"])
+    def old_destroy_safe(self): return int(self.report["OldDestroySafe"])
+    def destroy_drains(self): return int(self.report["DestroyDrains"])
+    def previous_resize_drains(self): return int(self.report["PreviousResizeDrains"])
+    def closed_rejects(self): return int(self.report["ClosedRejects"])
+    def density_validated(self): return int(self.report["DensityValidated"])
+    def exact_pixels(self): return int(self.report["ExactPixels"])

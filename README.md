@@ -234,6 +234,15 @@ set `VOA_TEST_SELECTION=1` and run
 `go test -tags=sdl3gpu,blend2d -count=1 ./internal/platform`.
 Run `tla -config model/renderer.cfg model/Renderer.tla` with tla-ts.
 
+## Android native CPU presentation (device probe)
+
+The Android CPU surface adapter uses the shared Voa damage and display
+metrics contract, actual `ANativeWindow_lock` / unlock-and-post, and
+generation-bound surface leases. The [NativeActivity probe](tools/android/README.md)
+builds genuine Android arm64 and x86-64 libraries and optionally an aligned
+debug APK. This is a native surface canary, not the complete Voa Android app
+host; real device acceptance and app/input/font integration remain pending.
+
 ## Native text input transactions
 
 The shared editor accepts exact Unicode transactions, including explicit empty

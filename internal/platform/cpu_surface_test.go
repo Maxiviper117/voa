@@ -92,7 +92,7 @@ func TestCPUPresentationInvalidationAndRecovery(t *testing.T) {
 	target.fail = true
 	target.frame.Clear(0)
 	p.invalidate()
-	if _, err := p.submit(s, nil); err == nil || p.valid {
+	if _, err := p.submit(s, nil); err == nil || p.frame.Valid() {
 		t.Fatal("failed submit acknowledged")
 	}
 	target.fail = false
@@ -101,12 +101,12 @@ func TestCPUPresentationInvalidationAndRecovery(t *testing.T) {
 	s = ownraster.New(400, 300)
 	s.Clear(0x090e99)
 	demand(nil, 400*300)
-	if _, err := p.submit(s, []image.Rectangle{image.Rect(-1, 0, 25, 20)}); err == nil || p.valid {
+	if _, err := p.submit(s, []image.Rectangle{image.Rect(-1, 0, 25, 20)}); err == nil || p.frame.Valid() {
 		t.Fatal("invalid damage accepted")
 	}
 	demand(nil, 400*300)
 	target.close()
-	if _, err := p.submit(s, []image.Rectangle{r}); err == nil || p.valid {
+	if _, err := p.submit(s, []image.Rectangle{r}); err == nil || p.frame.Valid() {
 		t.Fatal("closed surface accepted")
 	}
 }
@@ -383,7 +383,7 @@ func TestCPUPresentationReportsActualSlotTransfer(t *testing.T) {
 		t.Fatalf("reported damage instead of actual catchup: %d %v", n, err)
 	}
 	target.actual = 1601
-	if _, err := p.submit(s, []image.Rectangle{image.Rect(1, 1, 3, 3)}); err == nil || p.valid {
+	if _, err := p.submit(s, []image.Rectangle{image.Rect(1, 1, 3, 3)}); err == nil || p.frame.Valid() {
 		t.Fatal("invalid measurement was accepted")
 	}
 }
