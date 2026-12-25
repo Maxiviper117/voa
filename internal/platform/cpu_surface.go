@@ -10,7 +10,6 @@ package platform
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -18,12 +17,13 @@ import (
 	"unsafe"
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/cpupresent"
 )
 
 // errCPUDeferred is a nonblocking refusal: no pixels were transferred and
 // no new frame may be published. The target will become writable after native
 // event dispatch (for example, a compositor buffer release).
-var errCPUDeferred = errors.New("CPU presentation deferred")
+var errCPUDeferred = cpupresent.ErrDeferred
 
 // cpuSurface separates presentation of opaque pixels from scene rasterization.
 // Submit must complete source reads before returning; the canvas may be reused.
@@ -81,51 +81,20 @@ func (p *nativeCPUSurface) close() {
 // (exposure, restoration or resize). The next successful submit must be full.
 type cpuPresentation struct {
 	target cpuSurface
-	valid  bool
-	w, h   int
-	full   [1]image.Rectangle
+	frame  cpupresent.Presentation
 }
 
-func (p *cpuPresentation) invalidate() { p.valid = false }
+func (p *cpuPresentation) invalidate() { p.frame.Invalidate() }
 func (p *cpuPresentation) submit(s *ownraster.Surface, dirty []image.Rectangle) (int, error) {
-	if s == nil || s.W <= 0 || s.H <= 0 || s.W > 16384 || s.H > 16384 || int64(s.W)*int64(s.H) > 32<<20 || len(s.Pixels) != s.W*s.H {
-		p.invalidate()
-		return 0, fmt.Errorf("invalid CPU surface")
-	}
-	bounds := image.Rect(0, 0, s.W, s.H)
-	for _, r := range dirty {
-		if r.Empty() || !r.In(bounds) {
-			p.invalidate()
-			return 0, fmt.Errorf("invalid CPU damage %v", r)
+	return p.frame.Submit(s, dirty, func(source *ownraster.Surface, damage []image.Rectangle) (int, error) {
+		if err := p.target.submit(source, damage); err != nil {
+			return 0, err
 		}
-	}
-	if !p.valid || p.w != s.W || p.h != s.H {
-		p.full[0] = bounds
-		dirty = p.full[:]
-	}
-	pixels := 0
-	for _, r := range dirty {
-		pixels += r.Dx() * r.Dy()
-	}
-	if len(dirty) == 0 {
-		return 0, nil
-	}
-	if err := p.target.submit(s, dirty); err != nil {
-		p.invalidate()
-		return 0, err
-	}
-	if target, ok := p.target.(interface{ transferredPixels() int }); ok {
-		// A rotating compositor slot can require more copies than the
-		// visible damage. Report actual transferred source pixels.
-		pixels = target.transferredPixels()
-		if pixels < 1 || pixels > s.W*s.H {
-			p.invalidate()
-			return 0, fmt.Errorf("invalid native transfer count")
+		if target, ok := p.target.(interface{ transferredPixels() int }); ok {
+			return target.transferredPixels(), nil
 		}
-	}
-	p.valid = true
-	p.w, p.h = s.W, s.H
-	return pixels, nil
+		return cpupresent.UnknownTransfer, nil
+	})
 }
 func (p *cpuPresentation) capture(path string, w, h int) error {
 	s := ownraster.New(w, h)

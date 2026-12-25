@@ -39,7 +39,7 @@ func TestCPUDeferredContract(t *testing.T) {
 	shot := filepath.Join(t.TempDir(), "deferred.png")
 	checkDeferred := func(st AtlasStats, err error) {
 		t.Helper()
-		if err != nil || !st.Deferred || st.PresentationBytes != 0 || w.state.valid || w.cpuPresent.valid {
+		if err != nil || !st.Deferred || st.PresentationBytes != 0 || w.state.valid || w.cpuPresent.frame.Valid() {
 			t.Fatalf("deferred frame was acknowledged: %+v %v", st, err)
 		}
 		if _, err := os.Stat(shot); !os.IsNotExist(err) {
