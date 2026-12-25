@@ -10,12 +10,15 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #define COBJMACROS
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #else
 #include <xcb/xcb.h>
+#include <xcb-imdkit/imclient.h>
+#include <xcb-imdkit/encoding.h>
 #include <xcb/randr.h>
 #include <X11/keysym.h>
 #include <xcb/xkb.h>
@@ -41,6 +44,9 @@ struct VoaHost {
     double scale;
     uintptr_t live;
     uint16_t surrogate;
+ uint64_t imeGeneration,imeSession,imeActive,imeSerial;
+ int imeGate,imeForward,imeRetiring;
+ int imeX,imeY,imeW,imeH;
     VoaHostInput *queue;
     size_t capacity,head,count,payloadBytes;
     VoaContact contacts[64];
@@ -64,6 +70,11 @@ struct VoaHost {
  void *dropTarget;int dropRegistered,oleReady;
 #else
     pthread_t owner;
+    xcb_xim_t *xim; xcb_xic_t xic; uint32_t ximStyle; uint64_t ximGeneration,ximCreating;
+    int ximConnected,ximFocused,ximClosing,ximWaiting,ximPlacePending,ximPlaceDirty,ximQuerying;
+    uint64_t ximPlaceDeadline;
+    uint64_t ximDeadline;
+    xcb_key_press_event_t ximKeys[64]; size_t ximKeyCount;
     xcb_connection_t *conn;
     xcb_window_t window,root;
     xcb_atom_t protocols,deleteWindow;
@@ -141,7 +152,7 @@ static int dequeue(VoaHost *h,int latest,VoaHostInput *out){
 }
 // Payload ownership is transferred to the queue only on successful admission.
 static int enqueue_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
-    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12&&e.kind!=13))return 0;
+    if(size>1048576||(!text&&size)||(size&&e.kind!=4&&e.kind!=12&&e.kind!=13&&e.kind!=14))return 0;
     e.payload=NULL;e.payload_size=0;
     if(size){
         e.payload=malloc(size);if(!e.payload)return 0;
@@ -153,6 +164,41 @@ static int enqueue_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
 int voa_host_inject_text(VoaHost *h,VoaHostInput e,const char *text,size_t size){
     if(!on_owner(h))return 0;
     return enqueue_text(h,e,text,size);
+}
+static void native_ime_policy(VoaHost*,uint64_t,int);
+static void native_ime_place(VoaHost*);
+// Capture the context generation once when the OS starts a composition.
+static int ime_start(VoaHost *h){
+    if(h->imeRetiring)return 0;
+    h->imeActive=h->imeGeneration;
+    return h->imeActive!=0;
+}
+static int ime_commit(VoaHost *h,const char *text,size_t size){
+    if(h->imeRetiring||!h->imeActive||h->imeActive!=h->imeGeneration||!size||size>1048576)return 0;
+    VoaHostInput e={0};e.kind=14;e.ime_generation=h->imeActive;e.ime_serial=++h->imeSerial;
+    h->imeActive=0;h->imeGate=1;
+    if(!e.ime_serial||!enqueue_text(h,e,text,size)){h->failed=1;return 0;}
+    return 1;
+}
+int voa_host_ime_focus(VoaHost *h,uint64_t session,uint64_t generation,int x,int y,int w,int height){
+    if(!on_owner(h)||h->closing||h->failed)return 0;
+    if(generation&&(!session||x<0||y<0||w<1||height<1||x>=h->w||y>=h->h))return 0;
+    uint64_t old=h->imeGeneration;
+    if(old!=generation||session!=h->imeSession){
+        int keep=session&&session==h->imeSession;
+        h->imeActive=0;h->imeGeneration=generation;h->imeSession=session;native_ime_policy(h,old,keep);
+    }
+    if(h->imeX!=x||h->imeY!=y||h->imeW!=w||h->imeH!=height||old!=generation){
+        h->imeX=x;h->imeY=y;h->imeW=w;h->imeH=height;native_ime_place(h);
+    }
+    return !h->failed;
+}
+int voa_host_ime_fixture(VoaHost *h,int op,const char *data,size_t size){
+    if(!h->fixture||!on_owner(h))return 0;
+    if(op==1)return ime_start(h);
+    if(op==2)return ime_commit(h,data,size);
+    if(op==3){h->imeActive=0;return 1;}
+    return 0;
 }
 static void clipboard_result(VoaHost *h,uint64_t id,int ok,const char *text,size_t n){
     VoaHostInput e={0};e.kind=12;e.clipboard_id=id;e.clipboard_ok=ok;
@@ -260,7 +306,7 @@ int voa_host_pointer_fixture(VoaHost *h,int kind,int type,uint64_t id,double x,d
 }
 static void key(VoaHost *h,int code,int shift,int repeat,int ctrl){
     if(!code)return;
-    VoaHostInput e={0};e.kind=5;e.key=code;e.shift=shift;e.repeat=repeat;e.ctrl=ctrl;enqueue(h,e);
+    VoaHostInput e={0};e.kind=5;if(h->imeForward){e.ime_generation=h->imeGeneration;h->imeGate=1;}e.key=code;e.shift=shift;e.repeat=repeat;e.ctrl=ctrl;enqueue(h,e);
 }
 static void unicode(VoaHost *h,uint32_t value){
     if(value<32||value==127||value>0x10ffff||(value>=0xd800&&value<=0xdfff))return;
@@ -333,6 +379,7 @@ static void win_metrics(VoaHost *h){
     if(!IsIconic(h->hwnd)&&GetClientRect(h->hwnd,&rc)&&rc.right>0&&rc.bottom>0){h->w=rc.right;h->h=rc.bottom;}
     UINT dpi=GetDpiForWindow(h->hwnd);h->scale=dpi?dpi/96.0:1;
 }
+#include "window_ime_win.h"
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     VoaHost *h=(VoaHost*)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     if(msg==WM_NCCREATE){
@@ -398,7 +445,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         cancel_contact(h,VOA_TOUCH,id);cancel_contact(h,VOA_PEN,id);return 0;
     }
     case WM_KILLFOCUS:
-        h->surrogate=0;cancel_contacts(h);h->captured=0;
+        win_ime_cancel(h);h->surrogate=0;cancel_contacts(h);h->captured=0;
         if(GetCapture()==hwnd){ReleaseCapture();}input(h,8,0,0);if(h->clipboardRequest)clipboard_done(h,0,NULL,0);return 0;
     case WM_CANCELMODE:
         cancel_contacts(h);h->captured=0;if(GetCapture()==hwnd){ReleaseCapture();}return 0;
@@ -408,12 +455,29 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         POINT p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(hwnd,&p);
         wheel(h,p.x,p.y,-64.0*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA);return 0;
     }
-    case WM_KEYDOWN:key(h,win_key(wp),(GetKeyState(VK_SHIFT)&0x8000)!=0,(lp&(1L<<30))!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0&&(GetKeyState(VK_MENU)&0x8000)==0);return 0;
+    case WM_KEYDOWN:if(h->imeActive||wp==VK_PROCESSKEY)return 0;key(h,win_key(wp),(GetKeyState(VK_SHIFT)&0x8000)!=0,(lp&(1L<<30))!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0&&(GetKeyState(VK_MENU)&0x8000)==0);return 0;
     // TranslateMessage and the active OS keyboard layout own dead keys and
     // AltGr. A dead-key notification is not committed text.
     case WM_DEADCHAR:case WM_SYSDEADCHAR:h->surrogate=0;return 0;
-    case WM_INPUTLANGCHANGE:h->surrogate=0;break;
-    case WM_CHAR:utf16(h,(uint16_t)wp);return 0;
+    case WM_INPUTLANGCHANGE:
+        h->surrogate=0;h->imeActive=0;
+        win_ime_reset(h);
+        break;
+    case WM_IME_STARTCOMPOSITION:
+        if(!ime_start(h))return 0;
+        native_ime_place(h);break;
+    case WM_IME_COMPOSITION:
+        if(!h->imeGeneration||h->imeRetiring)return 0;
+        if(lp&GCS_RESULTSTR){
+            win_ime_result(h);
+            lp&=~(LPARAM)(GCS_RESULTSTR|GCS_RESULTREADSTR|GCS_RESULTCLAUSE|GCS_RESULTREADCLAUSE);
+            if(lp&GCS_COMPSTR)ime_start(h); // continued clause after partial result
+            if(!lp)return 0;
+        }
+        return DefWindowProcW(hwnd,msg,wp,lp);
+    case WM_IME_ENDCOMPOSITION:h->imeActive=0;break;
+    case WM_IME_CHAR:return 0;
+    case WM_CHAR:if(!h->imeActive)utf16(h,(uint16_t)wp);return 0;
     case WM_UNICHAR:
         if(wp==UNICODE_NOCHAR)return TRUE;
         h->surrogate=0;unicode(h,(uint32_t)wp);return 0;
@@ -442,7 +506,7 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     if(!AdjustWindowRectExForDpi(&rc,style,FALSE,0,dpi))goto fail;
     HWND hwnd=CreateWindowExW(0,h->className,name,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,NULL,NULL,h->instance,h);
     if(!hwnd)goto fail;
-    ShowWindow(hwnd,SW_SHOW);win_metrics(h);
+    ImmAssociateContextEx(hwnd,NULL,0);ShowWindow(hwnd,SW_SHOW);win_metrics(h);
     // Actual startup monitor can differ from system DPI.
     if(!voa_host_resize(h,(int)lround(w*h->scale),(int)lround(height*h->scale)))goto fail;
     return h;
@@ -450,7 +514,7 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
-    win_drop_close(h);clipboard_wait_clear(h);free(h->clipboardText);
+    win_ime_cancel(h);win_drop_close(h);clipboard_wait_clear(h);free(h->clipboardText);
     if(h->hwnd){KillTimer(h->hwnd,1);DestroyWindow(h->hwnd);}
     if(h->registered)UnregisterClassW(h->className,h->instance);
     if(h->previousDPI)SetThreadDpiAwarenessContext(h->previousDPI);
@@ -503,6 +567,7 @@ static xcb_atom_t atom(VoaHost *h,const char *s){
 }
 #include "window_clipboard_x11.h"
 #include "window_drop_x11.h"
+
 static int init_wake(VoaHost *h){
     h->pipefd[0]=h->pipefd[1]=-1;
     if(pipe(h->pipefd)!=0)return 0;
@@ -603,7 +668,8 @@ static void x_commit(VoaHost *h,xkb_keycode_t code,int composed){
     if(!text){h->failed=1;return;}
     int written=composed?xkb_compose_state_get_utf8(h->compose,text,(size_t)n+1):xkb_state_key_get_utf8(h->keyState,code,text,(size_t)n+1);
     if(written==n&&(unsigned char)text[0]>=32&&(unsigned char)text[0]!=127){
-        if(text==e.text)enqueue(h,e);else if(!enqueue_text(h,e,text,(size_t)n))h->failed=1;
+        if(h->imeForward){h->imeActive=h->imeGeneration;ime_commit(h,text,(size_t)n);}
+        else if(text==e.text)enqueue(h,e);else if(!enqueue_text(h,e,text,(size_t)n))h->failed=1;
     }
     if(text!=e.text)free(text);
 }
@@ -639,6 +705,7 @@ static void x_keyboard(VoaHost *h,xcb_key_press_event_t *e){
     key(h,logical,shift,repeat,0);
     x_commit(h,code,0);
 }
+#include "window_ime_x11.h"
 int voa_host_key_fixture(VoaHost *h,const char *layout,const char *variant,const char *options){
     if(!h->fixture||!on_owner(h))return 0;
     if(!h->keyContext&&!x_key_context(h))return 0;
@@ -712,7 +779,7 @@ VoaHost *voa_host_open(const char *title,int w,int height){
     xcb_window_t window=xcb_generate_id(h->conn);
     uint32_t mask=XCB_EVENT_MASK_EXPOSURE|XCB_EVENT_MASK_STRUCTURE_NOTIFY|XCB_EVENT_MASK_FOCUS_CHANGE|XCB_EVENT_MASK_POINTER_MOTION|XCB_EVENT_MASK_BUTTON_PRESS|XCB_EVENT_MASK_BUTTON_RELEASE|XCB_EVENT_MASK_KEY_PRESS|XCB_EVENT_MASK_KEY_RELEASE|XCB_EVENT_MASK_PROPERTY_CHANGE;
     if(!checked(h->conn,xcb_create_window_checked(h->conn,XCB_COPY_FROM_PARENT,window,h->root,0,0,h->w,h->h,0,XCB_WINDOW_CLASS_INPUT_OUTPUT,s.data->root_visual,XCB_CW_EVENT_MASK,&mask)))goto fail;
-    h->window=window;x_pointer_init(h);x_clipboard_init(h);x_drop_init(h);
+    h->window=window;x_pointer_init(h);x_clipboard_init(h);x_drop_init(h);x_ime_init(h,screen);
     h->protocols=atom(h,"WM_PROTOCOLS");h->deleteWindow=atom(h,"WM_DELETE_WINDOW");
     if(!h->protocols||!h->deleteWindow||!checked(h->conn,xcb_change_property_checked(h->conn,XCB_PROP_MODE_REPLACE,window,h->protocols,XCB_ATOM_ATOM,32,1,&h->deleteWindow)))goto fail;
     xcb_atom_t netName=atom(h,"_NET_WM_NAME"),utf8=atom(h,"UTF8_STRING");
@@ -727,7 +794,7 @@ fail:voa_host_close(h);return NULL;
 }
 void voa_host_close(VoaHost *h){
     if(!h)return;
-    x_drop_clear(h,1);x_clipboard_close(h);free(h->clipboardText);
+    x_ime_close(h);x_drop_clear(h,1);x_clipboard_close(h);free(h->clipboardText);
     if(h->conn){if(h->cursor)xcb_free_cursor(h->conn,h->cursor);if(h->window)xcb_destroy_window(h->conn,h->window);xcb_flush(h->conn);xcb_disconnect(h->conn);}
     x_key_close(h);
     for(int i=0;i<2;i++)if(h->pipefd[i]>=0)close(h->pipefd[i]);
@@ -800,6 +867,7 @@ int voa_host_pump(VoaHost *h){
     for(;i<256;i++){
         xcb_generic_event_t *ev=xcb_poll_for_event(h->conn);if(!ev)break;
         uint8_t type=ev->response_type&0x7f;
+        if(h->xim&&xcb_xim_filter_event(h->xim,ev)){free(ev);continue;}
         if(h->randrEvent&&(type==h->randrEvent+XCB_RANDR_SCREEN_CHANGE_NOTIFY||type==h->randrEvent+XCB_RANDR_NOTIFY)){expose(h);free(ev);continue;}
         if(h->keyEvent&&type==h->keyEvent){
             uint8_t kind=((uint8_t*)ev)[1];
@@ -810,7 +878,7 @@ int voa_host_pump(VoaHost *h){
         case XCB_EXPOSE:expose(h);break;
         case XCB_CONFIGURE_NOTIFY:{xcb_configure_notify_event_t *e=(void*)ev;size_changed(h,e->width,e->height);break;}
         case XCB_MAP_NOTIFY:h->suspended=0;expose(h);break;
-        case XCB_UNMAP_NOTIFY:h->suspended=1;cancel_contacts(h);break;
+        case XCB_UNMAP_NOTIFY:h->suspended=1;x_ime_blur(h);cancel_contacts(h);break;
         case XCB_DESTROY_NOTIFY:h->closing=1;h->window=0;break;
         case XCB_CLIENT_MESSAGE:{xcb_client_message_event_t *e=(void*)ev;if(e->type==h->protocols&&e->format==32&&e->data.data32[0]==h->deleteWindow)h->closing=1;else x_drop_message(h,e);break;}
         case XCB_SELECTION_REQUEST:x_clipboard_serve(h,(void*)ev);break;
@@ -827,13 +895,13 @@ int voa_host_pump(VoaHost *h){
             else if(down&&(e->detail==4||e->detail==5))wheel(h,e->event_x,e->event_y,e->detail==4?-64:64);
             break;
         }
-        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_key_reset(h);cancel_contacts(h);input(h,8,0,0);if(h->clipboardRequest)x_clipboard_finish(h,0,NULL,0);}break;}
-        case XCB_KEY_RELEASE:{xcb_key_release_event_t *e=(void*)ev;h->pressed[e->detail]=0;h->lastRelease=e->detail;h->releaseTime=e->time;break;}
-        case XCB_KEY_PRESS:x_keyboard(h,(void*)ev);break;
+        case XCB_FOCUS_IN:{xcb_focus_in_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){h->ximFocused=1;x_ime_reconcile(h);}break;}
+        case XCB_FOCUS_OUT:{xcb_focus_out_event_t *e=(void*)ev;if(e->mode==XCB_NOTIFY_MODE_NORMAL){x_ime_blur(h);x_key_reset(h);cancel_contacts(h);input(h,8,0,0);if(h->clipboardRequest)x_clipboard_finish(h,0,NULL,0);}break;}
+        case XCB_KEY_RELEASE:case XCB_KEY_PRESS:x_ime_key(h,(void*)ev);break;
         }
         free(ev);if(h->closing||h->failed)break;
     }
-    h->budget=i==256;x_clipboard_tick(h);x_drop_tick(h);
+    h->budget=i==256;x_clipboard_tick(h);x_drop_tick(h);x_ime_tick(h);
     if(xcb_connection_has_error(h->conn))h->failed=1;
     return !h->failed;
 }

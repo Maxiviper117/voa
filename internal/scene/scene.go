@@ -26,7 +26,9 @@ type SnapshotNode struct {
 	Key, Kind, Class, Label      string
 	Style                        style.Style
 	Caret                        int
-	SelectionStart, SelectionEnd int `json:",omitempty"`
+	IMESession                   uint64 `json:",omitempty"`
+	IMEGeneration                uint64 `json:",omitempty"`
+	SelectionStart, SelectionEnd int    `json:",omitempty"`
 	Binding                      Binding
 	Absolute                     *Rect   `json:",omitempty"`
 	Scrollable                   bool    `json:",omitempty"`

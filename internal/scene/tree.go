@@ -10,7 +10,7 @@ func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
 		if bind.Key != "" {
 			path = bind.Key
 		}
-		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY}
+		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, IMEGeneration: n.IMEGeneration, IMESession: n.IMESession, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY}
 		if n.Absolute != nil {
 			rect := *n.Absolute
 			v.Absolute = &rect
@@ -30,6 +30,7 @@ type Tree struct {
 	Bindings map[string]Binding
 	Rows     []string
 	DropKeys []string
+	IMEKey   string
 }
 
 // MountScene validates snapshot data and reuses compatible nodes from the prior tree.
@@ -58,6 +59,14 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Label = v.Label
 		n.Style = v.Style
 		n.Caret = v.Caret
+		n.IMEGeneration = v.IMEGeneration
+		n.IMESession = v.IMESession
+		if v.IMEGeneration != 0 {
+			if tree.IMEKey != "" || n.Kind != "input" || n.Caret < 0 || v.IMESession == 0 {
+				return nil, fmt.Errorf("invalid IME editor")
+			}
+			tree.IMEKey = v.Key
+		}
 		n.SelectionStart, n.SelectionEnd = v.SelectionStart, v.SelectionEnd
 		n.Action = nil
 		n.Absolute = nil

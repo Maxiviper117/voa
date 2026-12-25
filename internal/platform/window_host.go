@@ -41,6 +41,8 @@ type windowHost interface {
 	clipboard(scene.ClipboardRequest) bool
 	dropZones([]scene.DropZone) bool
 	dropAck(uint64, bool) bool
+	imeFocus(scene.IMEFocus) bool
+	imeReady()
 	inject(ControlInput) bool
 	close()
 }
@@ -93,6 +95,9 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 		e.clipboard_ok = 0
 		text = ""
 	}
+	if k == scene.IMECommitKind && (!utf8.ValidString(text) || strings.ContainsRune(text, 0)) {
+		return ControlInput{Kind: 3}, nil
+	}
 	if k == scene.DropInputKind {
 		if drop, ok := scene.DecodeDrop(uint64(e.drop_id), uint64(e.drop_revision), uint64(e.drop_serial), scene.DropFormat(e.drop_format), e.drop_uri_list != 0, text); ok {
 			drop.Expires = time.Now().Add(time.Duration(e.drop_deadline) * time.Millisecond)
@@ -101,7 +106,7 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 		h.dropAck(uint64(e.drop_serial), false)
 		return ControlInput{Kind: 3}, nil
 	}
-	return ControlInput{Kind: k, ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, Ctrl: e.ctrl != 0, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: text}, nil
+	return ControlInput{Kind: k, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, Ctrl: e.ctrl != 0, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: text}, nil
 }
 func boolInt(b bool) C.int {
 	if b {
@@ -119,7 +124,7 @@ func (h *nativeWindowHost) arm(v bool)        { C.voa_host_arm(h.handle, boolInt
 func (h *nativeWindowHost) expose() bool      { return C.voa_host_expose(h.handle) != 0 }
 func (h *nativeWindowHost) wake() bool        { return C.voa_host_wake(h.handle) != 0 }
 func (h *nativeWindowHost) inject(e ControlInput) bool {
-	in := C.VoaHostInput{kind: C.int(e.Kind), ctrl: boolInt(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: boolInt(e.ClipboardOK), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
+	in := C.VoaHostInput{kind: C.int(e.Kind), ime_generation: C.uint64_t(e.IMEGeneration), ime_serial: C.uint64_t(e.IMESerial), ctrl: boolInt(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: boolInt(e.ClipboardOK), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
 	if len(e.Text) >= len(in.text) {
 		if len(e.Text) > scene.MaxClipboardBytes {
 			return false

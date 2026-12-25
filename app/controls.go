@@ -52,6 +52,7 @@ func (c *Controls[M, Msg]) view(v *View[Msg], m M) *ui.Node {
 			apply()
 		}
 	})
+	c.focus.SyncIME()
 	root, poses := c.focus.LayerTree()
 	for _, control := range c.focus.Controls {
 		if name := control.Semantics().Name; name != "" {
