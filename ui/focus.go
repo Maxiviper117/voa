@@ -329,6 +329,9 @@ func (f *FocusScope) cancelDrag() {
 
 // Handle dispatches an input event and reports whether it was handled.
 func (f *FocusScope) Handle(e ControlInput) bool {
+	if e.Kind == scene.IMEUpdateKind {
+		return f.applyIMEUpdate(e)
+	}
 	if e.Kind == scene.IMECommitKind {
 		return f.commitIME(e)
 	}

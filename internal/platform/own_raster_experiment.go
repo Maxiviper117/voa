@@ -87,8 +87,8 @@ func (p *OwnPainter) measure(n *Node) error {
 	if p.pooled == nil {
 		return p.a.measure(n)
 	}
-	if n.Kind != "box" && n.Kind != "icon" && n.Label != "" {
-		run, e := p.shape(fontKeyFor(n.Style), n.Label)
+	if label := n.DisplayLabel(); n.Kind != "box" && n.Kind != "icon" && label != "" {
+		run, e := p.shape(fontKeyFor(n.Style), label)
 		if e != nil {
 			return e
 		}
@@ -194,16 +194,31 @@ func (p *OwnPainter) compileCommands(root *Node, out []ownraster.Command, skipSt
 			}
 		}
 		if n.Kind == "input" && n.Caret >= 0 {
-			run, e := p.shape(fontKeyFor(s), n.Label)
+			display := n.TextPresentation()
+			run, e := p.shape(fontKeyFor(s), display.Text)
 			if e != nil {
 				return e
 			}
-			cx := min(b.X+b.W-3, b.X+s.PX+p.a.glyphCaretX(fontKeyFor(s), n.Label, run, n.Caret)+1)
-			appendFill(Rect{X: cx, Y: b.Y + 9, W: 1.5, H: max(0, b.H-18)}, 0, namedColor("indigo-300"))
-			if b.H > 18 {
-				out[len(out)-1].Volatile = true
+			caretX := func(i int) float64 {
+				return max(b.X, min(b.X+b.W-3, b.X+s.PX+p.a.glyphCaretX(fontKeyFor(s), display.Text, run, i)))
+			}
+			if display.SelectionStart < display.SelectionEnd {
+				x1, x2 := caretX(display.SelectionStart), caretX(display.SelectionEnd)
+				appendFill(Rect{X: min(x1, x2), Y: b.Y + 5, W: max(0, max(x1, x2)-min(x1, x2)), H: max(0, b.H-10)}, 0, namedColor("indigo-200"))
+			}
+			if display.PreeditStart < display.PreeditEnd {
+				x1, x2 := caretX(display.PreeditStart), caretX(display.PreeditEnd)
+				appendFill(Rect{X: min(x1, x2), Y: b.Y + b.H - 5, W: max(0, max(x1, x2)-min(x1, x2)), H: 1}, 0, namedColor("indigo-600"))
+			}
+			if display.Caret >= 0 {
+				cx := min(b.X+b.W-3, caretX(display.Caret)+1)
+				appendFill(Rect{X: cx, Y: b.Y + 9, W: 1.5, H: max(0, b.H-18)}, 0, namedColor("indigo-300"))
+				if b.H > 18 && len(out) > 0 {
+					out[len(out)-1].Volatile = true
+				}
 			}
 		}
+
 		for _, c := range n.Children {
 			if e := shapes(c, bg); e != nil {
 				return e
@@ -223,9 +238,9 @@ func (p *OwnPainter) compileCommands(root *Node, out []ownraster.Command, skipSt
 		if n.Kind == "icon" {
 			return fmt.Errorf("custom icon paths not implemented")
 		}
-		if n.Kind != "box" && n.Label != "" {
+		if label := n.DisplayLabel(); n.Kind != "box" && label != "" {
 			k := fontKeyFor(s)
-			run, e := p.shape(k, n.Label)
+			run, e := p.shape(k, label)
 			if e != nil {
 				return e
 			}

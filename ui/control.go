@@ -84,6 +84,9 @@ type ControlOptions struct {
 	Disabled      *Signal[bool]
 	Indeterminate *Signal[bool] // checkbox only
 	BeforeAction  func(*behavior.ChangeDetails)
+	// AllowIMESurrounding explicitly permits sending bounded committed text to
+	// a platform input method. Leave false for private or sensitive editors.
+	AllowIMESurrounding bool
 }
 
 func attach(s *Scope, c *Control, opts ControlOptions, slots map[string]slot, read func(Read)) *Control {

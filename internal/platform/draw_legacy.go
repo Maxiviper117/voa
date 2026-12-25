@@ -65,7 +65,8 @@ func draw(c *C.cairo_t, node *Node) {
 	if node.Kind != "box" {
 		C.select_font(c, C.bool(s.Mono), C.bool(s.Bold))
 		C.cairo_set_font_size(c, C.double(s.Size))
-		label := C.CString(node.Label)
+		display := node.TextPresentation()
+		label := C.CString(display.Text)
 		defer C.free(unsafe.Pointer(label))
 		var ex C.text_extents
 		C.cairo_text_extents(c, label, &ex)
@@ -82,16 +83,19 @@ func draw(c *C.cairo_t, node *Node) {
 			C.cairo_rectangle(c, C.double(b.X+2), C.double(b.Y+2), C.double(b.W-4), C.double(b.H-4))
 			C.cairo_clip(c)
 		}
-		if node.Kind == "input" && node.SelectionStart < node.SelectionEnd {
-			letters := []rune(node.Label)
-			prefixWidth := func(i int) float64 {
-				p := C.CString(string(letters[:max(0, min(i, len(letters)))]))
-				var ext C.text_extents
-				C.cairo_text_extents(c, p, &ext)
-				C.free(unsafe.Pointer(p))
-				return float64(ext.x_advance)
-			}
-			start, end := prefixWidth(node.SelectionStart), prefixWidth(node.SelectionEnd)
+		var letters []rune
+		if node.Kind == "input" {
+			letters = []rune(display.Text)
+		}
+		prefixWidth := func(i int) float64 {
+			p := C.CString(string(letters[:max(0, min(i, len(letters)))]))
+			var ext C.text_extents
+			C.cairo_text_extents(c, p, &ext)
+			C.free(unsafe.Pointer(p))
+			return float64(ext.x_advance)
+		}
+		if node.Kind == "input" && display.SelectionStart < display.SelectionEnd {
+			start, end := prefixWidth(display.SelectionStart), prefixWidth(display.SelectionEnd)
 			C.color(c, C.uint32_t(namedColor("indigo-200")))
 			C.cairo_rectangle(c, C.double(x+min(start, end)), C.double(b.Y+5), C.double(max(0, max(start, end)-min(start, end))), C.double(max(0, b.H-10)))
 			C.cairo_fill(c)
@@ -100,17 +104,18 @@ func draw(c *C.cairo_t, node *Node) {
 		C.cairo_move_to(c, C.double(x), C.double(y))
 		C.cairo_show_text(c, label)
 		if node.Kind == "input" {
-			if node.Caret >= 0 {
-				letters := []rune(node.Label)
-				i := min(node.Caret, len(letters))
-				prefix := C.CString(string(letters[:i]))
-				var px C.text_extents
-				C.cairo_text_extents(c, prefix, &px)
-				C.free(unsafe.Pointer(prefix))
-				C.color(c, C.uint32_t(namedColor("indigo-300")))
-				C.cairo_rectangle(c, C.double(x+float64(px.x_advance)+1), C.double(b.Y+9), 1.5, C.double(b.H-18))
+			if display.PreeditStart < display.PreeditEnd {
+				start, end := prefixWidth(display.PreeditStart), prefixWidth(display.PreeditEnd)
+				C.color(c, C.uint32_t(namedColor("indigo-600")))
+				C.cairo_rectangle(c, C.double(x+min(start, end)), C.double(b.Y+b.H-5), C.double(max(0, max(start, end)-min(start, end))), 1)
 				C.cairo_fill(c)
 			}
+			if display.Caret >= 0 {
+				C.color(c, C.uint32_t(namedColor("indigo-300")))
+				C.cairo_rectangle(c, C.double(x+prefixWidth(display.Caret)+1), C.double(b.Y+9), 1.5, C.double(max(0, b.H-18)))
+				C.cairo_fill(c)
+			}
+
 			C.cairo_restore(c)
 		}
 

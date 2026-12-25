@@ -29,6 +29,7 @@ type ControlInput struct {
 	ClipboardID              uint64
 	ClipboardOK              bool
 	IMEGeneration, IMESerial uint64
+	IMEUpdate                IMEUpdate `json:",omitzero"`
 	Drop                     *DropEvent
 	Text                     string
 	At                       time.Time

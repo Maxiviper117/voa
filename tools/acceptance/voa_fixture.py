@@ -417,3 +417,21 @@ class WaylandGPUGeometry:
     def height(self): return self.report["Height"]
     def scale120(self): return self.report["Scale120"]
     def geometry_stages(self): return self.report["GeometryStages"]
+
+
+class IMEComposition:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_IME_COMPOSITION_REPORT"]) / "composition.json").read_text())
+
+    def visible(self): return int(self.report["Visible"])
+    def semantic_unchanged(self): return int(self.report["SemanticUnchanged"])
+    def candidate_moved(self): return int(self.report["CandidateMoved"])
+    def underline(self): return int(self.report["Underline"])
+    def private_by_default(self): return int(self.report["PrivateByDefault"])
+    def explicit_surrounding(self): return int(self.report["ExplicitSurrounding"])
+    def hidden_cursor(self): return int(self.report["HiddenCursor"])
+    def clear_restores(self): return int(self.report["ClearRestores"])
+    def scene_valid(self): return int(self.report["SceneValid"])
+    def changed_pixels(self): return self.report["ChangedPixels"]

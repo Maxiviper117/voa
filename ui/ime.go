@@ -19,6 +19,7 @@ func (f *FocusScope) clearIME() {
 	if f.ime.control != nil {
 		f.ime.control.Root.IMEGeneration = 0
 		f.ime.control.Root.IMESession = 0
+		f.ime.control.Root.IMEPreedit = nil
 	}
 	f.ime = imeTarget{}
 }
@@ -97,8 +98,84 @@ func (f *FocusScope) commitIME(e ControlInput) bool {
 		return false
 	}
 	p.expected = &editorSnapshot{value: next, selection: selection}
+	if c.Root.IMEPreedit != nil {
+		c.Root.IMEPreedit = nil
+		c.revision++
+	}
 	if c.editor.snapshot().value == next {
 		f.SyncIME()
 	}
 	return true
+}
+
+// applyIMEUpdate atomically admits one native batch. Preedit is only a render
+// projection; model edits pass through the same before-action and controlled
+// value path as ordinary typing.
+func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
+	f.SyncIME()
+	p := &f.ime
+	c := p.control
+	if c == nil || e.IMEGeneration != p.generation || e.IMESerial == 0 || e.IMESerial <= p.lastSerial {
+		return false
+	}
+	p.lastSerial = e.IMESerial
+	u := e.IMEUpdate
+	retire := func() bool {
+		f.SyncIME()
+		if f.ime.control == c && f.ime.generation == e.IMEGeneration {
+			f.clearIME()
+			f.SyncIME()
+			c.revision++
+		}
+		return true
+	}
+	if !u.Valid() {
+		return retire()
+	}
+	if u.Preedit.Text == "" {
+		u.Preedit = scene.IMEPreedit{}
+	}
+	if u.DeleteBefore != 0 || u.DeleteAfter != 0 {
+		context := c.Root.BuildIMESurrounding()
+		if context == nil || uint64(u.DeleteBefore) > uint64(min(context.Cursor, context.Anchor)) || uint64(u.DeleteAfter) > uint64(len(context.Text)-max(context.Cursor, context.Anchor)) {
+			return retire()
+		}
+	}
+	edit := u.Commit != "" || u.DeleteBefore != 0 || u.DeleteAfter != 0
+	if edit {
+		candidate := p.snapshot.selection
+		next, ok := candidate.ApplyIME(p.snapshot.value, u.Commit, u.DeleteBefore, u.DeleteAfter, 256)
+		if !ok {
+			return retire()
+		}
+		f.cancelClipboard()
+		if !behavior.Dispatch(behavior.WithSource(behavior.SourceKeyboard, "ime-update"), c.beforeAction, nil) {
+			return retire()
+		}
+		if f.Focused != c || c.state.Disabled || c.editor.snapshot() != p.snapshot || p.generation != e.IMEGeneration || c.editor.applyIME == nil {
+			return retire()
+		}
+		if !c.editor.applyIME(u) {
+			return retire()
+		}
+		if f.Focused != c || p.generation != e.IMEGeneration {
+			return true
+		}
+		p.expected = &editorSnapshot{value: next, selection: candidate}
+	}
+	oldPreedit := c.Root.IMEPreedit
+	changed := (oldPreedit == nil && u.Preedit.Text != "") || (oldPreedit != nil && (u.Preedit.Text == "" || *oldPreedit != u.Preedit))
+	if changed {
+		if u.Preedit.Text == "" {
+			c.Root.IMEPreedit = nil
+		} else {
+			pre := u.Preedit
+			c.Root.IMEPreedit = &pre
+		}
+		c.revision++
+	}
+	if edit && p.expected != nil && c.editor.snapshot().value == p.expected.value {
+		f.SyncIME()
+	}
+	return changed || edit
 }

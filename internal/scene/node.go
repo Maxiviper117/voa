@@ -21,6 +21,8 @@ type Node struct {
 	IMESession                   uint64 `json:",omitempty"`
 	IMEGeneration                uint64 `json:",omitempty"`
 	SelectionStart, SelectionEnd int
+	IMEPreedit                   *IMEPreedit `json:",omitempty"`
+	AllowIMESurrounding          bool        `json:",omitempty"`
 	MeasuredWidth                float64
 	MeasuredHeight               float64
 	Absolute                     *Rect // renderer-local anchored overlay geometry
@@ -57,7 +59,7 @@ func (n *Node) IsButton() bool { return n.Kind == "button" }
 var nodeLayout = layout.Access[*Node]{
 	Style:          func(n *Node) style.Style { return n.Style },
 	Kind:           func(n *Node) string { return n.Kind },
-	Label:          func(n *Node) string { return n.Label },
+	Label:          func(n *Node) string { return n.DisplayLabel() },
 	MeasuredWidth:  func(n *Node) float64 { return n.MeasuredWidth },
 	MeasuredHeight: func(n *Node) float64 { return n.MeasuredHeight },
 	Children:       func(n *Node) []*Node { return n.Children },

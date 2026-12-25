@@ -1,12 +1,16 @@
 package ui
 
-import "github.com/Maxiviper117/voa/behavior"
+import (
+	"github.com/Maxiviper117/voa/behavior"
+	"github.com/Maxiviper117/voa/internal/scene"
+)
 
 // editorClipboard exposes only immutable selection snapshots and validated edit
 // callbacks to the focus scope. The clipboard itself belongs to the OS thread.
 type editorClipboard struct {
 	snapshot func() editorSnapshot
 	replace  func(string, bool) bool
+	applyIME func(scene.IMEUpdate) bool
 }
 type editorSnapshot struct {
 	value     string
@@ -16,6 +20,7 @@ type editorSnapshot struct {
 // TextInput binds a single-line editor to a string signal.
 func TextInput(s *Scope, label string, value *Signal[string], opts ControlOptions) *Control {
 	n := makeNode("input", "", "")
+	n.AllowIMESurrounding = opts.AllowIMESurrounding
 	c := &Control{Root: n, semantics: Semantics{Role: "textbox", Name: label}}
 	var selection behavior.EditorSelection
 	focused := false
@@ -56,7 +61,21 @@ func TextInput(s *Scope, label string, value *Signal[string], opts ControlOption
 		return true
 	}
 	c.text = func(v string) bool { return replace(v, false) }
-	c.editor = &editorClipboard{snapshot: func() editorSnapshot { v := value.Peek(); reconcile(v); return editorSnapshot{v, selection} }, replace: replace}
+	c.editor = &editorClipboard{snapshot: func() editorSnapshot { v := value.Peek(); reconcile(v); return editorSnapshot{v, selection} }, replace: replace, applyIME: func(u scene.IMEUpdate) bool {
+		old := value.Peek()
+		reconcile(old)
+		candidate := selection
+		next, ok := candidate.ApplyIME(old, u.Commit, u.DeleteBefore, u.DeleteAfter, 256)
+		if !ok {
+			return false
+		}
+		selection = candidate
+		if next != old {
+			value.Set(next)
+		}
+		render()
+		return true
+	}}
 	c.key = func(e ControlInput) bool {
 		old := value.Peek()
 		reconcile(old)
