@@ -20,6 +20,7 @@ func (f *FocusScope) clearIME() {
 		f.ime.control.Root.IMEGeneration = 0
 		f.ime.control.Root.IMESession = 0
 		f.ime.control.Root.IMERevision = 0
+		f.ime.control.Root.IMEAcceptedSerial = 0
 		f.ime.control.Root.IMEPreedit = nil
 	}
 	f.ime = imeTarget{}
@@ -66,12 +67,13 @@ func (f *FocusScope) SyncIME() bool {
 	return true
 }
 
-func (p *imeTarget) advance() {
+func (p *imeTarget) advance(serial uint64) {
 	p.revision++
 	if p.revision == 0 {
 		panic("IME revision exhausted")
 	}
 	p.control.Root.IMERevision = p.revision
+	p.control.Root.IMEAcceptedSerial = serial
 	p.control.revision++
 }
 
@@ -116,7 +118,7 @@ func (f *FocusScope) commitIME(e ControlInput) bool {
 		return true
 	}
 	p.expected = &editorSnapshot{value: next, selection: selection}
-	p.advance()
+	p.advance(e.IMESerial)
 	if c.Root.IMEPreedit != nil {
 		c.Root.IMEPreedit = nil
 		c.revision++
@@ -213,7 +215,7 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 	}
 	if u.Mark.Present || u.Selection.Present {
 		ctx := context(after)
-		if ctx == nil {
+		if ctx == nil || (u.VisualSelection.Present && ctx.Cropped) {
 			return retire()
 		}
 		if u.Mark.Present {
@@ -221,8 +223,10 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 			if !ok {
 				return retire()
 			}
-			if a != b || pre.Text != "" {
-				pre.Anchored, pre.MarkOnly = true, pre.Text == ""
+			if a != b || pre.Text != "" || u.ExplicitEmptyPreedit {
+				pre.Anchored, pre.MarkOnly = true, pre.Text == "" && !u.ExplicitEmptyPreedit
+				pre.EmptyComposition = u.ExplicitEmptyPreedit
+				pre.VisualSelection = u.VisualSelection
 				pre.AnchorStart, pre.AnchorEnd = a, b
 			}
 		}
@@ -266,7 +270,7 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 		}
 		p.expected = &after
 	}
-	visible := pre.Text != "" || pre.MarkOnly
+	visible := pre.Text != "" || pre.MarkOnly || pre.EmptyComposition
 	changed := (oldPreedit == nil && visible) || (oldPreedit != nil && (!visible || *oldPreedit != pre))
 	if changed {
 		if visible {
@@ -278,7 +282,7 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 	// A revisioned no-op still acknowledges the transaction; a normal
 	// Wayland empty batch need not republish an identical scene.
 	if changed || edit || u.ContextRevision != 0 {
-		p.advance()
+		p.advance(e.IMESerial)
 	}
 	if edit && p.expected != nil && c.editor.snapshot().value == p.expected.value {
 		f.SyncIME()

@@ -11,6 +11,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
 PAGES = {
+    "IMEOwner": ("internal/platform/imeowner", "TestIMEOwnerContract", "VOA_IME_SHADOW_REPORT", 21, []),
     "IMERanges": ("ui", "TestIMERangeContract", "VOA_IME_RANGE_REPORT", 15, []),
     "PortableIME": ("internal/scene", "TestPortableIMEContract", "VOA_PORTABLE_IME_REPORT", 13, []),
     "NativeHostPreference": ("internal/platform", "TestWaylandPreferenceContract", "VOA_HOST_PREFERENCE_REPORT", 12, []),
@@ -85,7 +86,7 @@ def main():
     page = args.page + ".md"
     source = (ROOT / package / "Specs" / page).read_text(encoding="utf-8")
     if args.negative_control:
-        old, new = ("| native | 2 |", "| native | 3 |") if args.page == "WaylandDrop" else ("| native | 1 |", "| native | 2 |") if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME","WaylandDecoration","NativeHostPreference","PortableIME","IMERanges") else ("| native | 6 |", "| native | 7 |") if args.page == "WaylandSeat" else ("| native | 4800 |", "| native | 4799 |") if args.page == "WaylandBuffers" else ("| native | 4 |", "| native | 5 |") if args.page == "NativeVulkanRetained" else ("| native | 202 |", "| native | 203 |") if args.page == "NativeVulkanWSI" else ("<=0.04", "<=0.001") if args.page == "Borders" else ("| 20 |", "| 21 |") if args.page == "WindowHost" else ("| native | 1 |", "| native | 2 |") if args.page in ("NativePointer", "NativeClipboard") else ("| native | 0 |", "| native | 1 |") if args.page in ("NativeDrop", "NativeIME") else ("| ação |", "| acao |") if args.page == "NativeKeyboard" else ("480000", "479999")
+        old, new = ("| native | 2 |", "| native | 3 |") if args.page == "WaylandDrop" else ("| native | 1 |", "| native | 2 |") if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME","WaylandDecoration","NativeHostPreference","PortableIME","IMERanges","IMEOwner") else ("| native | 6 |", "| native | 7 |") if args.page == "WaylandSeat" else ("| native | 4800 |", "| native | 4799 |") if args.page == "WaylandBuffers" else ("| native | 4 |", "| native | 5 |") if args.page == "NativeVulkanRetained" else ("| native | 202 |", "| native | 203 |") if args.page == "NativeVulkanWSI" else ("<=0.04", "<=0.001") if args.page == "Borders" else ("| 20 |", "| 21 |") if args.page == "WindowHost" else ("| native | 1 |", "| native | 2 |") if args.page in ("NativePointer", "NativeClipboard") else ("| native | 0 |", "| native | 1 |") if args.page in ("NativeDrop", "NativeIME") else ("| ação |", "| acao |") if args.page == "NativeKeyboard" else ("480000", "479999")
         source = source.replace(old, new, 1)
     (specs / page).write_text(source, encoding="utf-8")
     run = subprocess.run(["java", "-jar", str(jar), "-r", str(specs.relative_to(ROOT)), "-c",
@@ -105,7 +106,7 @@ def main():
         failures = [(cell["row"], cell["column"], cell["expected"])
                     for block in report["blocks"] for row in block["rows"]
                     for cell in row["cells"] if cell["status"] == "fail"]
-        expected = [(3, 2, "3")] if args.page == "WaylandDrop" else [(3, 2, "2")] if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME","WaylandDecoration","NativeHostPreference","PortableIME","IMERanges") else [(3, 2, "7")] if args.page == "WaylandSeat" else [(3, 2, "4799")] if args.page == "WaylandBuffers" else [(3, 2, "5")] if args.page == "NativeVulkanRetained" else [(3, 2, "203")] if args.page == "NativeVulkanWSI" else [(3, 3, "<=0.001")] if args.page == "Borders" else [(3, 2, "21")] if args.page == "WindowHost" else [(3, 2, "2")] if args.page in ("NativePointer", "NativeClipboard") else [(3, 2, "1")] if args.page in ("NativeDrop", "NativeIME") else [(3, 2, "acao")] if args.page == "NativeKeyboard" else [(3, 2, "479999")]
+        expected = [(3, 2, "3")] if args.page == "WaylandDrop" else [(3, 2, "2")] if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME","WaylandDecoration","NativeHostPreference","PortableIME","IMERanges","IMEOwner") else [(3, 2, "7")] if args.page == "WaylandSeat" else [(3, 2, "4799")] if args.page == "WaylandBuffers" else [(3, 2, "5")] if args.page == "NativeVulkanRetained" else [(3, 2, "203")] if args.page == "NativeVulkanWSI" else [(3, 3, "<=0.001")] if args.page == "Borders" else [(3, 2, "21")] if args.page == "WindowHost" else [(3, 2, "2")] if args.page in ("NativePointer", "NativeClipboard") else [(3, 2, "1")] if args.page in ("NativeDrop", "NativeIME") else [(3, 2, "acao")] if args.page == "NativeKeyboard" else [(3, 2, "479999")]
         if failures != expected:
             raise SystemExit(f"Unexpected negative control failures: {failures}")
 

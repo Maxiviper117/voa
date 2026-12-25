@@ -10,8 +10,8 @@ func ExportTree(root *Node, tags map[*Node]Binding) SnapshotNode {
 		if bind.Key != "" {
 			path = bind.Key
 		}
-		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, IMEGeneration: n.IMEGeneration, IMERevision: n.IMERevision, IMESession: n.IMESession, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY, AllowIMESurrounding: n.AllowIMESurrounding}
-		if n.IMEPreedit != nil && (n.IMEPreedit.Text != "" || n.IMEPreedit.MarkOnly) {
+		v := SnapshotNode{Key: path, Kind: n.Kind, Class: n.Class, Label: n.Label, Style: n.Style, Caret: n.Caret, IMEGeneration: n.IMEGeneration, IMERevision: n.IMERevision, IMEAcceptedSerial: n.IMEAcceptedSerial, IMESession: n.IMESession, SelectionStart: n.SelectionStart, SelectionEnd: n.SelectionEnd, Binding: bind, Scrollable: n.Scrollable, ScrollY: n.ScrollY, AllowIMESurrounding: n.AllowIMESurrounding}
+		if n.IMEPreedit != nil && (n.IMEPreedit.Text != "" || n.IMEPreedit.MarkOnly || n.IMEPreedit.EmptyComposition) {
 			pre := *n.IMEPreedit
 			v.IMEPreedit = &pre
 		}
@@ -65,6 +65,7 @@ func MountScene(data SnapshotNode, prior *Tree) (*Tree, error) {
 		n.Caret = v.Caret
 		n.IMEGeneration = v.IMEGeneration
 		n.IMERevision = v.IMERevision
+		n.IMEAcceptedSerial = v.IMEAcceptedSerial
 		n.IMESession = v.IMESession
 		if v.IMEGeneration != 0 {
 			if tree.IMEKey != "" || n.Kind != "input" || n.Caret < 0 || v.IMESession == 0 {

@@ -188,7 +188,7 @@ func (h *Host) NextInput(latest bool) (scene.ControlInput, bool) {
 		C.free(unsafe.Pointer(e.payload))
 	}
 	if int(e.kind) == scene.IMEUpdateKind {
-		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta), ContextRevision: uint64(e.ime_context_revision), RangeFlags: int(e.ime_range_flags), ReplaceStart: int(e.ime_replace_start), ReplaceEnd: int(e.ime_replace_end), MarkStart: int(e.ime_mark_start), MarkEnd: int(e.ime_mark_end), SelectionCursor: int(e.ime_selection_cursor), SelectionAnchor: int(e.ime_selection_anchor)})
+		u := scene.DecodeIMEUpdate(text, scene.IMEWire{CommitSize: uint32(e.ime_commit_size), DeleteBefore: uint32(e.ime_delete_before), DeleteAfter: uint32(e.ime_delete_after), Begin: int(e.ime_cursor_begin), End: int(e.ime_cursor_end), CommitPresent: e.ime_commit_present != 0, CaretMode: int(e.ime_caret_mode), CaretDelta: int(e.ime_caret_delta), ContextRevision: uint64(e.ime_context_revision), RangeFlags: int(e.ime_range_flags), ReplaceStart: int(e.ime_replace_start), ReplaceEnd: int(e.ime_replace_end), MarkStart: int(e.ime_mark_start), MarkEnd: int(e.ime_mark_end), SelectionCursor: int(e.ime_selection_cursor), SelectionAnchor: int(e.ime_selection_anchor), VisualCursor: int(e.ime_visual_cursor), VisualAnchor: int(e.ime_visual_anchor)})
 		return scene.ControlInput{Kind: scene.IMEUpdateKind, IMEGeneration: uint64(e.ime_generation), IMESerial: uint64(e.ime_serial), IMEUpdate: u}, true
 	}
 	if int(e.kind) == scene.DropInputKind {
@@ -231,6 +231,7 @@ func (h *Host) Inject(e scene.ControlInput) bool {
 		in.ime_replace_start, in.ime_replace_end = C.int(wire.ReplaceStart), C.int(wire.ReplaceEnd)
 		in.ime_mark_start, in.ime_mark_end = C.int(wire.MarkStart), C.int(wire.MarkEnd)
 		in.ime_selection_cursor, in.ime_selection_anchor = C.int(wire.SelectionCursor), C.int(wire.SelectionAnchor)
+		in.ime_visual_cursor, in.ime_visual_anchor = C.int(wire.VisualCursor), C.int(wire.VisualAnchor)
 	}
 	return C.voa_wl_input_inject(h.h, in, (*C.char)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text))) != 0
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/Maxiviper117/voa/internal/platform/imeowner"
 	transport "github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/ui"
@@ -262,6 +263,172 @@ func TestIMEDisjointActorReceipt(t *testing.T) {
 	<-done
 	joined = true
 	if a.model.Writes != 1 || a.model.Value != "AéBC" {
+		t.Fatal(a.model)
+	}
+}
+
+func TestIMEOwnerActorReceipt(t *testing.T) {
+	type model struct {
+		Value  string
+		Writes int
+	}
+	p := Program[model, string]{Window: Window{Width: 400, Height: 300}, Initial: model{Value: "A😀BC"}, Clone: func(m model) model { return m }, Feature: Reduce[model, string, None](func(m model, msg string) Step[model, string, None] {
+		if msg != "" && !strings.Contains(msg, "reject") {
+			m.Value = msg
+			m.Writes++
+		}
+		return Next[model, string, None](m)
+	}), Controls: func(c *Controls[model, string]) *ui.FocusScope {
+		v := BindControl(c, func(m model) string { return m.Value }, func(v string) string { return v })
+		ed := ui.TextInput(c.Scope, "Editor", v, ui.ControlOptions{AllowIMESurrounding: true})
+		return ui.NewFocusScope(ui.Box("", ed.Root), ed)
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	a := newActor(ctx, p, 1)
+	started, done := make(chan error, 1), make(chan struct{})
+	go a.serve(ctx, started, done)
+	joined := false
+	defer func() {
+		cancel()
+		if !joined {
+			<-done
+		}
+	}()
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	rev := uint64(1)
+	send := func(input ui.ControlInput) {
+		t.Helper()
+		select {
+		case d := <-a.input.OfferTracked(transport.Event{Revision: rev, Control: &scene.ControlFrame{Input: input}}):
+			if d.Err != nil {
+				t.Fatal(d.Err)
+			}
+			rev = d.Revision
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	snap := func() scene.SnapshotNode {
+		t.Helper()
+		s, _, err := a.mail.After(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Root.Children[0]
+	}
+	send(ui.ControlInput{Kind: 5, Key: 9})
+	focus := func() scene.IMEFocus {
+		t.Helper()
+		tree, e := scene.MountScene(snap(), nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return tree.Root.BuildIMEFocus(scene.Rect{W: 1, H: 16})
+	}
+	var owner imeowner.Owner
+	first := focus()
+	if owner.Present(first) != imeowner.Opened || !owner.BeginBatch() || !owner.SetComposingRegion(1, 3) || !owner.SetComposingText("日本", 1) || !owner.SetSelection(5, 4) || !owner.EndBatch() {
+		t.Fatal("native batch")
+	}
+	e, ok := owner.TakeUpdate()
+	if !ok || e.IMEUpdate.HasCommit() {
+		t.Fatal(e)
+	}
+	// Queue a second native edit while the first actor transaction is in flight.
+	if !owner.CommitText("é", 1) {
+		t.Fatal("native queued commit")
+	}
+	if _, ok := owner.TakeUpdate(); ok {
+		t.Fatal("second in-flight")
+	}
+	if !owner.MarkDispatched(e.IMEGeneration, e.IMESerial) {
+		t.Fatal("native dequeue")
+	}
+	send(e)
+	s := snap()
+	if s.Label != "A😀BC" || s.IMEPreedit == nil || s.IMEAcceptedSerial != e.IMESerial {
+		t.Fatal("actor leaked composition", s)
+	}
+	receipt := focus()
+	if owner.Present(first) != imeowner.Ignored || owner.Present(receipt) != imeowner.Acknowledged || owner.ResumeAfterBarrier(e.IMEGeneration, e.IMESerial) != imeowner.Ignored {
+		t.Fatal("native first receipt", receipt)
+	}
+	if v, ok := owner.Query(); !ok || v.Text != "AéBC" || v.Cursor != 2 || v.Marked {
+		t.Fatal(v, ok)
+	}
+	e, ok = owner.TakeUpdate()
+	if !ok {
+		t.Fatal("missing queued transaction")
+	}
+	if !owner.MarkDispatched(e.IMEGeneration, e.IMESerial) {
+		t.Fatal("native dequeue")
+	}
+	send(e)
+	s = snap()
+	if s.Label != "AéBC" || s.Caret != 2 || s.IMEPreedit != nil || s.IMEAcceptedSerial != e.IMESerial || owner.Present(focus()) != imeowner.Acknowledged {
+		t.Fatal("native commit receipt", s)
+	}
+	// Explicit empty composing text hides its reserved old text without
+	// changing the model. Finishing it is an explicit committed deletion.
+	if !owner.SetComposingRegion(1, 2) || !owner.SetComposingText("", 1) {
+		t.Fatal("empty composition")
+	}
+	e, ok = owner.TakeUpdate()
+	if !ok {
+		t.Fatal("empty update")
+	}
+	if !owner.MarkDispatched(e.IMEGeneration, e.IMESerial) {
+		t.Fatal("native dequeue")
+	}
+	send(e)
+	s = snap()
+	tree, err := scene.MountScene(s, nil)
+	if err != nil || s.Label != "AéBC" || s.IMEPreedit == nil || !s.IMEPreedit.EmptyComposition || tree.Root.TextPresentation().Text != "ABC" || owner.Present(focus()) != imeowner.Acknowledged {
+		t.Fatal("empty composing receipt", s, err)
+	}
+	if !owner.FinishComposingText() {
+		t.Fatal("finish")
+	}
+	e, ok = owner.TakeUpdate()
+	if !ok {
+		t.Fatal("finish update")
+	}
+	if !owner.MarkDispatched(e.IMEGeneration, e.IMESerial) {
+		t.Fatal("native dequeue")
+	}
+	send(e)
+	if snap().Label != "ABC" || owner.Present(focus()) != imeowner.Acknowledged {
+		t.Fatal("finish receipt")
+	}
+	// Rejected controlled candidate and queued edit never become committed.
+	if !owner.CommitText("reject", 1) {
+		t.Fatal("reject candidate")
+	}
+	e, ok = owner.TakeUpdate()
+	if !ok || !owner.CommitText("unconfirmed", 1) {
+		t.Fatal("queued candidate")
+	}
+	if !owner.MarkDispatched(e.IMEGeneration, e.IMESerial) {
+		t.Fatal("native dequeue")
+	}
+	send(e)
+	s = snap()
+	if s.Label != "ABC" || s.IMEGeneration == first.Generation || owner.Present(focus()) != imeowner.Reset {
+		t.Fatal("reducer rejection receipt", s)
+	}
+	if v, ok := owner.Query(); !ok || v.Text != "ABC" {
+		t.Fatal(v, ok)
+	}
+	if _, ok := owner.TakeUpdate(); ok {
+		t.Fatal("queued edits replayed after reject")
+	}
+	cancel()
+	<-done
+	joined = true
+	if a.model.Writes != 2 || a.model.Value != "ABC" {
 		t.Fatal(a.model)
 	}
 }
