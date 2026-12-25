@@ -272,13 +272,22 @@ func (n *Window) pollControl(timeout int, latest C.int) ControlInput {
 	if n.frameWake != nil {
 		wake = n.frameWake.kind
 	}
+	if len(n.clipboardResults) > 0 {
+		timeout = 0
+	}
 	k := int(C.wait_control_wake(&x, &y, &wheel, &key, &mod, &repeat, &txt[0], C.int(timeout), wake, latest))
 	if k == 9 {
 		n.frameWake.queued.Store(false)
 		k = 3
 	}
+	if k == 0 && len(n.clipboardResults) > 0 {
+		e := n.clipboardResults[0]
+		n.clipboardResults[0] = ControlInput{}
+		n.clipboardResults = n.clipboardResults[1:]
+		return e
+	}
 	lx, ly := n.inputMetrics().NativeToLogical(float64(x), float64(y))
-	return ControlInput{Kind: k, X: lx, Y: ly, ScrollY: float64(wheel), Key: int(key), Shift: int(mod)&3 != 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
+	return ControlInput{Kind: k, X: lx, Y: ly, ScrollY: float64(wheel), Key: int(key), Shift: int(mod)&3 != 0, Ctrl: int(mod)&0xc0 != 0 && int(mod)&0x300 == 0, Repeat: repeat != 0, Text: C.GoString(&txt[0])}
 }
 
 // InjectControl round-trips control input through the native event queue.
@@ -308,6 +317,9 @@ func (n *Window) InjectControl(e ControlInput) (ControlInput, error) {
 		mod, rep := 0, 0
 		if e.Shift {
 			mod = 1
+		}
+		if e.Ctrl {
+			mod |= 0x40
 		}
 		if e.Repeat {
 			rep = 1

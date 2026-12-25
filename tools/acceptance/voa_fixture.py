@@ -166,3 +166,34 @@ class NativePointer:
 
     def fresh_contact(self):
         return self.report["FreshContact"]
+
+
+class NativeClipboard:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_CLIPBOARD_REPORT"]) / "clipboard.json").read_text())
+
+    def no_read(self):
+        return self.report["NoRead"]
+
+    def unicode_bytes(self):
+        return self.report["UnicodeBytes"]
+
+    def fifo(self):
+        return self.report["FIFO"]
+
+    def snapshot(self):
+        return self.report["Snapshot"]
+
+    def empty(self):
+        return self.report["Empty"]
+
+    def oversize(self):
+        return self.report["Oversize"]
+
+    def nul(self):
+        return self.report["Nul"]
+
+    def max_bytes(self):
+        return self.report["MaxBytes"]

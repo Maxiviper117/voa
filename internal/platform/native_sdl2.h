@@ -196,3 +196,9 @@ static int voa_read_frame(SDL_Renderer *r, int w, int h, uint32_t format, void *
 }
 #define voa_RenderCopy SDL_RenderCopy
 #define voa_GetRendererOutputSize SDL_GetRendererOutputSize
+
+int SDL_SetClipboardText(const char*);
+char *SDL_GetClipboardText(void);
+void SDL_free(void*);
+static int voa_clipboard_write(const char *s){return SDL_SetClipboardText(s)==0;}
+static char *voa_clipboard_read(size_t *n){char *s=SDL_GetClipboardText();*n=s?strnlen(s,1048577):0;return s;}

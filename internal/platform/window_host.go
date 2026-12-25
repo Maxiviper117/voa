@@ -12,6 +12,8 @@ import "C"
 import (
 	"fmt"
 	"runtime"
+	"strings"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/Maxiviper117/voa/internal/scene"
@@ -35,6 +37,7 @@ type windowHost interface {
 	expose() bool
 	wake() bool
 	setCursor(Cursor) bool
+	clipboard(scene.ClipboardRequest) bool
 	inject(ControlInput) bool
 	close()
 }
@@ -78,7 +81,16 @@ func (h *nativeWindowHost) poll(timeout int, latest bool) (ControlInput, error) 
 	if k < 0 {
 		return ControlInput{}, fmt.Errorf("%s event wait failed", h.name())
 	}
-	return ControlInput{Kind: k, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: C.GoString(&e.text[0])}, nil
+	text := C.GoString(&e.text[0])
+	if e.payload != nil {
+		text = C.GoStringN(e.payload, C.int(e.payload_size))
+		C.free(unsafe.Pointer(e.payload))
+	}
+	if k == scene.ClipboardResultKind && (!utf8.ValidString(text) || strings.ContainsRune(text, 0)) {
+		e.clipboard_ok = 0
+		text = ""
+	}
+	return ControlInput{Kind: k, ClipboardID: uint64(e.clipboard_id), ClipboardOK: e.clipboard_ok != 0, Ctrl: e.ctrl != 0, PointerID: uint64(e.pointer_id), PointerType: scene.PointerType(e.pointer_type), Primary: e.primary != 0, X: float64(e.x), Y: float64(e.y), ScrollY: float64(e.wheel), Key: int(e.key), Shift: e.shift != 0, Repeat: e.repeat != 0, Text: text}, nil
 }
 func boolInt(b bool) C.int {
 	if b {
@@ -96,9 +108,12 @@ func (h *nativeWindowHost) arm(v bool)        { C.voa_host_arm(h.handle, boolInt
 func (h *nativeWindowHost) expose() bool      { return C.voa_host_expose(h.handle) != 0 }
 func (h *nativeWindowHost) wake() bool        { return C.voa_host_wake(h.handle) != 0 }
 func (h *nativeWindowHost) inject(e ControlInput) bool {
-	in := C.VoaHostInput{kind: C.int(e.Kind), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
+	in := C.VoaHostInput{kind: C.int(e.Kind), ctrl: boolInt(e.Ctrl), clipboard_id: C.uint64_t(e.ClipboardID), clipboard_ok: boolInt(e.ClipboardOK), pointer_id: C.uint64_t(e.PointerID), pointer_type: C.int(e.PointerType), primary: boolInt(e.Primary), key: C.int(e.Key), shift: boolInt(e.Shift), repeat: boolInt(e.Repeat), x: C.double(e.X), y: C.double(e.Y), wheel: C.double(e.ScrollY)}
 	if len(e.Text) >= len(in.text) {
-		return false
+		if len(e.Text) > scene.MaxClipboardBytes {
+			return false
+		}
+		return C.voa_host_inject_text(h.handle, in, (*C.char)(unsafe.Pointer(unsafe.StringData(e.Text))), C.size_t(len(e.Text))) != 0
 	}
 	for i, c := range []byte(e.Text) {
 		in.text[i] = C.char(c)
@@ -201,4 +216,8 @@ func (h *nativeWindowHost) setCursor(shape Cursor) bool {
 }
 func (h *nativeWindowHost) cursorFixture() Cursor {
 	return Cursor(C.voa_host_cursor_shape(h.handle))
+}
+
+func (h *nativeWindowHost) clipboard(r scene.ClipboardRequest) bool {
+	return C.voa_host_clipboard(h.handle, C.uint64_t(r.ID), boolInt(r.Write), (*C.char)(unsafe.Pointer(unsafe.StringData(r.Text))), C.size_t(len(r.Text))) != 0
 }

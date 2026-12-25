@@ -36,6 +36,7 @@ type Control struct {
 	activate     func(float64, float64)
 	key          func(ControlInput) bool
 	text         func(string) bool
+	editor       *editorClipboard
 	focus        func(bool)
 	group        any
 	groupKey     string

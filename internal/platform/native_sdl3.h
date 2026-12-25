@@ -202,3 +202,6 @@ static int push_text(SDL_Window *w, const char *text) {
     e.text.text = text;
     return SDL_PushEvent(&e);
 }
+
+static int voa_clipboard_write(const char *s){return SDL_SetClipboardText(s);}
+static char *voa_clipboard_read(size_t *n){char *s=SDL_GetClipboardText();*n=s?strnlen(s,1048577):0;return s;}

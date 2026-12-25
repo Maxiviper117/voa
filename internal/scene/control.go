@@ -25,6 +25,9 @@ type ControlInput struct {
 	ScrollY       float64 // native wheel delta in logical pixels; positive scrolls down
 	Key           int
 	Shift, Repeat bool
+	Ctrl          bool
+	ClipboardID   uint64
+	ClipboardOK   bool
 	Text          string
 	At            time.Time
 }
@@ -34,3 +37,17 @@ type ControlFrame struct {
 	Input  ControlInput
 	Bounds []Rect
 }
+
+// ClipboardRequest transfers a single explicit user intent to the OS owner.
+// A zero ID means no request. A write must succeed before a cut may edit.
+type ClipboardRequest struct {
+	ID    uint64
+	Write bool
+	Text  string
+}
+
+// ClipboardResultKind identifies the ordered completion, not typing or a shortcut.
+const ClipboardResultKind = 12
+
+// MaxClipboardBytes bounds UTF-8 payloads before native allocation or transport.
+const MaxClipboardBytes = 1 << 20

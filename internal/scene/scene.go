@@ -21,14 +21,15 @@ type Binding struct {
 
 // SnapshotNode describes one element in a scene snapshot without live callbacks.
 type SnapshotNode struct {
-	Key, Kind, Class, Label string
-	Style                   style.Style
-	Caret                   int
-	Binding                 Binding
-	Absolute                *Rect   `json:",omitempty"`
-	Scrollable              bool    `json:",omitempty"`
-	ScrollY                 float64 `json:",omitempty"`
-	Children                []SnapshotNode
+	Key, Kind, Class, Label      string
+	Style                        style.Style
+	Caret                        int
+	SelectionStart, SelectionEnd int `json:",omitempty"`
+	Binding                      Binding
+	Absolute                     *Rect   `json:",omitempty"`
+	Scrollable                   bool    `json:",omitempty"`
+	ScrollY                      float64 `json:",omitempty"`
+	Children                     []SnapshotNode
 }
 
 // Scene captures the view, dimensions and input identity for one revision.

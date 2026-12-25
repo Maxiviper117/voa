@@ -457,6 +457,12 @@ func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
 		run, err := a.shape(fontKeyFor(s), n.Label)
 		if err == nil {
 			f := a.w.Metrics().Scale
+			if n.SelectionStart < n.SelectionEnd {
+				// Use shaped caret geometry so fractional text placement agrees with drawing.
+				x1 := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.SelectionStart))
+				x2 := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.SelectionEnd))
+				a.fill(Rect{X: min(x1, x2), Y: b.Y + 5*f, W: max(0, max(x1, x2)-min(x1, x2)), H: max(0, b.H-10*f)}, 0, namedColor("indigo-200"))
+			}
 			cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), n.Label, run, n.Caret)+f)
 			a.fill(Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
 		}

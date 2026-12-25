@@ -82,6 +82,21 @@ func draw(c *C.cairo_t, node *Node) {
 			C.cairo_rectangle(c, C.double(b.X+2), C.double(b.Y+2), C.double(b.W-4), C.double(b.H-4))
 			C.cairo_clip(c)
 		}
+		if node.Kind == "input" && node.SelectionStart < node.SelectionEnd {
+			letters := []rune(node.Label)
+			prefixWidth := func(i int) float64 {
+				p := C.CString(string(letters[:max(0, min(i, len(letters)))]))
+				var ext C.text_extents
+				C.cairo_text_extents(c, p, &ext)
+				C.free(unsafe.Pointer(p))
+				return float64(ext.x_advance)
+			}
+			start, end := prefixWidth(node.SelectionStart), prefixWidth(node.SelectionEnd)
+			C.color(c, C.uint32_t(namedColor("indigo-200")))
+			C.cairo_rectangle(c, C.double(x+min(start, end)), C.double(b.Y+5), C.double(max(0, max(start, end)-min(start, end))), C.double(max(0, b.H-10)))
+			C.cairo_fill(c)
+			C.color(c, C.uint32_t(s.FG))
+		}
 		C.cairo_move_to(c, C.double(x), C.double(y))
 		C.cairo_show_text(c, label)
 		if node.Kind == "input" {

@@ -118,8 +118,9 @@ func (q *Queue) Events() <-chan Event { return q.ch }
 // Delivery identifies the committed revision at the end of one input turn.
 // A validated no-op can acknowledge the same revision it started from.
 type Delivery struct {
-	Revision uint64
-	Err      error
+	Revision  uint64
+	Err       error
+	Clipboard scene.ClipboardRequest
 }
 
 // OfferTracked gives the producer a unique one-shot receipt. A nil channel
@@ -135,6 +136,13 @@ func (q *Queue) OfferTracked(e Event) <-chan Delivery {
 // Acknowledge completes an input turn without waiting for the renderer.
 func (e Event) Acknowledge(rev uint64, err error) {
 	if e.receipt != nil {
-		e.receipt <- Delivery{rev, err}
+		e.receipt <- Delivery{Revision: rev, Err: err}
+	}
+}
+
+// AcknowledgeControl transfers an accepted input turn's OS intent, exactly once.
+func (e Event) AcknowledgeControl(rev uint64, err error, request scene.ClipboardRequest) {
+	if e.receipt != nil {
+		e.receipt <- Delivery{Revision: rev, Err: err, Clipboard: request}
 	}
 }
