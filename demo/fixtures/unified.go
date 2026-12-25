@@ -172,7 +172,7 @@ func RunUnified() {
 		if ok {
 			must(r.Apply(s))
 		}
-		_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present("") })
+		_, e = engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return r.Present("") })
 		must(e)
 	}
 	native := func(i ui.NativeInput) unified.Event {
@@ -312,9 +312,9 @@ func RunUnified() {
 	}
 	// Let reorder settle and re-present. Hit-testing after actual resize must still target the intended key.
 	r.Advance(time.Since(start) + 3*time.Second)
-	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
+	_, e = engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
 	must(e)
-	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) {
+	_, e = engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) {
 		return atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
 	})
 	must(e)
@@ -328,9 +328,9 @@ func RunUnified() {
 		log.Fatal("missing final revision")
 	}
 	must(r.Apply(s))
-	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
+	_, e = engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return r.Present(filepath.Join(*out, "unified-after.png")) })
 	must(e)
-	_, e = engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) {
+	_, e = engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) {
 		return atlas.Frame(r.Tree.Root, true, filepath.Join(*out, "unified-reference.png"))
 	})
 	must(e)

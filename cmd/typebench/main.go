@@ -35,7 +35,7 @@ func main() {
 		}
 	}
 	frame := func(root *ui.Node, layout bool, path string) ui.AtlasStats {
-		s, e := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.Frame(root, layout, path) })
+		s, e := engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return atlas.Frame(root, layout, path) })
 		must(e)
 		return s
 	}

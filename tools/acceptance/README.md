@@ -65,3 +65,7 @@ incorrect). This is the real C queue, wake and Voa CPU rasterizer with a
 deterministic memory target, not an OS desktop capture. The separate
 `TestNativeWindowHostDesktop` gate requires an actual visible Win32/X11
 window; see [native window host](../../docs/native-window-host.md).
+
+`python tools/acceptance/run.py CPUDeferred` verifies 10 measured backpressure
+properties with the native CPU memory fixture. The negative control must reject
+only the initial framebuffer byte count. This is not compositor acceptance.

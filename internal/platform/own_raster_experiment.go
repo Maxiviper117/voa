@@ -8,10 +8,12 @@ package platform
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"image"
 	"math"
+	"time"
 	"unsafe"
 )
 
@@ -264,8 +266,17 @@ func (w *Window) OwnPresent(s *ownraster.Surface) error {
 		return fmt.Errorf("frame dimensions")
 	}
 	if w.cpuPresent != nil {
-		_, err := w.cpuPresent.submit(s, []image.Rectangle{image.Rect(0, 0, s.W, s.H)})
-		return err
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			_, err := w.cpuPresent.submit(s, []image.Rectangle{image.Rect(0, 0, s.W, s.H)})
+			if !errors.Is(err, errCPUDeferred) {
+				return err
+			}
+			if err := PumpPresentationFixture(w); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return fmt.Errorf("native CPU presentation timed out")
 	}
 	return w.ownPresentLegacy(s)
 }

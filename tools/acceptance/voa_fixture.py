@@ -261,3 +261,40 @@ class NativeVulkanRetained:
     def warm_frames(self): return self.report["warm_frames"]
     def validation(self): return self.report["validation"]
     def exact_frames(self): return self.report["exact_frames"]
+
+
+class CPUDeferred:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_CPU_DEFERRED_REPORT"]) / "cpu-deferred.json").read_text())
+
+    def initial_bytes(self):
+        return self.report["InitialBytes"]
+
+    def deferred_bytes(self):
+        return self.report["DeferredBytes"]
+
+    def catchup_bytes(self):
+        return self.report["CatchupBytes"]
+
+    def resize_bytes(self):
+        return self.report["ResizeBytes"]
+
+    def motion_bytes(self):
+        return self.report["MotionBytes"]
+
+    def deferred_frames(self):
+        return self.report["DeferredFrames"]
+
+    def captures_suppressed(self):
+        return self.report["CapturesSuppressed"]
+
+    def exact(self):
+        return int(self.report["Exact"])
+
+    def idle(self):
+        return int(self.report["Idle"])
+
+    def prior_unchanged(self):
+        return int(self.report["PriorUnchanged"])

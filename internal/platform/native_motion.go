@@ -183,7 +183,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		return st, nil
 	}
 	if a.w.cpuPresent != nil {
-		if shot != "" {
+		if !st.Deferred && shot != "" {
 			if err := a.w.cpuPresent.capture(shot, a.w.Width, a.w.Height); err != nil {
 				return st, err
 			}

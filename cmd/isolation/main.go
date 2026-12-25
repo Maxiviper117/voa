@@ -150,7 +150,7 @@ func main() {
 		return []ui.LayerPose{{Node: page.Thumb, X: x.Value(), Scale: 1, Opacity: 1}, {Node: page.Spinner, Scale: 1, Opacity: 1, Angle: angle.Value()}}
 	}
 	render := func(path string) ui.AtlasStats {
-		v, e := renderengine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.MotionFrame(poses(), path) })
+		v, e := renderengine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return atlas.MotionFrame(poses(), path) })
 		must(e)
 		return v
 	}

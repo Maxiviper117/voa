@@ -11,6 +11,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
 PAGES = {
+    "CPUDeferred": ("internal/platform", "TestCPUDeferredContract", "VOA_CPU_DEFERRED_REPORT", 10, []),
     "NativeVulkanRetained": ("internal/platform/vulkan", "TestHeadlessSlotCatchupAndRetainedGeometry", "VOA_VULKAN_RETAINED_REPORT", 6, ["-tags=nativevulkan"]),
     "NativeVulkanWSI": ("internal/platform/vulkan", "TestHeadlessGPU", "VOA_VULKAN_REPORT", 10, ["-tags=nativevulkan"]),
     "Borders": ("demo/pages", "TestNativeBorders", "VOA_BORDER_DIR", 24, ["-tags=sdl3gpu,blend2d"]),

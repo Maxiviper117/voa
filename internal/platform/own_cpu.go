@@ -8,6 +8,7 @@ package platform
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -250,6 +251,10 @@ func (o *ownCPU) finish(w *Window, st *AtlasStats) error {
 		st.Present = time.Since(start)
 		st.DirtyPixels = pixels
 		st.PresentationBytes = 4 * pixels
+		if errors.Is(err, errCPUDeferred) {
+			st.Deferred = true
+			return nil
+		}
 		return err
 	}
 	return o.finishLegacy(w, st, result.Dirty, start)

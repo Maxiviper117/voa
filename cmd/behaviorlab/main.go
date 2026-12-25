@@ -44,7 +44,7 @@ func main() {
 	must(e)
 	defer atlas.Close()
 	frame := func(path string) {
-		_, err := engine.AwaitFixtureFrame(func() (ui.AtlasStats, error) { return atlas.Frame(f.Root, true, path) })
+		_, err := engine.AwaitFixtureFrame(w, func() (ui.AtlasStats, error) { return atlas.Frame(f.Root, true, path) })
 		must(err)
 	}
 	frame("")
