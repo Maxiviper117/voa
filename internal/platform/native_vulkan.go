@@ -81,6 +81,16 @@ func linearColor(v float32) float32 {
 }
 
 func (g *vulkanGeometry) finish(w *Window, st *AtlasStats) error {
+	if host, ok := w.host.(interface{ prepareGPU(int, int) (bool, error) }); ok {
+		ready, err := host.prepareGPU(w.Width, w.Height)
+		if err != nil {
+			return renderError{err}
+		}
+		if !ready {
+			st.Deferred = true
+			return nil
+		}
+	}
 	before := w.vulkan.Stats()
 	atlas := g.atlas
 	if g.reference {
@@ -228,7 +238,7 @@ func (a *AtlasRenderer) rebuildVulkan(lost bool, m DisplayMetrics) error {
 		w.vulkan.Close()
 		w.vulkan = nil
 		w.accelerated = false
-		h, ok := w.host.(*nativeWindowHost)
+		h, ok := w.host.(interface{ cpuSurface() cpuSurface })
 		if !ok {
 			return fmt.Errorf("native Vulkan host unavailable for CPU fallback")
 		}

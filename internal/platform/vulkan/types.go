@@ -1,10 +1,24 @@
 // Package vulkan owns Vulkan WSI and device resources on the native render thread.
 package vulkan
 
+// SurfaceKind selects an explicit native WSI. Zero retains the OS default
+// (Win32 on Windows, XCB on Linux).
+type SurfaceKind uint8
+
+const (
+	// SurfaceDefault selects the platform's ordinary native surface.
+	SurfaceDefault SurfaceKind = iota
+	// SurfaceWayland uses VK_KHR_wayland_surface on Linux.
+	SurfaceWayland
+)
+
 // Surface borrows the native OS connection and window until Driver.Close.
-// Headless and Validation are explicit verification settings, never automatic fallback.
+// Headless and Validation are explicit verification settings, never automatic
+// fallback. VerifySoftware is restricted to explicit validated Wayland tests.
 type Surface struct {
 	Connection, Window             uintptr
+	Kind                           SurfaceKind
+	VerifySoftware                 bool
 	Headless, Validation, Readback bool
 }
 

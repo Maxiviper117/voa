@@ -10,6 +10,7 @@ import "C"
 
 import (
 	"fmt"
+	"runtime"
 	"unsafe"
 )
 
@@ -25,10 +26,19 @@ func flag(value bool) C.int {
 
 // Open loads the optional Vulkan runtime and selects a presentation-capable device.
 func Open(s Surface) (*Driver, error) {
+	if s.Kind > SurfaceWayland || s.Headless && s.Kind != SurfaceDefault || s.Kind == SurfaceWayland && runtime.GOOS != "linux" {
+		return nil, fmt.Errorf("unsupported Vulkan surface kind")
+	}
+	if s.VerifySoftware && (s.Kind != SurfaceWayland || !s.Validation || !s.Readback || s.Headless) {
+		return nil, fmt.Errorf("software WSI admission requires explicit Wayland validation and readback")
+	}
+	if !s.Headless && (s.Connection == 0 || s.Window == 0) {
+		return nil, fmt.Errorf("native Vulkan handles unavailable")
+	}
 	var detail [256]C.char
 	handle := C.voa_vk_open(C.VoaVulkanSurface{
 		connection: C.uintptr_t(s.Connection), window: C.uintptr_t(s.Window),
-		headless: flag(s.Headless), validation: flag(s.Validation), readback: flag(s.Readback),
+		headless: flag(s.Headless), validation: flag(s.Validation), readback: flag(s.Readback), nativeKind: C.int(s.Kind), verifySoftware: flag(s.VerifySoftware),
 	}, &detail[0], C.uint32_t(len(detail)))
 	if handle == nil {
 		return nil, fmt.Errorf("Vulkan: %s", C.GoString(&detail[0]))

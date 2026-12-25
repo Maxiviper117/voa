@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/scene"
 )
 
@@ -17,10 +18,12 @@ func TestWaylandNativeCPUDesktop(t *testing.T) {
 		t.Skip("requires actual Wayland compositor")
 	}
 	t.Setenv("VOA_WINDOW_HOST", "wayland")
-	if w, a, err := OpenRenderer("Wayland explicit GPU", 320, 240, GPU); err == nil {
-		a.Close()
-		w.Close()
-		t.Fatal("unsupported Wayland GPU silently selected CPU")
+	if !vulkan.Compiled() {
+		if w, a, err := OpenRenderer("Wayland explicit GPU", 320, 240, GPU); err == nil {
+			a.Close()
+			w.Close()
+			t.Fatal("unsupported Wayland GPU silently selected CPU")
+		}
 	}
 	w, a, err := OpenRenderer("Voa Wayland CPU acceptance", 400, 300, CPU)
 	if err != nil {

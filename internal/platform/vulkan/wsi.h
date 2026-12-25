@@ -6,7 +6,7 @@ typedef struct VoaVulkan VoaVulkan;
 // Only an explicit headless fixture may select a software Vulkan implementation.
 typedef struct {
     uintptr_t connection, window;
-    int headless, validation, readback;
+    int headless, validation, readback,nativeKind,verifySoftware;
 } VoaVulkanSurface;
 typedef struct {
     uint32_t width,height,format,viewFormat,deviceType,generations;
