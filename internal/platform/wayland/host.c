@@ -1,0 +1,399 @@
+//go:build linux && nativewayland
+
+#define _GNU_SOURCE
+#include "host.h"
+#include <wayland-client.h>
+#include "xdg-shell-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SLOT_COUNT 3
+#define OUTPUT_COUNT 32
+#define MAX_PIXELS (32u<<20)
+typedef struct Slot Slot;
+typedef struct Output Output;
+struct Slot {
+    struct VoaWL *host;
+    struct wl_buffer *buffer;
+    uint32_t *pixels;
+    size_t bytes;
+    int w,h,busy,valid;
+    VoaWLRect pending;
+};
+struct Output {
+    struct VoaWL *host;
+    struct wl_output *proxy;
+    uint32_t name;
+    int scale,refresh,entered;
+};
+struct VoaWL {
+    pthread_t owner;
+    int pipefd[2],fixture,failed,closing,woken,dirty,configured,suspended;
+    int sync_done,lw,lh,pendingW,pendingH,pendingSuspended;
+    int scale120,preferredScale,fractionalScale,refresh;
+    uint32_t acked;
+    uint64_t commits,releases,copied;
+    struct wl_display *display;
+    struct wl_registry *registry;
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_surface *surface;
+    struct xdg_wm_base *wm;
+    struct xdg_surface *xdg;
+    struct xdg_toplevel *top;
+    struct wp_viewporter *viewporter;
+    struct wp_viewport *viewport;
+    struct wp_fractional_scale_manager_v1 *fractionalManager;
+    struct wp_fractional_scale_v1 *fractional;
+    struct zxdg_decoration_manager_v1 *decorationManager;
+    struct zxdg_toplevel_decoration_v1 *decoration;
+    Output outputs[OUTPUT_COUNT];
+    Slot slots[SLOT_COUNT];
+    int last;
+};
+
+static int owner(VoaWL *h){return h&&pthread_equal(h->owner,pthread_self());}
+static int ok_size(int w,int h){return w>0&&h>0&&w<=16384&&h<=16384&&(uint64_t)w*h<=MAX_PIXELS;}
+static int pixels(int n,int scale){return (int)(((int64_t)n*scale+60)/120);}
+static int dimensions(VoaWL *h,int *w,int *height){
+    if(!h||!h->configured||h->failed)return 0;
+    *w=pixels(h->lw,h->scale120);*height=pixels(h->lh,h->scale120);
+    return ok_size(*w,*height);
+}
+static int64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static int min_i(int a,int b){return a<b?a:b;}
+static int max_i(int a,int b){return a>b?a:b;}
+static VoaWLRect join(VoaWLRect a,VoaWLRect b){
+    if(a.w<=0||a.h<=0)return b;
+    if(b.w<=0||b.h<=0)return a;
+    int x=min_i(a.x,b.x),y=min_i(a.y,b.y);
+    return (VoaWLRect){x,y,max_i(a.x+a.w,b.x+b.w)-x,max_i(a.y+a.h,b.y+b.h)-y};
+}
+static int valid_rect(VoaWLRect r,int w,int h){return r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x<=w&&r.y<=h&&r.w<=w-r.x&&r.h<=h-r.y;}
+static void recalc(VoaWL *h){
+    int scale=120,refresh=0;
+    for(int i=0;i<OUTPUT_COUNT;i++)if(h->outputs[i].entered){
+        scale=max_i(scale,h->outputs[i].scale*120);
+        refresh=max_i(refresh,h->outputs[i].refresh);
+    }
+    if(h->preferredScale>0)scale=h->preferredScale*120;
+    if(h->fractionalScale>0&&h->viewport)scale=h->fractionalScale;
+    if(h->fixture&&h->fractionalScale>0)scale=h->fractionalScale;
+    if(scale<60||scale>960){h->failed=1;return;}
+    if(h->configured&&!ok_size(pixels(h->lw,scale),pixels(h->lh,scale))){h->failed=1;return;}
+    if(scale!=h->scale120){h->scale120=scale;h->dirty=1;}
+    h->refresh=refresh>0?(refresh+500)/1000:0;
+}
+static void configure(VoaWL *h,uint32_t serial,int w,int height,int suspended){
+    if(w>0)h->lw=w;
+    if(height>0)h->lh=height;
+    if(!ok_size(h->lw,h->lh)||!ok_size(pixels(h->lw,h->scale120),pixels(h->lh,h->scale120))){h->failed=1;return;}
+    h->acked=serial;h->configured=1;h->suspended=suspended;h->dirty=1;
+}
+static void on_ping(void *data,struct xdg_wm_base *wm,uint32_t serial){(void)data;xdg_wm_base_pong(wm,serial);}
+static const struct xdg_wm_base_listener wm_listener={.ping=on_ping};
+static void on_top_configure(void *data,struct xdg_toplevel *top,int32_t w,int32_t h,struct wl_array *states){
+    (void)top;VoaWL *v=data;v->pendingW=w;v->pendingH=h;v->pendingSuspended=0;
+    uint32_t *s;wl_array_for_each(s,states){if(*s==XDG_TOPLEVEL_STATE_SUSPENDED)v->pendingSuspended=1;}
+}
+static void on_top_close(void *data,struct xdg_toplevel *top){(void)top;((VoaWL*)data)->closing=1;}
+static void on_top_bounds(void *data,struct xdg_toplevel *top,int32_t w,int32_t h){(void)data;(void)top;(void)w;(void)h;}
+static void on_top_caps(void *data,struct xdg_toplevel *top,struct wl_array *caps){(void)data;(void)top;(void)caps;}
+static const struct xdg_toplevel_listener top_listener={.configure=on_top_configure,.close=on_top_close,.configure_bounds=on_top_bounds,.wm_capabilities=on_top_caps};
+static void on_xdg_configure(void *data,struct xdg_surface *xdg,uint32_t serial){
+    VoaWL *h=data;xdg_surface_ack_configure(xdg,serial);
+    configure(h,serial,h->pendingW,h->pendingH,h->pendingSuspended);
+    h->pendingW=0;h->pendingH=0;
+}
+static const struct xdg_surface_listener xdg_listener={.configure=on_xdg_configure};
+static void on_fractional(void *data,struct wp_fractional_scale_v1 *f,uint32_t scale){
+    (void)f;VoaWL *h=data;if(scale<60||scale>960){h->failed=1;return;}h->fractionalScale=(int)scale;recalc(h);
+}
+static const struct wp_fractional_scale_v1_listener fractional_listener={.preferred_scale=on_fractional};
+static void on_decor(void *data,struct zxdg_toplevel_decoration_v1 *decor,uint32_t mode){(void)data;(void)decor;(void)mode;}
+static const struct zxdg_toplevel_decoration_v1_listener decor_listener={.configure=on_decor};
+static void output_geometry(void *d,struct wl_output *p,int32_t x,int32_t y,int32_t pw,int32_t ph,int32_t sub,const char *make,const char *model,int32_t transform){
+    (void)d;(void)p;(void)x;(void)y;(void)pw;(void)ph;(void)sub;(void)make;(void)model;(void)transform;
+}
+static void output_mode(void *d,struct wl_output *p,uint32_t flags,int32_t w,int32_t h,int32_t refresh){
+    (void)p;(void)w;(void)h;Output *o=d;if(flags&WL_OUTPUT_MODE_CURRENT)o->refresh=refresh;
+}
+static void output_done(void *d,struct wl_output *p){(void)p;Output *o=d;recalc(o->host);}
+static void output_scale(void *d,struct wl_output *p,int32_t scale){(void)p;Output *o=d;o->scale=max_i(1,min_i(8,scale));}
+static const struct wl_output_listener output_listener={.geometry=output_geometry,.mode=output_mode,.done=output_done,.scale=output_scale};
+static void surface_enter(void *d,struct wl_surface *s,struct wl_output *p){
+    (void)s;VoaWL *h=d;for(int i=0;i<OUTPUT_COUNT;i++)if(h->outputs[i].proxy==p)h->outputs[i].entered=1;recalc(h);
+}
+static void surface_leave(void *d,struct wl_surface *s,struct wl_output *p){
+    (void)s;VoaWL *h=d;for(int i=0;i<OUTPUT_COUNT;i++)if(h->outputs[i].proxy==p)h->outputs[i].entered=0;recalc(h);
+}
+static void preferred_scale(void *d,struct wl_surface *s,int32_t scale){(void)s;VoaWL *h=d;h->preferredScale=max_i(1,min_i(8,scale));recalc(h);}
+static void preferred_transform(void*d,struct wl_surface*s,uint32_t t){(void)d;(void)s;(void)t;}
+static const struct wl_surface_listener surface_listener={.enter=surface_enter,.leave=surface_leave,.preferred_buffer_scale=preferred_scale,.preferred_buffer_transform=preferred_transform};
+
+static void registry_global(void *data,struct wl_registry *r,uint32_t name,const char *interface,uint32_t version){
+    VoaWL *h=data;
+    if(!strcmp(interface,wl_compositor_interface.name)&&!h->compositor)h->compositor=wl_registry_bind(r,name,&wl_compositor_interface,min_i(version,6));
+    else if(!strcmp(interface,wl_shm_interface.name)&&!h->shm)h->shm=wl_registry_bind(r,name,&wl_shm_interface,1);
+    else if(!strcmp(interface,xdg_wm_base_interface.name)&&!h->wm){h->wm=wl_registry_bind(r,name,&xdg_wm_base_interface,min_i(version,6));if(h->wm)xdg_wm_base_add_listener(h->wm,&wm_listener,h);}
+    else if(!strcmp(interface,wp_viewporter_interface.name)&&!h->viewporter)h->viewporter=wl_registry_bind(r,name,&wp_viewporter_interface,1);
+    else if(!strcmp(interface,wp_fractional_scale_manager_v1_interface.name)&&!h->fractionalManager)h->fractionalManager=wl_registry_bind(r,name,&wp_fractional_scale_manager_v1_interface,1);
+    else if(!strcmp(interface,zxdg_decoration_manager_v1_interface.name)&&!h->decorationManager)h->decorationManager=wl_registry_bind(r,name,&zxdg_decoration_manager_v1_interface,1);
+    else if(!strcmp(interface,wl_output_interface.name)&&version>=2){
+        for(int i=0;i<OUTPUT_COUNT;i++)if(!h->outputs[i].proxy){
+            Output *o=&h->outputs[i];*o=(Output){.host=h,.name=name,.scale=1};
+            o->proxy=wl_registry_bind(r,name,&wl_output_interface,2);
+            if(o->proxy)wl_output_add_listener(o->proxy,&output_listener,o);
+            break;
+        }
+    }
+}
+static void registry_remove(void *data,struct wl_registry *r,uint32_t name){
+    (void)r;VoaWL *h=data;
+    for(int i=0;i<OUTPUT_COUNT;i++)if(h->outputs[i].proxy&&h->outputs[i].name==name){
+        wl_output_destroy(h->outputs[i].proxy);memset(&h->outputs[i],0,sizeof(Output));recalc(h);break;
+    }
+}
+static const struct wl_registry_listener registry_listener={.global=registry_global,.global_remove=registry_remove};
+static void sync_done(void *data,struct wl_callback *cb,uint32_t serial){(void)serial;((VoaWL*)data)->sync_done=1;wl_callback_destroy(cb);}
+static const struct wl_callback_listener sync_listener={.done=sync_done};
+
+static void release(Slot *s){if(!s->busy){s->host->failed=1;return;}s->busy=0;s->host->releases++;}
+static void buffer_release(void *data,struct wl_buffer *b){(void)b;release(data);}
+static const struct wl_buffer_listener buffer_listener={.release=buffer_release};
+static void slot_clear(Slot *s){
+    if(s->buffer)wl_buffer_destroy(s->buffer);
+    if(s->pixels){if(s->host->fixture)free(s->pixels);else munmap(s->pixels,s->bytes);}
+    VoaWL *h=s->host;memset(s,0,sizeof(*s));s->host=h;
+}
+static int slot_allocate(Slot *s,int w,int h){
+    if(s->busy)return 0;
+    if(s->pixels&&s->w==w&&s->h==h)return 1;
+    slot_clear(s);size_t bytes=(size_t)w*h*4;VoaWL *v=s->host;
+    if(v->fixture){s->pixels=calloc(1,bytes);if(!s->pixels)return 0;}
+    else {
+        int fd=memfd_create("voa-wayland-buffer",MFD_CLOEXEC|MFD_ALLOW_SEALING);
+        if(fd<0)return 0;
+        if(ftruncate(fd,(off_t)bytes)<0){close(fd);return 0;}
+        if(fcntl(fd,F_ADD_SEALS,F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL)<0){close(fd);return 0;}
+        void *map=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        if(map==MAP_FAILED){close(fd);return 0;}
+        struct wl_shm_pool *pool=wl_shm_create_pool(v->shm,fd,(int32_t)bytes);
+        close(fd);
+        if(!pool){munmap(map,bytes);return 0;}
+        s->buffer=wl_shm_pool_create_buffer(pool,0,w,h,w*4,WL_SHM_FORMAT_XRGB8888);
+        wl_shm_pool_destroy(pool);
+        if(!s->buffer){munmap(map,bytes);return 0;}
+        if(wl_buffer_add_listener(s->buffer,&buffer_listener,s)<0){wl_buffer_destroy(s->buffer);s->buffer=NULL;munmap(map,bytes);return 0;}
+        s->pixels=map;
+    }
+    s->bytes=bytes;s->w=w;s->h=h;s->valid=0;return 1;
+}
+static VoaWL *allocate(int w,int h,int fixture){
+    if(!ok_size(w,h))return NULL;
+    VoaWL *v=calloc(1,sizeof(*v));if(!v)return NULL;
+    v->owner=pthread_self();v->pipefd[0]=v->pipefd[1]=-1;v->fixture=fixture;v->lw=w;v->lh=h;v->scale120=120;v->last=-1;
+    for(int i=0;i<SLOT_COUNT;i++)v->slots[i].host=v;
+    if(pipe2(v->pipefd,O_NONBLOCK|O_CLOEXEC)<0){free(v);return NULL;}
+    return v;
+}
+static void drain_wake(VoaWL *h){
+    char buf[128];ssize_t n;
+    do{n=read(h->pipefd[0],buf,sizeof(buf));if(n>0)h->woken=1;}while(n>0||(n<0&&errno==EINTR));
+}
+static int flush(VoaWL *h){
+    int r=wl_display_flush(h->display);
+    if(r>=0)return 1;
+    if(errno==EAGAIN)return 0;
+    h->failed=1;return -1;
+}
+int voa_wl_pump(VoaWL *h,int timeout){
+    if(!owner(h)||h->failed)return 0;
+    if(timeout<0)timeout=0;
+    if(h->fixture){
+        struct pollfd p={.fd=h->pipefd[0],.events=POLLIN};
+        int n;do{n=poll(&p,1,timeout);}while(n<0&&errno==EINTR);
+        if(n<0){h->failed=1;return 0;}if(p.revents&POLLIN)drain_wake(h);return 1;
+    }
+    while(wl_display_prepare_read(h->display)!=0){
+        int dispatched=wl_display_dispatch_pending(h->display);
+        if(dispatched<0){h->failed=1;return 0;}
+        if(dispatched>0)timeout=0;
+        if(h->failed)return 0;
+    }
+    int f=flush(h);
+    if(f<0){wl_display_cancel_read(h->display);return 0;}
+    struct pollfd p[2]={{.fd=wl_display_get_fd(h->display),.events=POLLIN|(f==0?POLLOUT:0)},{.fd=h->pipefd[0],.events=POLLIN}};
+    int n=poll(p,2,timeout);
+    if(n<0){wl_display_cancel_read(h->display);if(errno==EINTR)return 1;h->failed=1;return 0;}
+    if(p[0].revents&POLLIN){if(wl_display_read_events(h->display)<0){h->failed=1;return 0;}}
+    else wl_display_cancel_read(h->display);
+    if(p[0].revents&(POLLERR|POLLHUP|POLLNVAL)){h->failed=1;return 0;}
+    if(p[0].revents&POLLOUT&&flush(h)<0)return 0;
+    if(p[1].revents&POLLIN)drain_wake(h);
+    if(wl_display_dispatch_pending(h->display)<0){h->failed=1;return 0;}
+    return !h->failed;
+}
+static int sync_registry(VoaWL *h){
+    struct wl_callback *cb=wl_display_sync(h->display);if(!cb)return 0;
+    h->sync_done=0;wl_callback_add_listener(cb,&sync_listener,h);
+    int64_t end=now_ms()+3000;
+    while(!h->sync_done&&now_ms()<end)if(!voa_wl_pump(h,50))break;
+    if(!h->sync_done){wl_callback_destroy(cb);return 0;}
+    return 1;
+}
+VoaWL *voa_wl_open(const char *title,int w,int height){
+    VoaWL *h=allocate(w,height,0);if(!h)return NULL;
+    h->display=wl_display_connect(NULL);if(!h->display)goto fail;
+    h->registry=wl_display_get_registry(h->display);if(!h->registry)goto fail;
+    if(wl_registry_add_listener(h->registry,&registry_listener,h)<0||!sync_registry(h))goto fail;
+    if(!h->compositor||!h->wm||!h->shm||wl_compositor_get_version(h->compositor)<4)goto fail;
+    h->surface=wl_compositor_create_surface(h->compositor);if(!h->surface)goto fail;
+    wl_surface_add_listener(h->surface,&surface_listener,h);
+    h->xdg=xdg_wm_base_get_xdg_surface(h->wm,h->surface);if(!h->xdg)goto fail;
+    xdg_surface_add_listener(h->xdg,&xdg_listener,h);
+    h->top=xdg_surface_get_toplevel(h->xdg);if(!h->top)goto fail;
+    xdg_toplevel_add_listener(h->top,&top_listener,h);
+    xdg_toplevel_set_title(h->top,title);xdg_toplevel_set_app_id(h->top,"voa");
+    xdg_toplevel_set_min_size(h->top,1,1);
+    if(h->viewporter&&h->fractionalManager){
+        h->viewport=wp_viewporter_get_viewport(h->viewporter,h->surface);
+        h->fractional=wp_fractional_scale_manager_v1_get_fractional_scale(h->fractionalManager,h->surface);
+        if(!h->viewport||!h->fractional)goto fail;
+        wp_fractional_scale_v1_add_listener(h->fractional,&fractional_listener,h);
+    }
+    if(h->decorationManager){
+        h->decoration=zxdg_decoration_manager_v1_get_toplevel_decoration(h->decorationManager,h->top);
+        if(h->decoration){zxdg_toplevel_decoration_v1_add_listener(h->decoration,&decor_listener,h);zxdg_toplevel_decoration_v1_set_mode(h->decoration,ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);}
+    }
+    wl_surface_commit(h->surface);
+    int64_t end=now_ms()+3000;
+    while(!h->configured&&!h->closing&&now_ms()<end)if(!voa_wl_pump(h,50))goto fail;
+    if(!h->configured||h->closing||h->failed)goto fail;
+    return h;
+fail:voa_wl_close(h);return NULL;
+}
+VoaWL *voa_wl_fixture(int w,int h){return allocate(w,h,1);}
+void voa_wl_close(VoaWL *h){
+    if(!h)return;
+    for(int i=0;i<SLOT_COUNT;i++)slot_clear(&h->slots[i]);
+    if(h->decoration)zxdg_toplevel_decoration_v1_destroy(h->decoration);
+    if(h->fractional)wp_fractional_scale_v1_destroy(h->fractional);
+    if(h->viewport)wp_viewport_destroy(h->viewport);
+    if(h->top)xdg_toplevel_destroy(h->top);
+    if(h->xdg)xdg_surface_destroy(h->xdg);
+    if(h->surface)wl_surface_destroy(h->surface);
+    for(int i=0;i<OUTPUT_COUNT;i++)if(h->outputs[i].proxy)wl_output_destroy(h->outputs[i].proxy);
+    if(h->decorationManager)zxdg_decoration_manager_v1_destroy(h->decorationManager);
+    if(h->fractionalManager)wp_fractional_scale_manager_v1_destroy(h->fractionalManager);
+    if(h->viewporter)wp_viewporter_destroy(h->viewporter);
+    if(h->wm)xdg_wm_base_destroy(h->wm);
+    if(h->shm)wl_shm_destroy(h->shm);
+    if(h->compositor)wl_compositor_destroy(h->compositor);
+    if(h->registry)wl_registry_destroy(h->registry);
+    if(h->display)wl_display_disconnect(h->display);
+    if(h->pipefd[0]>=0)close(h->pipefd[0]);
+    if(h->pipefd[1]>=0)close(h->pipefd[1]);
+    free(h);
+}
+int voa_wl_metrics(VoaWL *h,VoaWLMetrics *m){
+    int w,height;if(!owner(h)||!dimensions(h,&w,&height))return 0;
+    *m=(VoaWLMetrics){h->lw,h->lh,w,height,h->scale120,h->refresh,h->suspended,h->configured};return 1;
+}
+int voa_wl_wake(VoaWL *h){
+    char byte=1;ssize_t n;do{n=write(h->pipefd[1],&byte,1);}while(n<0&&errno==EINTR);
+    return n==1||(n<0&&(errno==EAGAIN||errno==EWOULDBLOCK));
+}
+int voa_wl_take_wake(VoaWL *h){int v=h->woken;h->woken=0;return v;}
+int voa_wl_changed(VoaWL *h,int consume){int d=h->dirty;if(consume)h->dirty=0;return d;}
+int voa_wl_closing(VoaWL *h){return h->closing||h->failed;}
+int voa_wl_expose(VoaWL *h){if(!owner(h)||h->failed||h->closing)return 0;h->dirty=1;return 1;}
+int voa_wl_resize(VoaWL *h,int w,int height){
+    if(!owner(h)||!h->configured||!ok_size(w,height)||!ok_size(pixels(w,h->scale120),pixels(height,h->scale120))||h->closing)return 0;
+    // A Wayland compositor controls interactive configure. This requests a
+    // client-chosen content size only; it cannot force a compositor resize.
+    h->lw=w;h->lh=height;h->dirty=1;return 1;
+}
+int voa_wl_submit(VoaWL *h,const uint32_t *src,int w,int height,const VoaWLRect *rects,int count,int *copied){
+    if(copied)*copied=0;
+    if(!owner(h)||h->failed||h->closing||!src||!copied||count<1||!rects||!ok_size(w,height))return VOA_WL_ERROR;
+    int dw,dh;if(!dimensions(h,&dw,&dh)||w!=dw||height!=dh||h->suspended)return VOA_WL_BUSY;
+    VoaWLRect update={0};for(int i=0;i<count;i++){if(!valid_rect(rects[i],w,height))return VOA_WL_ERROR;update=join(update,rects[i]);}
+    int index=-1,best=INT_MAX;for(int i=0;i<SLOT_COUNT;i++)if(!h->slots[i].busy){
+        Slot *s=&h->slots[i];
+        VoaWLRect need=(s->valid&&s->w==w&&s->h==height)?join(s->pending,update):(VoaWLRect){0,0,w,height};
+        int cost=need.w*need.h;
+        if(cost<best){index=i;best=cost;}
+    }
+    if(index<0)return VOA_WL_BUSY;
+    Slot *s=&h->slots[index];
+    if(!slot_allocate(s,w,height)){h->failed=1;return VOA_WL_ERROR;}
+    VoaWLRect copyRect=s->valid?join(s->pending,update):(VoaWLRect){0,0,w,height};
+    if(!valid_rect(copyRect,w,height)){h->failed=1;return VOA_WL_ERROR;}
+    for(int y=copyRect.y;y<copyRect.y+copyRect.h;y++){
+        size_t off=(size_t)y*w+copyRect.x;
+        memcpy(s->pixels+off,src+off,(size_t)copyRect.w*4);
+    }
+    if(!h->fixture){
+        if(h->viewport){wl_surface_set_buffer_scale(h->surface,1);wp_viewport_set_destination(h->viewport,h->lw,h->lh);}
+        else wl_surface_set_buffer_scale(h->surface,h->scale120/120);
+        xdg_surface_set_window_geometry(h->xdg,0,0,h->lw,h->lh);
+        wl_surface_attach(h->surface,s->buffer,0,0);
+        for(int i=0;i<count;i++)wl_surface_damage_buffer(h->surface,rects[i].x,rects[i].y,rects[i].w,rects[i].h);
+        wl_surface_commit(h->surface);
+        if(flush(h)<0)return VOA_WL_ERROR;
+    }
+    s->busy=1;s->valid=1;s->pending=(VoaWLRect){0};
+    for(int i=0;i<SLOT_COUNT;i++)if(i!=index){
+        Slot *other=&h->slots[i];
+        if(other->w!=w||other->h!=height)other->valid=0;
+        else if(other->valid)other->pending=join(other->pending,update);
+    }
+    h->last=index;*copied=copyRect.w*copyRect.h;h->commits++;h->copied+=(uint64_t)*copied;return VOA_WL_COMMITTED;
+}
+int voa_wl_read(VoaWL *h,uint32_t *out,int w,int height){
+    if(!owner(h)||h->last<0||!out)return 0;
+    Slot *s=&h->slots[h->last];if(!s->pixels||s->w!=w||s->h!=height)return 0;
+    memcpy(out,s->pixels,s->bytes);return 1;
+}
+int voa_wl_fixture_configure(VoaWL *h,uint32_t serial,int w,int height,int suspended){
+    if(!owner(h)||!h->fixture||!serial||serial==h->acked)return 0;
+    configure(h,serial,w,height,suspended);return !h->failed;
+}
+int voa_wl_fixture_scale(VoaWL *h,int scale){
+    if(!owner(h)||!h->fixture||scale<60||scale>960)return 0;
+    h->fractionalScale=scale;recalc(h);return !h->failed;
+}
+int voa_wl_fixture_release(VoaWL *h,int slot){
+    if(!owner(h)||!h->fixture||slot<0||slot>=SLOT_COUNT||!h->slots[slot].busy)return 0;
+    release(&h->slots[slot]);return !h->failed;
+}
+int voa_wl_fixture_last_slot(VoaWL *h){return h->fixture?h->last:-1;}
+int voa_wl_fixture_busy(VoaWL *h){
+    if(!h->fixture)return -1;
+    int n=0;for(int i=0;i<SLOT_COUNT;i++)n+=h->slots[i].busy;return n;
+}
+uint32_t voa_wl_fixture_acked(VoaWL *h){return h->fixture?h->acked:0;}
+
+VoaWLStats voa_wl_stats(VoaWL *h){
+    int busy=0;for(int i=0;i<SLOT_COUNT;i++)busy+=h->slots[i].busy;
+    return (VoaWLStats){h->commits,h->releases,h->copied,busy,h->last};
+}
+
+int voa_wl_fixture_read_slot(VoaWL *h,int i,uint32_t *out,int w,int height){
+    if(!owner(h)||!h->fixture||!out||i<0||i>=SLOT_COUNT)return 0;
+    Slot *s=&h->slots[i];if(!s->pixels||s->w!=w||s->h!=height)return 0;
+    memcpy(out,s->pixels,s->bytes);return 1;
+}

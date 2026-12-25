@@ -81,6 +81,12 @@ func OpenRenderer(title string, width, height int, policy Renderer) (*Window, *A
 		return nil, nil, fmt.Errorf("invalid VOA_CPU_PRESENT %q", presentMode)
 	}
 	mode := os.Getenv("VOA_WINDOW_HOST")
+	if mode == "wayland" {
+		if presentMode == "sdl" {
+			return nil, nil, fmt.Errorf("Wayland requires native presentation")
+		}
+		return openWaylandRenderer(title, width, height, policy)
+	}
 	if mode == "" && !legacySDL {
 		mode = "native"
 	}
