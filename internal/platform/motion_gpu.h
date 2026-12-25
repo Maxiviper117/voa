@@ -84,6 +84,16 @@ fail:
     return NULL;
 }
 
+static bool motion_resize(SDL_Renderer *r, MotionGPU *m,int w,int h){
+    SDL_Texture *next=SDL_CreateTexture(r,SDL_PIXELFORMAT_RGBA32,SDL_TEXTUREACCESS_TARGET,w,h);
+    if(!next)return false;
+    if(!motion_texture(next) || !SDL_SetTextureBlendMode(next,SDL_BLENDMODE_NONE)){
+        SDL_DestroyTexture(next);return false;
+    }
+    SDL_DestroyTexture(m->target);m->target=next;
+    return true;
+}
+
 // SDL batches atlas uploads until submission. A one-pixel read on the target
 // synchronizes those writes before the independent motion command buffer.
 static bool motion_sync(SDL_Renderer *r, MotionGPU *m) {

@@ -368,6 +368,58 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	renderDue := func() (bool, error) {
+		now := time.Since(start)
+		active, _ := r.Engine.FrameDemand(now)
+		work := a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
+		presented := false
+		if work && pace.Wait(now, true, idleWait) == 0 {
+			r.Advance(now)
+			snap, changed, err := a.mail.After(r.Current.Revision)
+			if err != nil {
+				return false, err
+			}
+			if changed {
+				// A native resize can arrive while the actor is blocked.
+				// Never resize back to stale startup dimensions.
+				if err := atlas.SyncDrawable(); err != nil {
+					return false, err
+				}
+				snap.Width, snap.Height = w.Metrics().LogicalSize()
+				if err := r.Apply(snap); err != nil {
+					return false, err
+				}
+			}
+			presented = changed || active || w.NeedsRedraw()
+			if presented {
+				before := time.Now()
+				if _, err := r.Present(""); err != nil {
+					return false, err
+				}
+				pace.Presented(now, time.Since(start))
+				if test != nil {
+					test.report.Render = append(test.report.Render, time.Since(before))
+				}
+			}
+		}
+		return presented, nil
+	}
+	var liveErr error
+	var livePresented bool
+	stopLive := w.SetLiveFrame(func() {
+		if liveErr != nil || ctx.Err() != nil {
+			return
+		}
+		defer func() {
+			if cause := recover(); cause != nil {
+				liveErr = fmt.Errorf("live resize frame: %v", cause)
+			}
+		}()
+		p, e := renderDue()
+		livePresented = livePresented || p
+		liveErr = e
+	})
+	defer stopLive()
 	for ctx.Err() == nil {
 		select {
 		case err := <-a.fatal:
@@ -392,6 +444,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 		blocked := playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision || r.Displayed.Revision == 0 || w.NeedsRedraw()
 		if blocked {
 			quit, err := platform.PumpLifecycle(w)
+			if liveErr != nil {
+				return liveErr
+			}
 			if err != nil || quit {
 				return err
 			}
@@ -429,6 +484,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			}
 		} else if p.Controls != nil {
 			input := w.PollLatestControl(engine.PollMilliseconds(wait))
+			if liveErr != nil {
+				return liveErr
+			}
 			if input.Kind == 1 {
 				return nil
 			}
@@ -440,6 +498,9 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			}
 		} else {
 			input := w.PollInput(engine.PollMilliseconds(wait))
+			if liveErr != nil {
+				return liveErr
+			}
 			if input.Kind == 1 {
 				return nil
 			}
@@ -447,43 +508,17 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				pending = e
 			}
 		}
-		// Always reconsider the latest publication after the native wait.
-		// One poll per pass limits ingress work before a due frame. Decode
-		// and mount only at presentation time, coalescing intermediate
-		// revisions. PollLatestControl combines only adjacent compatible moves.
-		now = time.Since(start)
-		active, _ = r.Engine.FrameDemand(now)
-		work = a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
-		presented := false
-		if work && pace.Wait(now, true, idleWait) == 0 {
-			r.Advance(now)
-			snap, changed, err := a.mail.After(r.Current.Revision)
-			if err != nil {
-				return err
-			}
-			if changed {
-				// A native resize can arrive while the actor is blocked.
-				// Never resize back to stale startup dimensions.
-				if err = atlas.SyncDrawable(); err != nil {
-					return err
-				}
-				snap.Width, snap.Height = w.Metrics().LogicalSize()
-				if err = r.Apply(snap); err != nil {
-					return err
-				}
-			}
-			presented = changed || active || w.NeedsRedraw()
-			if presented {
-				before := time.Now()
-				if _, err = r.Present(""); err != nil {
-					return err
-				}
-				pace.Presented(now, time.Since(start))
-				if test != nil {
-					test.report.Render = append(test.report.Render, time.Since(before))
-				}
-			}
+		// Render independently of the blocked OS event pump. A modal expose
+		// callback may already have presented a frame during the wait.
+		if liveErr != nil {
+			return liveErr
 		}
+		presented, err := renderDue()
+		if err != nil {
+			return err
+		}
+		presented = presented || livePresented
+		livePresented = false
 		if probe != nil {
 			if err := probe(r, pending.Kind != "", presented); err != nil {
 				return err
