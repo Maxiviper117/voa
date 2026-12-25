@@ -28,6 +28,7 @@ VoaHost *voa_host_fixture(int w,int h);
 void voa_host_close(VoaHost *h);
 const char *voa_host_name(VoaHost *h);
 VoaCPUSurface *voa_host_surface(VoaHost *h);
+int voa_host_gpu_handles(VoaHost *h,uintptr_t *connection,uintptr_t *window);
 int voa_host_metrics(VoaHost *h,int *w,int *height,double *scale);
 int voa_host_refresh(VoaHost *h);
 int voa_host_resize(VoaHost *h,int w,int height);

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/style"
 	"math"
@@ -22,6 +23,7 @@ import (
 const atlasSize = 1024
 
 var fontGeneration atomic.Uint64
+var vkAtlasRevision atomic.Uint64
 
 type atlasKey struct {
 	kind, name string
@@ -60,6 +62,7 @@ type glyphRun struct {
 
 // AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
 type AtlasStats struct {
+	Deferred                                                                            bool
 	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls      int
 	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles, DirectRects, FullRepaint int
 	Layout, Prepare, Submit                                                             time.Duration
@@ -69,6 +72,7 @@ type AtlasStats struct {
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {
+	vkGeometry                                vulkanGeometry
 	own                                       *ownCPU
 	shapeCoverage                             shapeCoverageState
 	fontEpoch                                 uint64
@@ -98,6 +102,10 @@ type AtlasRenderer struct {
 // NewAtlasRenderer creates a renderer bound to the window's graphics resources.
 func NewAtlasRenderer(w *Window) (*AtlasRenderer, error) {
 	a := &AtlasRenderer{w: w, fontEpoch: fontGeneration.Add(1), entries: map[atlasKey]atlasEntry{}, fonts: map[fontKey]*C.cairo_scaled_font_t{}, runs: map[fontRunKey]glyphRun{}, x: 1, y: 1}
+	if w.vulkan != nil {
+		a.vkGeometry.atlas = vulkan.Atlas{Pixels: make([]byte, vulkan.AtlasSize*vulkan.AtlasSize), Revision: vkAtlasRevision.Add(1)}
+		return a, nil
+	}
 	if w.cpuPresent != nil {
 		return a, nil
 	}
@@ -259,7 +267,16 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 	}
 	e.x, e.y = a.x, a.y
 	rect := C.NativeRect{x: C.int(e.x), y: C.int(e.y), w: C.int(e.w), h: C.int(e.h)}
-	if a.blend.enabled() {
+	if a.w.vulkan != nil {
+		pixels := unsafe.Slice(m.pixels, e.w*e.h)
+		for y := 0; y < e.h; y++ {
+			for x := 0; x < e.w; x++ {
+				a.vkGeometry.atlas.Pixels[(e.y+y)*vulkan.AtlasSize+e.x+x] = byte(pixels[y*e.w+x] >> 24)
+			}
+		}
+		a.vkGeometry.atlas.Revision = vkAtlasRevision.Add(1)
+		a.stats.CPUAtlasBytes += e.w * e.h
+	} else if a.blend.enabled() {
 		if err := a.blend.upload(e.x, e.y, e.w, e.h, unsafe.Pointer(m.pixels)); err != nil {
 			return e, err
 		}
@@ -580,7 +597,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 		}
 		st, err = a.frame(root, true, shot, false)
 	}
-	if err == nil {
+	if err == nil && !st.Deferred {
 		s.valid = true
 		s.static = true
 		s.poses = nil
@@ -633,6 +650,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	}
 	a.stats.Prepare = time.Since(t)
 	t = time.Now()
+	a.vkGeometry.capture = shot != ""
 	if err := a.beginGeometry(); err != nil {
 		return a.stats, err
 	}
@@ -657,6 +675,15 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	}
 	if err := a.finishGeometry(&a.stats); err != nil {
 		return a.stats, err
+	}
+	if a.w.vulkan != nil {
+		if !a.stats.Deferred && shot != "" {
+			if err := a.w.captureVulkan(shot); err != nil {
+				return a.stats, err
+			}
+		}
+		a.stats.Submit = time.Since(t)
+		return a.stats, nil
 	}
 	if a.w.cpuPresent != nil {
 		if shot != "" {

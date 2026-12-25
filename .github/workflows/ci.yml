@@ -54,7 +54,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev libgl1-mesa-dri fonts-dejavu-core
+          sudo apt-get install -y build-essential libsdl2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data libcairo2-dev libfreetype6-dev libharfbuzz-dev libpango1.0-dev librsvg2-dev libglib2.0-dev libgl1-mesa-dri libvulkan-dev fonts-dejavu-core
 
       - name: Install Windows UCRT64 compiler
         if: runner.os == 'Windows'
@@ -66,6 +66,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-vulkan-headers
           cache: false
 
       - name: Build and verify Windows graphics dependencies
@@ -80,6 +81,10 @@ jobs:
           }
           "$env:MSYS_ROOT\ucrt64\bin" >> $env:GITHUB_PATH
           "$pwd\dist\windows\bin" >> $env:GITHUB_PATH
+
+      - name: Compile optional native Vulkan backend
+        shell: pwsh
+        run: go test -tags nativevulkan -run '^$' ./...
 
       - name: Build all commands, test and vet
         shell: pwsh

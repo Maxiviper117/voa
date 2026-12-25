@@ -139,3 +139,18 @@ func BenchmarkPacerDeadline(b *testing.B) {
 		now += time.Millisecond
 	}
 }
+
+func TestPacerDeferredDoesNotSpin(t *testing.T) {
+	p := NewPacer(60)
+	p.Deferred(0)
+	if w := p.Wait(0, true, time.Second); w != time.Millisecond {
+		t.Fatal(w)
+	}
+	if w := p.Wait(time.Millisecond, true, time.Second); w != 0 {
+		t.Fatal(w)
+	}
+	p.Presented(time.Millisecond, 2*time.Millisecond)
+	if p.Missed() != 0 {
+		t.Fatal(p.Missed())
+	}
+}

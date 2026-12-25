@@ -89,8 +89,12 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 		}
 	}
 	if step.Capture != "" {
-		if _, err := r.Present(step.Capture); err != nil {
+		st, err := r.Present(step.Capture)
+		if err != nil {
 			return false, err
+		}
+		if st.Deferred {
+			return false, nil
 		}
 	}
 	if step.Click != "" || step.Text != "" || step.Key != 0 || step.ScrollY != 0 {

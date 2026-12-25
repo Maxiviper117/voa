@@ -229,3 +229,21 @@ class NativeIME:
     def results(self): return self.report["Results"]
     def bytes(self): return self.report["Bytes"]
     def blurred(self): return self.report["Blurred"]
+
+
+class NativeVulkanWSI:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_VULKAN_REPORT"]) / "vulkan.json").read_text())
+
+    def submitted(self): return self.report["Submitted"]
+    def presented(self): return self.report["Presented"]
+    def generations(self): return self.report["Generations"]
+    def extent(self): return f'{self.report["Width"]}x{self.report["Height"]}'
+    def validation(self): return self.report["ValidationErrors"]
+    def red(self): return self.report["Red"][0]
+    def blue(self): return self.report["Blue"][2]
+    def clip(self): return min(self.report["Clip"][:3])
+    def blend(self): return int(all(187 <= x <= 189 for x in self.report["Blend"][:3]))
+    def green(self): return self.report["Green"][1]

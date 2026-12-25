@@ -192,7 +192,8 @@ defer atlas.Close()
 // Pass w and atlas to unified.NewRenderer, or prepare and draw an atlas scene.
 ```
 
-- `ui.Auto` tries SDL3's native GPU choice (Direct3D 12 or Vulkan), checks
+- With the `nativevulkan` tag, `ui.Auto` first tries native Vulkan on its native host.
+  The legacy SDL3 path tries SDL3's native GPU choice (Direct3D 12 or Vulkan), checks
   the adapter name and creates the motion pipeline. It accepts recognized
   integrated adapters and rejects known software renderers and unknown names.
   This name check is a heuristic. Fallback uses Voa's own retained CPU raster
@@ -203,7 +204,7 @@ defer atlas.Close()
   `VOA_CPU_PRESENT=auto` (SDL fallback) or `VOA_CPU_PRESENT=native` (required).
   See [native CPU presentation](docs/native-cpu-presentation.md). Linux needs
   `libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-imdkit-dev libxkbcommon-dev libxkbcommon-x11-dev xkb-data` as well as SDL development headers.
-- `ui.GPU` requires `sdl3gpu` and reports initialization or device failure.
+- `ui.GPU` requires `nativevulkan` or the legacy `sdl3gpu` tag and reports initialization or device failure.
   Low-level constructors and explicit legacy benchmark flags remain available
   for comparisons; ordinary application and demo selection uses `ui.Auto`.
 
@@ -355,8 +356,18 @@ dependencies, build instructions, and documented correctness limitations.
 
 Voa can run its own CPU renderer and native framebuffer presentation with a
 Win32 or X11 window that Voa creates and owns, with no SDL initialization.
-Set `VOA_WINDOW_HOST=native` and select CPU (Auto also selects CPU in this
-required mode). `VOA_WINDOW_HOST=auto` prefers qualified GPU hardware when
-Auto rendering is selected, otherwise probes the native CPU host and falls
-back to the existing SDL host on startup failure. The default remains SDL.
+Set `VOA_WINDOW_HOST=native` to require native window ownership. With the
+`nativevulkan` tag, Auto first selects qualified native Vulkan; otherwise native
+mode uses CPU (explicit GPU fails). `VOA_WINDOW_HOST=auto` probes the native
+host and permits existing SDL fallback on startup failure. The legacy default
+is SDL; builds with `nativevulkan` default to auto.
 See [native window host](docs/native-window-host.md) for coverage and limits.
+
+### Native Vulkan backend (opt-in build)
+
+With Vulkan headers installed, `go build -tags nativevulkan ./cmd/...` enables
+the native Win32/XCB Vulkan GPU path. The loader is discovered at runtime.
+`VOA_WINDOW_HOST=native` requires the native host (explicit GPU policy never
+falls back to CPU). Auto policy can use the native CPU renderer when the GPU
+isn't qualified. Existing SDL builds remain available during migration.
+See [native Vulkan verification and requirements](internal/platform/vulkan/README.md).

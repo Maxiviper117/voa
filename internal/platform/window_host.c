@@ -112,6 +112,17 @@ static int on_owner(VoaHost *h){
 #endif
 }
 
+// Borrow native handles only while the host remains alive on its owner.
+int voa_host_gpu_handles(VoaHost *h,uintptr_t *connection,uintptr_t *window){
+    if(!h||!on_owner(h)||h->fixture||!connection||!window)return 0;
+#ifdef _WIN32
+    *connection=(uintptr_t)h->instance;*window=(uintptr_t)h->hwnd;
+#else
+    *connection=(uintptr_t)h->conn;*window=(uintptr_t)h->window;
+#endif
+    return *connection&&*window;
+}
+
 // The owner collects input into a FIFO even while the application is blocked.
 // Only adjacent motion is eligible for coalescing, at the consumer boundary.
 // Overflow fails closed rather than silently dropping a key or release.
