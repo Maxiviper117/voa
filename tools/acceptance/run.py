@@ -11,6 +11,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
 PAGES = {
+    "WaylandIME": ("internal/platform/wayland", "TestWaylandIMEContract", "VOA_WAYLAND_IME_REPORT", 25, ["-tags=nativewayland"]),
     "IMEComposition": ("internal/render", "TestIMECompositionRenderContract", "VOA_IME_COMPOSITION_REPORT", 10, []),
     "WaylandGPUGeometry": ("internal/platform/wayland", "TestWaylandGPUGeometryContract", "VOA_WAYLAND_GPU_REPORT", 11, ["-tags=nativewayland,nativevulkan"]),
     "WaylandDrop": ("internal/platform/wayland", "TestWaylandDropContract", "VOA_WAYLAND_DROP_REPORT", 18, ["-tags=nativewayland"]),
@@ -56,7 +57,7 @@ def main():
     if args.native_only:
         if any("sdl3gpu" in tag or "blend2d" in tag for tag in tags):
             parser.error("this comparative fixture requires a legacy backend")
-        tags = ["-tags=nativewayland,nativevulkan"] if args.page in ("WaylandBuffers","WaylandSeat","WaylandClipboard","WaylandDrop","WaylandGPUGeometry") else ["-tags=nativevulkan"]
+        tags = ["-tags=nativewayland,nativevulkan"] if args.page in ("WaylandBuffers","WaylandSeat","WaylandClipboard","WaylandDrop","WaylandGPUGeometry","WaylandIME") else ["-tags=nativevulkan"]
     CACHE.mkdir(parents=True, exist_ok=True)
     jar = pinned("agnesse-20261120-standalone.jar",
                  "https://github.com/unclebob/agnesse/releases/download/20261120/agnesse-20261120-standalone.jar",
@@ -80,7 +81,7 @@ def main():
     page = args.page + ".md"
     source = (ROOT / package / "Specs" / page).read_text(encoding="utf-8")
     if args.negative_control:
-        old, new = ("| native | 2 |", "| native | 3 |") if args.page == "WaylandDrop" else ("| native | 1 |", "| native | 2 |") if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition") else ("| native | 6 |", "| native | 7 |") if args.page == "WaylandSeat" else ("| native | 4800 |", "| native | 4799 |") if args.page == "WaylandBuffers" else ("| native | 4 |", "| native | 5 |") if args.page == "NativeVulkanRetained" else ("| native | 202 |", "| native | 203 |") if args.page == "NativeVulkanWSI" else ("<=0.04", "<=0.001") if args.page == "Borders" else ("| 20 |", "| 21 |") if args.page == "WindowHost" else ("| native | 1 |", "| native | 2 |") if args.page in ("NativePointer", "NativeClipboard") else ("| native | 0 |", "| native | 1 |") if args.page in ("NativeDrop", "NativeIME") else ("| ação |", "| acao |") if args.page == "NativeKeyboard" else ("480000", "479999")
+        old, new = ("| native | 2 |", "| native | 3 |") if args.page == "WaylandDrop" else ("| native | 1 |", "| native | 2 |") if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME") else ("| native | 6 |", "| native | 7 |") if args.page == "WaylandSeat" else ("| native | 4800 |", "| native | 4799 |") if args.page == "WaylandBuffers" else ("| native | 4 |", "| native | 5 |") if args.page == "NativeVulkanRetained" else ("| native | 202 |", "| native | 203 |") if args.page == "NativeVulkanWSI" else ("<=0.04", "<=0.001") if args.page == "Borders" else ("| 20 |", "| 21 |") if args.page == "WindowHost" else ("| native | 1 |", "| native | 2 |") if args.page in ("NativePointer", "NativeClipboard") else ("| native | 0 |", "| native | 1 |") if args.page in ("NativeDrop", "NativeIME") else ("| ação |", "| acao |") if args.page == "NativeKeyboard" else ("480000", "479999")
         source = source.replace(old, new, 1)
     (specs / page).write_text(source, encoding="utf-8")
     run = subprocess.run(["java", "-jar", str(jar), "-r", str(specs.relative_to(ROOT)), "-c",
@@ -100,7 +101,7 @@ def main():
         failures = [(cell["row"], cell["column"], cell["expected"])
                     for block in report["blocks"] for row in block["rows"]
                     for cell in row["cells"] if cell["status"] == "fail"]
-        expected = [(3, 2, "3")] if args.page == "WaylandDrop" else [(3, 2, "2")] if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition") else [(3, 2, "7")] if args.page == "WaylandSeat" else [(3, 2, "4799")] if args.page == "WaylandBuffers" else [(3, 2, "5")] if args.page == "NativeVulkanRetained" else [(3, 2, "203")] if args.page == "NativeVulkanWSI" else [(3, 3, "<=0.001")] if args.page == "Borders" else [(3, 2, "21")] if args.page == "WindowHost" else [(3, 2, "2")] if args.page in ("NativePointer", "NativeClipboard") else [(3, 2, "1")] if args.page in ("NativeDrop", "NativeIME") else [(3, 2, "acao")] if args.page == "NativeKeyboard" else [(3, 2, "479999")]
+        expected = [(3, 2, "3")] if args.page == "WaylandDrop" else [(3, 2, "2")] if args.page in ("WaylandClipboard","WaylandGPUGeometry","IMEComposition","WaylandIME") else [(3, 2, "7")] if args.page == "WaylandSeat" else [(3, 2, "4799")] if args.page == "WaylandBuffers" else [(3, 2, "5")] if args.page == "NativeVulkanRetained" else [(3, 2, "203")] if args.page == "NativeVulkanWSI" else [(3, 3, "<=0.001")] if args.page == "Borders" else [(3, 2, "21")] if args.page == "WindowHost" else [(3, 2, "2")] if args.page in ("NativePointer", "NativeClipboard") else [(3, 2, "1")] if args.page in ("NativeDrop", "NativeIME") else [(3, 2, "acao")] if args.page == "NativeKeyboard" else [(3, 2, "479999")]
         if failures != expected:
             raise SystemExit(f"Unexpected negative control failures: {failures}")
 

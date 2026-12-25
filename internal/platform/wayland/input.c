@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "input.h"
 #include "data.h"
+#include "ime.h"
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -23,6 +24,7 @@ struct VoaWLInputState {
     struct wl_seat *seat;
     struct wl_data_device_manager *dataManager;
     VoaWLData *data;
+    VoaWLIME *ime;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
@@ -86,6 +88,7 @@ int voa_input_next(VoaWLInputState*s,int latest,VoaWLInput*out){
         if(remaining<=0){free(out->payload);*out=(VoaWLInput){.kind=3};}
         else out->drop_deadline=(uint64_t)remaining;
     }
+    if(out->kind==15&&out->ime_native)voa_ime_popped(s->ime);
     return out->kind;
 }
 int voa_input_pending(VoaWLInputState*s){return s&&s->count>0;}
@@ -157,6 +160,7 @@ int voa_input_cursor(VoaWLInputState*s,int shape){
     wl_surface_commit(s->cursorSurface);return 1;
 }
 void voa_input_surface(VoaWLInputState*s,struct wl_surface*surface,struct wl_compositor*c,struct wl_shm*shm,int scale){
+    voa_ime_surface(s->ime,surface);
     s->surface=surface;s->compositor=c;s->shm=shm;voa_data_surface(s->data,surface);
     if(s->scale120!=scale){s->scale120=scale;if(s->pointerFocused)voa_input_cursor(s,s->cursor);}
 }
@@ -366,15 +370,19 @@ VoaWLInputState*voa_input_new(void){
     if(t){s->compose=xkb_compose_state_new(t,XKB_COMPOSE_STATE_NO_FLAGS);xkb_compose_table_unref(t);}
     if(!s->compose){xkb_context_unref(s->context);free(s);return NULL;}
     s->data=voa_data_new(s);if(!s->data){xkb_compose_state_unref(s->compose);xkb_context_unref(s->context);free(s);return NULL;}
+    s->ime=voa_ime_new(s);if(!s->ime){voa_data_close(s->data);xkb_compose_state_unref(s->compose);xkb_context_unref(s->context);free(s);return NULL;}
     return s;
 }
+VoaWLIME *voa_input_ime(VoaWLInputState*s){return s->ime;}
 int voa_input_bind(VoaWLInputState*s,struct wl_registry*r,uint32_t name,uint32_t version){
     if(s->seat)return 1;
     s->seat=wl_registry_bind(r,name,&wl_seat_interface,min_i(version,8));if(!s->seat)return 0;
-    s->seatName=name;voa_data_bind(s->data,s->dataManager,s->seat);return wl_seat_add_listener(s->seat,&seat_listener,s)>=0;
+    s->seatName=name;voa_ime_seat(s->ime,s->seat);voa_data_bind(s->data,s->dataManager,s->seat);return wl_seat_add_listener(s->seat,&seat_listener,s)>=0;
 }
 void voa_input_remove(VoaWLInputState*s,uint32_t name){
+    voa_ime_remove(s->ime,name);
     if(!s->seat||s->seatName!=name)return;
+    voa_ime_seat(s->ime,NULL);
     voa_data_bind(s->data,s->dataManager,NULL);
     pointer_close(s);keyboard_close(s);touch_close(s);
     if(wl_seat_get_version(s->seat)>=WL_SEAT_RELEASE_SINCE_VERSION)wl_seat_release(s->seat);else wl_seat_destroy(s->seat);
@@ -382,7 +390,7 @@ void voa_input_remove(VoaWLInputState*s,uint32_t name){
 }
 void voa_input_close(VoaWLInputState*s){
     if(!s)return;
-    voa_input_remove(s,s->seatName);cursor_drop(s);voa_data_close(s->data);
+    voa_input_remove(s,s->seatName);cursor_drop(s);voa_data_close(s->data);voa_ime_close(s->ime);
     for(size_t i=0;i<s->count;i++)free(s->queue[(s->head+i)%s->capacity].payload);
     free(s->queue);xkb_compose_state_unref(s->compose);xkb_state_unref(s->state);xkb_keymap_unref(s->map);xkb_context_unref(s->context);free(s);
 }

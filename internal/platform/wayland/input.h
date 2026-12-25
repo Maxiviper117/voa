@@ -9,6 +9,8 @@ typedef struct {
     int kind,key,shift,repeat,ctrl,clipboard_ok;
     uint64_t pointer_id,clipboard_id,ime_generation,ime_serial,drop_id,drop_revision,drop_serial,drop_deadline;
     int drop_format,drop_uri_list;
+    uint32_t ime_commit_size,ime_delete_before,ime_delete_after;
+    int ime_cursor_begin,ime_cursor_end,ime_native;
     int pointer_type,primary;
     double x,y,wheel;
     char text[32];
@@ -16,6 +18,8 @@ typedef struct {
     size_t payload_size;
 } VoaWLInput;
 typedef struct {uint64_t id,revision;int formats;double x,y,w,h;} VoaWLDropZone;
+typedef struct VoaWLIME VoaWLIME;
+VoaWLIME *voa_input_ime(VoaWLInputState*);
 VoaWLInputState *voa_input_new(void);
 void voa_input_close(VoaWLInputState*);
 int voa_input_bind(VoaWLInputState*,struct wl_registry*,uint32_t,uint32_t);
