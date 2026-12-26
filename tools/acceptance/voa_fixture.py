@@ -785,6 +785,10 @@ class AndroidAppTouch:
     def ime_commit(self): return int(self.report["IMECommit"])
     def ime_pixels(self): return int(self.report["IMEPixels"])
 
+    def failed_cut(self): return int(self.report["FailedCut"])
+    def confirmed_cut(self): return int(self.report["ConfirmedCut"])
+    def unicode_paste(self): return int(self.report["UnicodePaste"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -840,3 +844,24 @@ class AndroidIME:
     def resize_while_editing(self): return int(self.report["ResizeWhileEditing"])
 
     def resize_receipt(self): return int(self.report["ResizeReceipt"])
+
+
+class AndroidClipboard:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_CLIPBOARD_REPORT"]) / "android-clipboard.json").read_text())
+
+    def ordered_admission(self): return int(self.report["OrderedAdmission"])
+
+    def native_take(self): return int(self.report["NativeTake"])
+
+    def exact_i_d(self): return int(self.report["ExactID"])
+
+    def write_receipt(self): return int(self.report["WriteReceipt"])
+
+    def unicode_paste(self): return int(self.report["UnicodePaste"])
+
+    def stale_cut(self): return int(self.report["StaleCut"])
+
+    def invalid_u_t_f8(self): return int(self.report["InvalidUTF8"])

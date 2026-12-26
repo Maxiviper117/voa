@@ -230,8 +230,70 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 	if h.IMESnapshot().View.Text != "é" || slices.Equal(beforeEdit, d.capture()) {
 		t.Fatal("native editor receipt or pixels missing", h.IMESnapshot())
 	}
+	// Actual typed clipboard actor must only cut after a confirmed native
+	// write; a failed write cannot mutate the model.
+	h.ObserveClipboard(func() {})
+	waitReq := func() scene.ClipboardRequest {
+		t.Helper()
+		for {
+			if req, ok := h.TakeClipboardRequest(); ok {
+				return req
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("no actor clipboard request")
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	token := h.IMESnapshot().Token
+	if !h.ClipboardAction(token, 'a') {
+		t.Fatal("select all")
+	}
+	for h.IMESnapshot().View.Cursor == h.IMESnapshot().View.Anchor {
+		select {
+		case <-ctx.Done():
+			t.Fatal("select all not presented")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	token = h.IMESnapshot().Token
+	if !h.ClipboardAction(token, 'x') {
+		t.Fatal("cut")
+	}
+	cut := waitReq()
+	if !cut.Write || cut.Text != "é" || !h.CompleteClipboard(cut.ID, false, "") {
+		t.Fatal("failed write")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Name == "é" })
+	// Wait until the failed result is consumed before issuing another intent.
+	for !h.ClipboardAction(h.IMESnapshot().Token, 'x') {
+		select {
+		case <-ctx.Done():
+			t.Fatal("cut retry not admitted")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cut = waitReq()
+	if !cut.Write || cut.Text != "é" || !h.CompleteClipboard(cut.ID, true, "") {
+		t.Fatal("confirmed write")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Name == "" })
+	for !h.ClipboardAction(h.IMESnapshot().Token, 'v') {
+		select {
+		case <-ctx.Done():
+			t.Fatal("paste not admitted")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	paste := waitReq()
+	if paste.Write || !h.CompleteClipboard(paste.ID, true, "Português😀") {
+		t.Fatal("native paste")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Name == "Português😀" })
+	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)
