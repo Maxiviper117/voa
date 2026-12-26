@@ -33,8 +33,8 @@ func (n notifier) Notify() {
 }
 
 type queuedTouch struct {
-	epoch uint64
-	input scene.ControlInput
+	epoch, order uint64
+	input        scene.ControlInput
 }
 
 // Host owns the UI callback mailbox and render-owner surface adapter. The
@@ -53,6 +53,9 @@ type Host struct {
 	wake                              notifier
 	queue                             [inputCapacity]queuedTouch
 	queueHead, queueCount             int
+	order                             uint64
+	ime                               imeLane
+	focusLost, focusRetired           bool
 	clipboard                         *scene.ControlInput
 	touchActive, cancelPending        bool
 	touchID                           uint64
@@ -95,6 +98,18 @@ func (h *Host) readyLocked() bool {
 // native surface/resize epoch. Previous drawing may finish on its old lease
 // but can never acknowledge the new epoch. UI callbacks are serialized.
 func (h *Host) Attach(info androidsurface.Info, drawable androidsurface.Drawable) bool {
+	return h.attach(info, drawable, false)
+}
+
+// Resize replaces a drawable within the same live SurfaceHolder lifecycle.
+// A soft keyboard itself can resize the surface: preserve the current native
+// connection and queued text while waiting for the exact new frame, otherwise
+// closing it here would create a hide/resize/show loop.
+func (h *Host) Resize(info androidsurface.Info, drawable androidsurface.Drawable) bool {
+	return h.attach(info, drawable, true)
+}
+
+func (h *Host) attach(info androidsurface.Info, drawable androidsurface.Drawable, resize bool) bool {
 	if drawable == nil {
 		return false
 	}
@@ -108,6 +123,9 @@ func (h *Host) Attach(info androidsurface.Info, drawable androidsurface.Drawable
 		return false
 	}
 	h.cancelTouchesLocked()
+	if !resize || !h.available {
+		h.retireIMELocked()
+	}
 	h.info, h.available = info, true
 	h.invalidateLocked()
 	return true
@@ -119,6 +137,7 @@ func (h *Host) Detach(epoch uint64) {
 	h.mu.Lock()
 	if h.available && h.info.Epoch == epoch {
 		h.available = false
+		h.retireIMELocked()
 		h.cancelTouchesLocked()
 		h.invalidateLocked()
 	}
@@ -133,6 +152,7 @@ func (h *Host) Stop() {
 		h.mu.Lock()
 		h.closed = true
 		h.available = false
+		h.retireIMELocked()
 		h.cancelTouchesLocked()
 		h.signalLocked()
 		h.mu.Unlock()
@@ -275,7 +295,7 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 	// events. Queue overflow retires the incomplete interaction.
 	if kind == 6 && h.queueCount > 0 {
 		last := &h.queue[(h.queueHead+h.queueCount-1)%inputCapacity]
-		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id {
+		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id && (h.ime.queued == nil || h.ime.order < last.order) {
 			last.input = e
 			h.wake.Notify()
 			return true
@@ -286,7 +306,8 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 		h.wake.Notify()
 		return false
 	}
-	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedTouch{epoch, e}
+	h.order++
+	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedTouch{epoch, h.order, e}
 	h.queueCount++
 	if kind == 2 {
 		h.touchActive = false
@@ -306,6 +327,11 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 			return scene.ControlInput{Kind: 1}
 		}
 		if h.readyLocked() {
+			if h.focusLost {
+				h.focusLost = false
+				h.mu.Unlock()
+				return scene.ControlInput{Kind: 8, At: time.Now()}
+			}
 			if h.clipboard != nil {
 				e := *h.clipboard
 				h.clipboard = nil
@@ -316,6 +342,14 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 				h.cancelPending = false
 				h.mu.Unlock()
 				return scene.ControlInput{Kind: 11, At: time.Now()}
+			}
+			if h.ime.queued != nil && (h.queueCount == 0 || h.ime.order < h.queue[h.queueHead].order) {
+				e, ok := h.popIMELocked()
+				h.mu.Unlock()
+				if ok {
+					return e
+				}
+				continue
 			}
 			if h.queueCount > 0 {
 				q := h.queue[h.queueHead]
@@ -393,12 +427,6 @@ func (h *Host) PollLatestControl(timeout int) scene.ControlInput { return h.poll
 
 // EventError reports a terminal host failure, if any.
 func (h *Host) EventError() error { h.mu.Lock(); defer h.mu.Unlock(); return h.err }
-
-// ResumeIMEInput is a no-op until the native InputConnection slice.
-func (h *Host) ResumeIMEInput() {}
-
-// SetIMEFocus accepts an empty focus only. Never advertise unsupported IME.
-func (h *Host) SetIMEFocus(f scene.IMEFocus) bool { return f.Generation == 0 }
 
 // SetDropZones rejects unsupported native file/text targets explicitly.
 func (h *Host) SetDropZones(z []scene.DropZone) error {
