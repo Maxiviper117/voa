@@ -36,6 +36,7 @@ type queuedInput struct {
 	epoch, order     uint64
 	input            scene.ControlInput
 	editorGeneration uint64 // only IME-origin key events
+	editorSession    uint64 // physical composed text must stay with the same editor
 	physicalSpace    bool   // classify against the actor focus after earlier queued events
 }
 
@@ -57,6 +58,7 @@ type Host struct {
 	queueHead, queueCount             int
 	order                             uint64
 	ime                               imeLane
+	dead                              deadKey
 	focusLost, focusRetired           bool
 	clip                              clipboardLane
 	touchActive, cancelPending        bool
@@ -112,6 +114,7 @@ func (h *Host) cancelTouchesLocked() {
 
 // Lifecycle retirement also discards key events from the old native epoch.
 func (h *Host) cancelInputLocked() {
+	h.dead = deadKey{}
 	h.cancelTouchesLocked()
 	clear(h.queue[:])
 	h.queueHead, h.queueCount = 0, 0
@@ -308,6 +311,7 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 	}
 	switch kind {
 	case 7:
+		h.dead = deadKey{}
 		if h.touchActive {
 			h.cancelTouchesLocked()
 		}
@@ -393,7 +397,7 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 				if h.queueCount == 0 {
 					h.queueHead = 0
 				}
-				current := q.epoch == h.info.Epoch && (q.editorGeneration == 0 || (h.ime.active && q.editorGeneration == h.ime.generation))
+				current := q.epoch == h.info.Epoch && (q.editorGeneration == 0 || (h.ime.active && q.editorGeneration == h.ime.generation)) && (q.editorSession == 0 || (h.ime.active && q.editorSession == h.ime.session))
 				if current && q.physicalSpace {
 					if h.ime.active {
 						q.input.Kind, q.input.Key, q.input.Text = 4, 0, " "

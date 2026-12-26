@@ -131,9 +131,15 @@ key-downs reach the same Voa controls as desktop. Space is resolved against
 presented actor focus at delivery; it either activates a control or inserts
 text, never both. IME-synthesized keys must match their InputConnection at
 admission and cannot cross the editor generation at dequeue. Native text
-delivered with commitText is not reinjected as a key. Dead-key marker values
-are rejected rather than inserted as Unicode; native hardware dead-key
-composition, non-keyboard controller events and physical-device validation
+delivered with commitText is not reinjected as a key. Android combining-accent markers are intercepted by the native keyboard
+bridge for focused editors. The UI-lane JNI callback invokes Android
+KeyCharacterMap.getDeadChar; combined scalar or noncombinable two-scalar
+fallback enters the actor FIFO as one text event. Pending accents are
+bound to a device, surface and editor session (IME-synthetic keys also
+bound to their native connection). Navigation, focus replacement, touch,
+clipboard, native IME edits, and surface lifecycle retire the accent. No
+marker is inserted as a scalar and no synthesized character duplicates an
+IME commit. Non-keyboard controller events and physical device validation
 remain separate.
 
 The native IME opens for private and cropped editors too. Such connections

@@ -7,6 +7,7 @@ package main
 #include <stdint.h>
 #include <stdlib.h>
 void voa_app_log(const char *message);
+int voa_app_dead_char(uintptr_t env, int accent, int base);
 void voa_app_notify_ime(uintptr_t env, uintptr_t activity);
 void voa_app_notify_clipboard(uintptr_t env, uintptr_t activity);
 uintptr_t voa_app_clipboard_job(uintptr_t env,uint64_t id,int write,const uint16_t *text,int length);
@@ -125,8 +126,11 @@ func voaAppTouch(handle C.uintptr_t, epoch, id C.uint64_t, kind C.int, x, y C.fl
 }
 
 //export voaAppHardwareKey
-func voaAppHardwareKey(handle C.uintptr_t, epoch, token C.uint64_t, code, scalar, shift, ctrl, repeat C.int) C.int {
-	return ok(host(handle).HardwareKey(uint64(epoch), uint64(token), int(code), rune(scalar), shift != 0, ctrl != 0, repeat != 0))
+func voaAppHardwareKey(handle, env C.uintptr_t, epoch, token C.uint64_t, device, code, scalar, shift, ctrl, repeat C.int) C.int {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	return ok(host(handle).HardwareKeyNative(uint64(epoch), uint64(token), int(device), int(code), rune(scalar), shift != 0, ctrl != 0, repeat != 0,
+		func(accent, base rune) rune { return rune(C.voa_app_dead_char(env, C.int(accent), C.int(base))) }))
 }
 
 //export voaAppStop

@@ -64,15 +64,61 @@ func hardwareInput(code int, char rune, shift, ctrl, repeat, editing bool) (scen
 // order; an IME-synthesized key must additionally match the native connection
 // and may not cross an editor generation boundary. No key-up emits text.
 func (h *Host) HardwareKey(epoch, token uint64, code int, char rune, shift, ctrl, repeat bool) bool {
+	return h.HardwareKeyNative(epoch, token, 0, code, char, shift, ctrl, repeat, nil)
+}
+
+// HardwareKeyNative resolves Android KeyCharacterMap dead-key markers on the
+// serialized callback lane. combine calls the native layout's dead-character
+// function: zero means no combined scalar, negative means native failure.
+func (h *Host) HardwareKeyNative(epoch, token uint64, device, code int, char rune, shift, ctrl, repeat bool, combine func(rune, rune) rune) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.readyLocked() || h.focusLost || h.focusRetired || epoch != h.info.Epoch ||
 		(token != 0 && (!h.ime.active || token != h.ime.token)) {
 		return false
 	}
+	if (h.dead.source != 0 && h.dead.token != h.ime.token) || h.dead.session != h.ime.session || h.dead.epoch != epoch || h.dead.device != device || h.dead.source != token {
+		h.dead = deadKey{}
+	}
+	marked := uint32(char)&0x80000000 != 0
+	if marked && combine != nil && !ctrl {
+		accent := rune(uint32(char) & 0x7fffffff)
+		if !h.ime.active || accent == 0 || !utf8.ValidRune(accent) || unicode.IsControl(accent) {
+			return false
+		}
+		if h.dead.accent == 0 {
+			h.dead = deadKey{accent: accent, epoch: epoch, token: h.ime.token, session: h.ime.session, source: token, device: device}
+			return true
+		}
+		if repeat {
+			return true
+		}
+		char = accent
+	}
 	e, ok := hardwareInput(code, char, shift, ctrl, repeat, h.ime.active)
 	if !ok || h.queueCount >= inputCapacity {
 		return false
+	}
+	composed := false
+	if h.dead.accent != 0 {
+		accent := h.dead.accent
+		if e.Kind == 4 && combine != nil {
+			scalar := combine(accent, char)
+			if scalar < 0 || (scalar != 0 && (!utf8.ValidRune(scalar) || unicode.IsControl(scalar))) {
+				h.dead = deadKey{}
+				return false
+			}
+			if scalar == 0 {
+				e.Text = string([]rune{accent, char})
+			} else {
+				e.Text = string(scalar)
+			}
+			composed = true
+		}
+		// Navigation, deletion, shortcuts, or a completed native combination
+		// ends this pending accent. Physical combinations remain bound to
+		// the editor session; native connection events to their generation.
+		h.dead = deadKey{}
 	}
 	// Clipboard shortcuts from a real editor are explicit actor intents,
 	// preserving the single native clipboard request/result admission path.
@@ -85,13 +131,21 @@ func (h *Host) HardwareKey(epoch, token uint64, code int, char rune, shift, ctrl
 	if ctrl && repeat && (e.Key == 'a' || e.Key == 'c' || e.Key == 'x' || e.Key == 'v') {
 		return false
 	}
-	var generation uint64
+	var generation, session uint64
 	if token != 0 {
 		generation = h.ime.generation
+	} else if composed {
+		session = h.ime.session
 	}
 	h.order++
-	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedInput{epoch: epoch, order: h.order, input: e, editorGeneration: generation, physicalSpace: token == 0 && code == 62 && !ctrl && (char == ' ' || char == 0)}
+	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedInput{epoch: epoch, order: h.order, input: e, editorGeneration: generation, editorSession: session, physicalSpace: !composed && token == 0 && code == 62 && !ctrl && (char == ' ' || char == 0)}
 	h.queueCount++
 	h.wake.Notify()
 	return true
+}
+
+type deadKey struct {
+	accent                        rune
+	epoch, token, session, source uint64
+	device                        int
 }

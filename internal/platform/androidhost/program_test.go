@@ -331,10 +331,20 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 	if s := h.IMESnapshot(); s.Full || s.View.Text != "" || s.Token != private.Token || slices.Equal(beforePrivate, d.capture()) {
 		t.Fatal("private actor receipt/presentation", s)
 	}
+	// Real actor receives exactly one text event for a combined character
+	// and one atomic two-scalar event for a non-combining pair. The resolver
+	// is controlled in Linux; real APK JNI calls Android KeyCharacterMap.
+	for _, scalar := range []rune{'e', 'x'} {
+		if !h.HardwareKeyNative(1, 0, 1, 75, acuteMarker, false, false, false, fakeDeadChar) ||
+			!h.HardwareKeyNative(1, 0, 1, 33, scalar, false, false, false, fakeDeadChar) {
+			t.Fatal("dead-key admission")
+		}
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀é´x" })
 	t.Log("actual actor physical keyboard navigation, selection and Unicode repeat committed")
 	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1, "DeadKey": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)
