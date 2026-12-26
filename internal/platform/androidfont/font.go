@@ -14,6 +14,7 @@ import (
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/textmask"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 )
 
 // Request configures one single-line native shaping operation in device pixels.
@@ -58,6 +59,7 @@ type MaskKey struct {
 type Mask struct {
 	Pixels    *ownraster.Mask
 	Left, Top int
+	entry     *rendergeo.MaskEntry
 }
 
 // Provider is owned by one render thread. Face IDs are never recycled during
@@ -195,6 +197,9 @@ func (c *Cache) Raster(k MaskKey) (Mask, error) {
 	m, e := c.provider.Raster(k)
 	if e != nil {
 		return Mask{}, e
+	}
+	if m.Pixels != nil {
+		m.entry = &rendergeo.MaskEntry{Mask: m.Pixels, Glyph: true, PPEM: float64(k.Size)}
 	}
 	cost := m.Pixels.StorageBytes()
 	const budget = 24 << 20

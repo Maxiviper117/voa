@@ -85,7 +85,7 @@ func (o *ownCPU) finishLegacy(w *Window, st *AtlasStats, dirty []image.Rectangle
 	if C.voa_SetTextureBlendMode(w.t, 0) != 0 {
 		return sdlError("own CPU texture mode")
 	}
-	s := o.canvas.Surface
+	s := o.Canvas().Surface
 	for _, r := range dirty {
 		if r.Empty() {
 			continue

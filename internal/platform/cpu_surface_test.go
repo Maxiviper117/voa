@@ -177,7 +177,7 @@ func exerciseCPUPresentation(t *testing.T, desktop bool) presentationReport {
 			t.Fatal(e)
 		}
 		if capture != "" {
-			assertCapture(t, capture, a.own.canvas.Surface)
+			assertCapture(t, capture, a.own.Canvas().Surface)
 		}
 		return st
 	}
@@ -219,7 +219,7 @@ func exerciseCPUPresentation(t *testing.T, desktop bool) presentationReport {
 		if _, e := a.MotionFrame([]LayerPose{{Node: label, X: x, Scale: 1, Opacity: 1}}, shot); e != nil {
 			t.Fatal(e)
 		}
-		assertCapture(t, shot, a.own.canvas.Surface)
+		assertCapture(t, shot, a.own.Canvas().Surface)
 	}
 	report.Exact = true
 	return report
@@ -344,7 +344,7 @@ func TestNativeCPUFailureFallback(t *testing.T) {
 	if w.cpuPresent != nil || !legacyTestRenderer(w) || !target.closed || !a.OwnCPU() || st.PresentationBytes != 400*300*4 {
 		t.Fatalf("bad recovery: %+v", st)
 	}
-	assertCapture(t, shot, a.own.canvas.Surface)
+	assertCapture(t, shot, a.own.Canvas().Surface)
 }
 
 func TestNativeCPUSurfaceClose(t *testing.T) {

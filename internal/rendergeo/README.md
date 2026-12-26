@@ -26,8 +26,16 @@ scratch storage until the next cache call; retained frames must own their
 immutable shape/mask records. The aligned rectangle path uses one embedded
 coverage record rather than allocating.
 
-Full Android app integration is a later slice: this package cross-compiles
-for Android and Darwin and is already used by the desktop production atlas,
-not a substitute renderer. Android's native glyph provider from the previous
-slice and native surface still need to be wired into the common application
-and presentation owner.
+CPUFrame is the actual desktop quad decoder and owner of immutable mask refs,
+frozen static display lists and per-layer moving geometry. CPUScene arranges
+the same scene.Node tree using shared logical-to-physical scaling, a native
+font-only provider, shared ShapeEncoder, and the same retained CPUFrame.
+The native Android SurfaceView probe uses this scene compiler; a desktop
+Cairo/Pango/SVG adapter test compares entire presented framebuffers at
+1x/1.5x/restored scale with motion, clip, preedit and idle damage. Native
+glyph/texture coverage must remain immutable for prepared and frozen lists.
+Partial preparation or invalid motion never publishes a new frame.
+
+The remaining Android integration is a production app.Program host with the
+existing actor, typed actions, ordered input/IME and presented frame receipt.
+Device execution and native SVG/color/custom font support are separate gates.

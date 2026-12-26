@@ -47,18 +47,22 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if !ok {
 			return st, fmt.Errorf("unprepared layer")
 		}
-		for _, other := range spans {
-			if r.start < other.end && other.start < r.end {
-				return st, fmt.Errorf("overlapping or nested motion layers unsupported")
+		if a.own == nil {
+			for _, other := range spans {
+				if r.Start < other.End && other.Start < r.End {
+					return st, fmt.Errorf("overlapping or nested motion layers unsupported")
+				}
 			}
 		}
 		spans = append(spans, r)
 		preciseMotion = preciseMotion || a.rerasterShapePose(p)
 
 		tr := a.texturedRanges[p.Node]
-		for _, other := range textSpans {
-			if tr.start < other.end && other.start < tr.end {
-				return st, fmt.Errorf("nested text layer unsupported")
+		if a.own == nil {
+			for _, other := range textSpans {
+				if tr.Start < other.End && other.Start < tr.End {
+					return st, fmt.Errorf("nested text layer unsupported")
+				}
 			}
 		}
 		textSpans = append(textSpans, tr)
@@ -114,11 +118,11 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 				if err := draw(false, v, indices); err != nil {
 					return st, err
 				}
-			} else if err := draw(false, a.motionSolid, a.solidIndices[r.indexStart:r.indexEnd]); err != nil {
+			} else if err := draw(false, a.motionSolid, a.solidIndices[r.IndexStart:r.IndexEnd]); err != nil {
 				return st, err
 			}
 			tr := textSpans[i]
-			if err := draw(true, a.motionText, a.texturedIndices[tr.indexStart:tr.indexEnd]); err != nil {
+			if err := draw(true, a.motionText, a.texturedIndices[tr.IndexStart:tr.IndexEnd]); err != nil {
 				return st, err
 			}
 		}
@@ -162,7 +166,7 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.gpu.invalidate()
 	a.vkGeometry.invalidate()
 	if a.own != nil {
-		a.own.invalidateStatic()
+		a.own.InvalidateStatic()
 	}
 	a.stats = AtlasStats{}
 	t := time.Now()
@@ -176,13 +180,13 @@ func (a *AtlasRenderer) prepareMotionScene(root *Node) (AtlasStats, error) {
 	a.solidIndices = a.solidIndices[:0]
 	a.solidRanges = map[*Node]vertexSpan{}
 	a.resetShapeClipping()
-	a.shapeCoverage.group = 0
+	a.shapeCoverage.Group = 0
 	a.shapes(root)
 	a.textured = a.textured[:0]
 	a.texturedIndices = a.texturedIndices[:0]
 	a.texturedRanges = map[*Node]vertexSpan{}
 	if a.own != nil {
-		a.own.resetRefs()
+		a.own.ResetRefs()
 	}
 	if err := a.contents(root); err != nil {
 		return a.stats, err

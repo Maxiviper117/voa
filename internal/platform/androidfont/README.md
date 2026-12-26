@@ -27,8 +27,11 @@ do not poison caches, and retained ownraster display lists independently hold
 immutable mask references through eviction. The fixture's real JNI implementation
 is compiled against Android API 31+; host tests validate format, native glyph
 identity/phase and exact retained coverage using controlled payloads, not the
-Android OS text engine. Device execution and full scene/app integration remain
-separate acceptance gates.
+Android OS text engine. The Android SceneFonts adapter now drives the actual shared CPUScene
+with native font metrics, caret positions and phase-exact glyph masks.
+SVG/custom font family/axes explicitly fail rather than paint placeholders.
+Device execution and app.Program input/lifecycle integration remain separate
+acceptance gates.
 
 TextShaper does not provide tab stops; tabs, line/paragraph breaks and NUL are
 rejected rather than silently shaping against inconsistent layout metrics.

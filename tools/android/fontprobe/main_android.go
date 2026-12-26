@@ -12,13 +12,12 @@ import "C"
 
 import (
 	"fmt"
-	"image"
 	"runtime"
 	"unsafe"
 
-	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/androidfont"
 	"github.com/Maxiviper117/voa/internal/platform/androidsurface"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 )
 
 func log(s string) { p := C.CString(s); defer C.free(unsafe.Pointer(p)); C.voa_font_log(p) }
@@ -47,67 +46,40 @@ func draw(env, surface, provider uintptr, w, h int, density float64) error {
 		return fmt.Errorf("surface attach rejected")
 	}
 	defer owner.Close()
-	canvas, e := ownraster.NewRetainedCanvas(w, h)
+	cache := androidfont.NewCache(androidfont.FromCallback(env, provider))
+	renderer, e := rendergeo.NewCPUScene(w, h, androidfont.SceneFonts{Cache: cache})
 	if e != nil {
 		return e
 	}
-	cache := androidfont.NewCache(androidfont.FromCallback(env, provider))
 	presenter := androidsurface.NewPresenter(&owner)
-	bounds := image.Rect(0, 0, w, h)
-	// Asymmetric test strings expose fallback, shaping, bidi and UTF-16/JNI
-	// transfer failures. This is a glyph-mask probe, not a full framework UI.
-	lines := []struct {
-		text       string
-		size       float32
-		bold, mono bool
-	}{
-		{"Voa / native typography", 24, true, false},
-		{"office  •  café  •  ação", 18, false, false},
-		{"العربية  •  שלום", 21, false, false},
-		{"日本語  •  देवनागरी", 21, false, false},
-		{"A😀B  •  e\u0301", 20, false, false},
-		{"0123456789: AV fi", 17, false, true},
+	root, card, input := androidfont.Specimen()
+	if e = renderer.Prepare(root, density); e != nil {
+		return e
 	}
-	for pass := 0; pass < 2; pass++ {
-		canvas.Begin()
-		canvas.AddSpans([]ownraster.PixelSpan{{Rect: bounds, Color: 0xf5f5f8, Alpha: 255}})
-		y := 20 * density
-		glyphs, faces, carets := 0, map[uint32]bool{}, 0
-		for _, line := range lines {
-			r := androidfont.Request{Text: line.text, Size: line.size * float32(density), Bold: line.bold, Mono: line.mono}
-			run, e := cache.Shape(r)
-			if e != nil {
-				return e
-			}
-			y += run.Ascent + 8*density
-			if y+run.Descent > float64(h) {
-				break
-			}
-			x := 20 * density
-			if pass == 1 {
-				x += .25
-			} // new subpixel phase; unchanged run and faces.
-			run, e = cache.Draw(canvas, r, x, y, bounds, 0x182038)
-			if e != nil {
-				return e
-			}
-			for _, g := range run.Glyphs {
-				faces[g.Face] = true
-			}
-			glyphs += len(run.Glyphs)
-			carets += len(run.Carets)
-			y += run.Descent + 12*density
+	poses := []rendergeo.LayerPose{{Node: card, Scale: 1, Opacity: 1}}
+	for pass := 0; pass < 3; pass++ {
+		if pass > 0 {
+			poses[0].X = .25
+			poses[0].Y = .75
+			poses[0].Logical = true
 		}
-		stats := canvas.Render()
-		result, e := presenter.Present(info.Epoch, canvas.Surface, stats.Dirty)
+		stats, e := renderer.Render(poses)
+		if e != nil {
+			return e
+		}
+		result, e := presenter.Present(info.Epoch, renderer.Frame().Canvas().Surface, stats.Dirty)
 		if e != nil {
 			return e
 		}
 		if !result.Presented {
 			return fmt.Errorf("native frame not posted")
 		}
-		log(fmt.Sprintf("pass=%d glyphs=%d faces=%d carets=%d dirty=%d transferred=%d", pass, glyphs, len(faces), carets, stats.Pixels, result.TransferredPixels))
+		if pass == 2 && result.TransferredPixels != 0 {
+			return fmt.Errorf("idle scene copied pixels")
+		}
+		log(fmt.Sprintf("scene pass=%d physical=%dx%d density=%.2f dirty=%d transferred=%d committed=%s", pass, w, h, density, stats.Pixels, result.TransferredPixels, input.Label))
 	}
+
 	return nil
 }
 func main() {}

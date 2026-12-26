@@ -52,7 +52,7 @@ func TestWindowHostContract(t *testing.T) {
 		if _, e := a.Frame(root, true, shot); e != nil {
 			t.Fatal(e)
 		}
-		assertCapture(t, shot, a.own.canvas.Surface)
+		assertCapture(t, shot, a.own.Canvas().Surface)
 	}
 	frame()
 	epoch := a.fontEpoch
@@ -294,7 +294,7 @@ func TestNativeWindowHostDesktop(t *testing.T) {
 		if _, err := a.Frame(root, true, shot); err != nil {
 			t.Fatal(err)
 		}
-		assertCapture(t, shot, a.own.canvas.Surface)
+		assertCapture(t, shot, a.own.Canvas().Surface)
 	}
 	for i := 0; i < 10; i++ {
 		ww, hh := w.Metrics().NativeSizeForLogical(400+i*5, 300+i*4)
@@ -394,7 +394,7 @@ func TestWindowHostScaleTransition(t *testing.T) {
 		if _, e := a.Frame(root, true, shot); e != nil {
 			t.Fatal(e)
 		}
-		assertCapture(t, shot, a.own.canvas.Surface)
+		assertCapture(t, shot, a.own.Canvas().Surface)
 	}
 	frame()
 	for _, scale := range []float64{1.25, 1.5, 2, 1} {

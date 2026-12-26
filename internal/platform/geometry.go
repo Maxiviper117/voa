@@ -40,7 +40,7 @@ func (a *AtlasRenderer) beginGeometry() error {
 		return nil
 	}
 	if a.own != nil {
-		a.own.canvas.Begin()
+		a.own.Canvas().Begin()
 		return nil
 	}
 	if a.blend.enabled() {
@@ -53,7 +53,7 @@ func (a *AtlasRenderer) drawGeometry(textured bool, vertices []rendergeo.Vertex,
 		return a.vkGeometry.draw(textured, vertices, indices, a.w.Width, a.w.Height)
 	}
 	if a.own != nil {
-		return a.own.draw(textured, vertices, indices)
+		return a.own.Draw(textured, vertices, indices)
 	}
 	if a.blend.enabled() {
 		return a.blend.draw(textured, vertices, indices)

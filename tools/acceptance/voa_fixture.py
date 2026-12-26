@@ -680,3 +680,15 @@ class GeometryABI:
     def no_copy(self): return self.report["NoCopy"]
     def vertex_bytes(self): return self.report["VertexBytes"]
     def index_bytes(self): return self.report["IndexBytes"]
+
+class PortableCPUScene:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_CPU_SCENE_REPORT"]) / "cpu-scene.json").read_text())
+
+    def exact_frames(self): return self.report["ExactFrames"]
+    def changed_frames(self): return self.report["ChangedFrames"]
+    def idle_frames(self): return self.report["IdleFrames"]
+    def dpi(self): return self.report["DPI"]
+    def semantic(self): return self.report["Semantic"]

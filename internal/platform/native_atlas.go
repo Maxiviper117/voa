@@ -9,10 +9,8 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
-	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
-	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/style"
 	"math"
 	"slices"
@@ -439,15 +437,15 @@ func (a *AtlasRenderer) vectorBorder(b Rect, radius, width float64, stroke, back
 
 func (a *AtlasRenderer) shapes(n *Node) {
 	start, indexStart := len(a.solid), len(a.solidIndices)
-	clips := a.shapeCoverage.clipCount
+	clips := a.shapeCoverage.ClipCount
 	defer func() {
 		if a.shapeCoverage.clippedLayers != nil {
-			a.shapeCoverage.clippedLayers[n] = a.shapeCoverage.clipCount != clips
+			a.shapeCoverage.clippedLayers[n] = a.shapeCoverage.ClipCount != clips
 		}
 		if a.expFixedPatch && n.Kind == "input" && n.Caret >= 0 && len(a.solid) > start {
 			a.solid, a.solidIndices = experimentReserve(a.solid, a.solidIndices, start, 16, 48)
 		}
-		a.solidRanges[n] = vertexSpan{start, len(a.solid), indexStart, len(a.solidIndices)}
+		a.solidRanges[n] = vertexSpan{Start: start, End: len(a.solid), IndexStart: indexStart, IndexEnd: len(a.solidIndices)}
 	}()
 	a.nodeShapes(n, n.Style)
 	for _, c := range n.Children {
@@ -478,25 +476,16 @@ func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
 	}
 }
 func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
-	if e.w <= 0 || e.h <= 0 {
+	q, ok := rendergeo.CropMask(e.w, e.h, x, y, clip)
+	if !ok {
 		return
 	}
-	x = math.Round(x)
-	y = math.Round(y)
-	w, h := float64(e.w), float64(e.h)
-	l, t := max(x, clip.X), max(y, clip.Y)
-	r, b := min(x+w, clip.X+clip.W), min(y+h, clip.Y+clip.H)
-	if r <= l || b <= t {
-		return
-	}
-	u1, v1 := (float64(e.x)+l-x)/atlasSize, (float64(e.y)+t-y)/atlasSize
-	u2, v2 := (float64(e.x)+r-x)/atlasSize, (float64(e.y)+b-y)/atlasSize
-	o := len(a.textured)
+	u1, v1 := (float64(e.x)+q.Left-q.X)/atlasSize, (float64(e.y)+q.Top-q.Y)/atlasSize
+	u2, v2 := (float64(e.x)+q.Right-q.X)/atlasSize, (float64(e.y)+q.Bottom-q.Y)/atlasSize
 	if a.own != nil {
-		a.own.register(o, e.cpu, ownraster.Rect{X: l - x, Y: t - y, W: r - l, H: b - t})
+		a.own.Register(len(a.textured), e.cpu, q.Src)
 	}
-	a.textured = append(a.textured, vertex(l, t, u1, v1, col), vertex(r, t, u2, v1, col), vertex(r, b, u2, v2, col), vertex(l, b, u1, v2, col))
-	a.texturedIndices = append(a.texturedIndices, rendergeo.Index(o), rendergeo.Index(o+1), rendergeo.Index(o+2), rendergeo.Index(o), rendergeo.Index(o+2), rendergeo.Index(o+3))
+	a.textured, a.texturedIndices = rendergeo.AppendQuad(a.textured, a.texturedIndices, q.Left, q.Top, q.Right, q.Bottom, u1, v1, u2, v2, uint32(col), 255)
 	a.stats.Quads++
 }
 func (a *AtlasRenderer) contents(n *Node) error {
@@ -505,13 +494,10 @@ func (a *AtlasRenderer) contents(n *Node) error {
 		if a.expFixedPatch && n.Kind == "input" && n.Caret >= 0 {
 			a.textured, a.texturedIndices = experimentReserve(a.textured, a.texturedIndices, start, 64, 96)
 		}
-		a.texturedRanges[n] = vertexSpan{start, len(a.textured), indexStart, len(a.texturedIndices)}
+		a.texturedRanges[n] = vertexSpan{Start: start, End: len(a.textured), IndexStart: indexStart, IndexEnd: len(a.texturedIndices)}
 	}()
 	s, b := n.Style, n.Bounds
-	paintClip := b
-	if n.Clip != nil {
-		paintClip = scene.Intersect(b, *n.Clip)
-	}
+	paintClip := rendergeo.PaintClip(n)
 	if n.Kind == "icon" {
 		size := int(min(b.W, b.H))
 		if size > 0 {
@@ -527,11 +513,7 @@ func (a *AtlasRenderer) contents(n *Node) error {
 		if err != nil {
 			return err
 		}
-		x := b.X + s.PX
-		if n.IsButton() {
-			x = b.X + (b.W-run.width)/2
-		}
-		base := b.Y + b.H/2 + run.baselineOffset
+		x, base := rendergeo.LabelOrigin(n, run.width, run.baselineOffset)
 		clip := textPixelClip(paintClip)
 		textClip := Rect{X: float64(clip.Min.X), Y: float64(clip.Min.Y), W: float64(clip.Dx()), H: float64(clip.Dy())}
 		for _, g := range run.glyphs {
@@ -551,21 +533,10 @@ func (a *AtlasRenderer) contents(n *Node) error {
 	return nil
 }
 func (a *AtlasRenderer) measure(n *Node) error {
-	if label := n.DisplayLabel(); n.Kind != "box" && n.Kind != "icon" && label != "" {
-		s := n.Style
-		run, err := a.shape(fontKeyFor(s), label)
-		if err != nil {
-			return err
-		}
-		n.MeasuredWidth = math.Ceil(run.width) + 3*a.w.Metrics().Scale
-		n.MeasuredHeight = math.Ceil(run.height)
-	}
-	for _, child := range n.Children {
-		if err := a.measure(child); err != nil {
-			return err
-		}
-	}
-	return nil
+	return rendergeo.MeasureTree(n, a.w.Metrics().Scale, func(s style.Style, label string) (float64, float64, error) {
+		run, e := a.shape(fontKeyFor(s), label)
+		return run.width, run.height, e
+	})
 }
 
 // Frame renders the tree with optional layout and screenshot capture.
@@ -596,7 +567,7 @@ func (a *AtlasRenderer) Frame(root *Node, layout bool, shot string) (AtlasStats,
 		a.lastText = append(a.lastText[:0], a.textured...)
 		a.lastIndices = append(a.lastIndices[:0], a.texturedIndices...)
 		if a.own != nil {
-			a.own.rememberRefs()
+			a.own.RememberRefs()
 		}
 	}
 	return st, err
@@ -607,7 +578,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	defer a.withScaledStyles(root)()
 	a.stats = AtlasStats{}
 	if a.own != nil {
-		a.own.invalidateStatic()
+		a.own.InvalidateStatic()
 	}
 	if layout || !a.ready {
 		a.gpu.invalidate()
@@ -619,7 +590,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 		a.stats.Layout = time.Since(t)
 		a.solidRanges = map[*Node]vertexSpan{}
 		a.resetShapeClipping()
-		a.shapeCoverage.group = 0
+		a.shapeCoverage.Group = 0
 		a.solid = a.solid[:0]
 		a.solidIndices = a.solidIndices[:0]
 		a.shapes(root)
@@ -630,13 +601,13 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	a.textured = a.textured[:0]
 	a.texturedIndices = a.texturedIndices[:0]
 	if a.own != nil {
-		a.own.resetRefs()
+		a.own.ResetRefs()
 	}
 	if err := a.contents(root); err != nil {
 		return a.stats, err
 	}
 	if a.w.state != nil {
-		if same && slices.Equal(a.textured, a.lastText) && slices.Equal(a.texturedIndices, a.lastIndices) && (a.own == nil || a.own.sameRefs()) {
+		if same && slices.Equal(a.textured, a.lastText) && slices.Equal(a.texturedIndices, a.lastIndices) && (a.own == nil || a.own.SameRefs()) {
 			return a.stats, nil
 		}
 		a.gpu.invalidate()
@@ -701,7 +672,7 @@ func (a *AtlasRenderer) ValidateAtlas() error {
 			if e.w <= 0 || e.h <= 0 {
 				continue
 			}
-			if e.cpu == nil || e.cpu.mask == nil || e.cpu.mask.W != e.w || e.cpu.mask.H != e.h {
+			if e.cpu == nil || e.cpu.Mask == nil || e.cpu.Mask.W != e.w || e.cpu.Mask.H != e.h {
 				return fmt.Errorf("invalid CPU mask: %+v", k)
 			}
 		}

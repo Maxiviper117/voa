@@ -61,7 +61,7 @@ func TestCPUDeferredContract(t *testing.T) {
 	report.PriorUnchanged = true
 	SetCPUFixtureBlocked(w, false)
 	st, err = a.Frame(root, false, shot)
-	if err != nil || st.Deferred || st.PresentationBytes != 400*300*4 || !slices.Equal(target.frame.Pixels, a.own.canvas.Surface.Pixels) {
+	if err != nil || st.Deferred || st.PresentationBytes != 400*300*4 || !slices.Equal(target.frame.Pixels, a.own.Canvas().Surface.Pixels) {
 		t.Fatalf("full catchup: %+v %v", st, err)
 	}
 	report.CatchupBytes = st.PresentationBytes
@@ -77,7 +77,7 @@ func TestCPUDeferredContract(t *testing.T) {
 	checkDeferred(a.Frame(root, true, shot))
 	SetCPUFixtureBlocked(w, false)
 	st, err = a.Frame(root, false, shot)
-	if err != nil || st.Deferred || st.PresentationBytes != 440*320*4 || !slices.Equal(target.frame.Pixels, a.own.canvas.Surface.Pixels) {
+	if err != nil || st.Deferred || st.PresentationBytes != 440*320*4 || !slices.Equal(target.frame.Pixels, a.own.Canvas().Surface.Pixels) {
 		t.Fatalf("resize catchup: %+v %v", st, err)
 	}
 	report.ResizeBytes = st.PresentationBytes
@@ -99,7 +99,7 @@ func TestCPUDeferredContract(t *testing.T) {
 	checkDeferred(a.MotionFrame(pose, shot))
 	SetCPUFixtureBlocked(w, false)
 	st, err = a.MotionFrame(pose, shot)
-	if err != nil || st.Deferred || st.PresentationBytes != 440*320*4 || !slices.Equal(target.frame.Pixels, a.own.canvas.Surface.Pixels) {
+	if err != nil || st.Deferred || st.PresentationBytes != 440*320*4 || !slices.Equal(target.frame.Pixels, a.own.Canvas().Surface.Pixels) {
 		t.Fatalf("motion catchup: %+v %v", st, err)
 	}
 	report.MotionBytes = st.PresentationBytes

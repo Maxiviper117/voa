@@ -211,9 +211,9 @@ func (d *experimentalDamage) build(a *AtlasRenderer, poses []LayerPose) error {
 		span := ranges[n]
 		if len(n.Children) > 0 {
 			first := ranges[n.Children[0]]
-			span.end, span.indexEnd = first.start, first.indexStart
+			span.End, span.IndexEnd = first.Start, first.IndexStart
 		}
-		if span.end > span.start && span.indexEnd > span.indexStart {
+		if span.End > span.Start && span.IndexEnd > span.IndexStart {
 			pad := max(2., n.Style.RingWidth+2)
 			b := n.Bounds
 			d.commands = append(d.commands, expDrawCommand{span: span, texture: texture, bounds: Rect{X: b.X - pad, Y: b.Y - pad, W: b.W + 2*pad, H: b.H + 2*pad}, root: n == d.root})
@@ -289,10 +289,10 @@ func (d *experimentalDamage) drawCommand(a *AtlasRenderer, c expDrawCommand) err
 	}
 	s := c.span
 	d.indices = d.indices[:0]
-	for _, k := range i[s.indexStart:s.indexEnd] {
-		d.indices = append(d.indices, k-rendergeo.Index(s.start))
+	for _, k := range i[s.IndexStart:s.IndexEnd] {
+		d.indices = append(d.indices, k-rendergeo.Index(s.Start))
 	}
-	return a.drawGeometry(tex != nil, v[s.start:s.end], d.indices)
+	return a.drawGeometry(tex != nil, v[s.Start:s.End], d.indices)
 }
 func (d *experimentalDamage) drawFull(a *AtlasRenderer, poses []LayerPose, st *AtlasStats) error {
 	draw := func(texture *C.SDL_Texture, v []rendergeo.Vertex, indices []rendergeo.Index) error {
@@ -320,11 +320,11 @@ func (d *experimentalDamage) drawFull(a *AtlasRenderer, poses []LayerPose, st *A
 		return e
 	}
 	for j, r := range solids {
-		if e := draw(nil, a.solid, a.solidIndices[r.indexStart:r.indexEnd]); e != nil {
+		if e := draw(nil, a.solid, a.solidIndices[r.IndexStart:r.IndexEnd]); e != nil {
 			return e
 		}
 		tr := text[j]
-		if e := draw(a.tex, a.textured, a.texturedIndices[tr.indexStart:tr.indexEnd]); e != nil {
+		if e := draw(a.tex, a.textured, a.texturedIndices[tr.IndexStart:tr.IndexEnd]); e != nil {
 			return e
 		}
 	}

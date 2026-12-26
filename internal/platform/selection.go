@@ -357,7 +357,7 @@ func (a *AtlasRenderer) resizeSameScale(m DisplayMetrics) error {
 	width, height := m.PixelWidth, m.PixelHeight
 	if width != w.Width || height != w.Height {
 		if a.own != nil {
-			if e := a.own.resize(width, height); e != nil {
+			if e := a.own.Resize(width, height); e != nil {
 				return e
 			}
 		} else if e := a.gpu.resize(w, width, height); e != nil {

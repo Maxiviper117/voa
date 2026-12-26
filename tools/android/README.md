@@ -67,9 +67,9 @@ the SDK build-tools D8/R8 JAR and use a JDK with the compiler module.
 The Java worker uses Android TextShaper/PositionedGlyphs with fallback fonts,
 StaticLayout's primary and secondary caret offsets, and allocates ALPHA_8
 coverage for individual glyphs through Canvas.drawGlyphs. JNI sends bounded
-UTF-16 text and tightly packed glyph masks; Go's own retained compositor paints
-the entire window, clips text, and posts the native framebuffer using #51's
-ANativeWindow adapter. No SDL, web view, or Java application UI painter.
+UTF-16 text and tightly packed glyph masks; the shared Voa CPUScene measures and arranges actual scene.Node layout,
+compiles shapes and glyph quads through the production CPUFrame, and posts
+the native framebuffer using the ANativeWindow adapter. No SDL, web view, or Java application UI painter.
 
 ```sh
 bash tools/android/build-font-probe.sh artifacts/android-font-probe
@@ -79,10 +79,12 @@ adb logcat -s VoaFontProbe
 ```
 
 Device acceptance: verify a readable Latin, Arabic/Hebrew, Japanese/Indic and
-supplementary-character specimen, and two logged frames at initial and shifted
-fractional placement; rotate or resize repeatedly and ensure the worker drains
-on surface destruction. Compare reported glyph/caret/face counts and inspect
-native pixels before declaring visual parity. Monochrome glyph masks do not
-preserve color emoji. This is a single-line, grayscale probe, not a full Voa
-Android application, editor, or proof of device execution. API 31 is required
-for TextShaper and Canvas.drawGlyphs; exact font availability depends on device.
+supplementary-character specimen, rounded card, button and visual preedit.
+Check the three log entries: initial full frame; fractional card motion;
+identical idle scene with zero transferred pixels. Rotate or resize repeatedly
+and ensure the worker drains on surface destruction. Inspect actual native
+pixels before declaring visual parity. Monochrome glyph masks do not preserve
+color emoji, and SVG/custom font family/axes are explicitly unsupported. This
+is an arranged retained Voa scene, not yet an interactive app.Program runtime
+or proof of device execution. API 31 is required for TextShaper and
+Canvas.drawGlyphs; exact font availability depends on device.
