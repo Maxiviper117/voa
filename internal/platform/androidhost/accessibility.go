@@ -208,6 +208,9 @@ func (h *Host) AccessibilityWire() []byte {
 		if n.Disabled {
 			flags |= 2
 		}
+		if n.Mixed {
+			flags |= 4
+		}
 		for _, x := range []uint32{uint32(v.ID), uint32(math.Floor(r.X)), uint32(math.Floor(r.Y)), uint32(min(s.Width, int(math.Ceil(r.X+r.W)))), uint32(min(s.Height, int(math.Ceil(r.Y+r.H)))), flags, uint32(n.Role), uint32(n.Progress), uint32(len(n.Name))} {
 			b = binary.LittleEndian.AppendUint32(b, x)
 		}

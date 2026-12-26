@@ -161,14 +161,14 @@ accepted draft. Full-document connections retain the normal mixed-batch API. Phy
 ordinary actor key path. A change in disclosure mode or failed receipt
 retires the connection and drops unacknowledged work without replay.
 
-### Native accessibility (switch, button and slider)
+### Native accessibility (switch, button, slider, checkbox and radio)
 
 The SurfaceView implements an Android AccessibilityNodeProvider, not native
-widgets over the rendered Voa canvas. The actor projects active switch, button and slider names,
-checked/disabled state and the slider’s integer 0–100 progress, the renderer clips physical coordinates against
+widgets over the rendered Voa canvas. The actor projects active switch, button, slider, checkbox and radio names,
+checked/disabled state, an explicit mixed checkbox state, and the slider’s integer 0–100 progress, the renderer clips physical coordinates against
 the presented frame, and the host supplies stable virtual IDs for the current
-surface/focus lifetime. Android exposes Switch, Button and SeekBar semantics,
-virtual focus/hover, text lookup, click, set-progress and incremental range actions.
+surface/focus lifetime. Android exposes Switch, Button, SeekBar, CheckBox and RadioButton semantics,
+virtual focus/hover, text lookup, click, set-progress and incremental range actions. A mixed checkbox is checkable but not checked, with an explicit state description (“Mixed” in the current English probe); a selected radio is checked and does not offer a redundant click.
 Set-progress rejects nonfinite or out-of-range values and rounds to the nearest
 integer; scroll increments use the same five-point step as keyboard input. Screen-reader focus does
 not move the real keyboard editor or disclose either editor's content.
@@ -178,19 +178,19 @@ delivery boundary; actions still queued when a surface or focus retires are
 discarded. Already delivered actions use normal actor revision and identity
 validation. One in-flight semantic action waits for the actor receipt and its presented
 revision before another action is admitted. No Java-side optimistic checked
-or slider state. The actor invokes the existing controlled value or button
+or slider state. The actor invokes the existing controlled value, choice or button
 transition through behavior.Dispatch with SourceAccessibility.
 
 Device gate: use Android UiAutomation separately from TalkBack. Discover the
 Native switch as a checkable virtual node, Volume as SeekBar with RangeInfo,
 and Reset settings as a Button. Inspect clipped bounds at both densities/orientations.
-Activate the switch, set range to 88, increment/decrement, then reset to 40;
+Activate the switch, set range to 88, increment/decrement, then reset to 40. Discover Select all as a mixed CheckBox, activate to checked and then unchecked; choose Compact and Standard as mutually exclusive radio nodes;
 observe actor-confirmed semantic state and pixels. Separately test TalkBack
 spoken names, values, navigation and focus.
 Verify focus is independent of the Name editor and that the private Note is
 absent from this limited virtual tree. Resize, background or replace the
 surface while an action is pending and confirm no queued stale click replays.
-The current adapter exposes three supported roles (not full native accessibility,
+The current adapter exposes five supported roles (not full native accessibility,
 editor accessibility or arbitrary semantic roles).
 Controlled host/actor assertions and APK compilation do not prove TalkBack
 or emulator/device execution.
