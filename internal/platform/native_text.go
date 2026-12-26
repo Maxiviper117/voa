@@ -119,6 +119,7 @@ import "C"
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/platform/textmask"
 	"github.com/Maxiviper117/voa/style"
 	"image"
 	"math"
@@ -409,15 +410,8 @@ func textPixelClip(b Rect) image.Rectangle {
 }
 
 func glyphPosition(k fontKey, g glyphItem, x, baseline float64) (atlasKey, int, int) {
-	px := x + g.x
-	q := math.Floor(px*4+.5) / 4
-	ix := int(math.Floor(q))
-	phase := uint8(math.Round((q - float64(ix)) * 4))
-	if k.mono { // Stable grid cells for terminal/number columns.
-		ix = int(math.Floor(px + .5))
-		phase = 0
-	}
-	return atlasKey{kind: "glyph", size: k.size, bold: k.bold, mono: k.mono, glyph: g.id, face: g.face, phase: phase}, ix, int(math.Floor(baseline + g.y + .5))
+	ix, iy, phase := textmask.Placement(x+g.x, baseline+g.y, k.mono)
+	return atlasKey{kind: "glyph", size: k.size, bold: k.bold, mono: k.mono, glyph: g.id, face: g.face, phase: phase}, ix, iy
 }
 
 // Cursor positions come from the complete shaped run, including kerning and

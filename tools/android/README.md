@@ -58,3 +58,31 @@ Host-only pixel conversion:
 ```sh
 bash tools/android/test-pixels.sh
 ```
+
+## Native Android typography probe (API 31+)
+
+`build-font-probe.sh` builds a separate debug-signed, dual-ABI SurfaceView
+canary. In addition to the NDK and SDK requirements above, set `D8_JAR` to
+the SDK build-tools D8/R8 JAR and use a JDK with the compiler module.
+The Java worker uses Android TextShaper/PositionedGlyphs with fallback fonts,
+StaticLayout's primary and secondary caret offsets, and allocates ALPHA_8
+coverage for individual glyphs through Canvas.drawGlyphs. JNI sends bounded
+UTF-16 text and tightly packed glyph masks; Go's own retained compositor paints
+the entire window, clips text, and posts the native framebuffer using #51's
+ANativeWindow adapter. No SDL, web view, or Java application UI painter.
+
+```sh
+bash tools/android/build-font-probe.sh artifacts/android-font-probe
+adb install -r artifacts/android-font-probe/voa-font-probe.apk
+adb shell am start -n io.voa.fontprobe/.ProbeActivity
+adb logcat -s VoaFontProbe
+```
+
+Device acceptance: verify a readable Latin, Arabic/Hebrew, Japanese/Indic and
+supplementary-character specimen, and two logged frames at initial and shifted
+fractional placement; rotate or resize repeatedly and ensure the worker drains
+on surface destruction. Compare reported glyph/caret/face counts and inspect
+native pixels before declaring visual parity. Monochrome glyph masks do not
+preserve color emoji. This is a single-line, grayscale probe, not a full Voa
+Android application, editor, or proof of device execution. API 31 is required
+for TextShaper and Canvas.drawGlyphs; exact font availability depends on device.
