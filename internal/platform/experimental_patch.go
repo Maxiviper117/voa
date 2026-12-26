@@ -21,16 +21,16 @@ func experimentReserve(vertices []rendergeo.Vertex, indices []rendergeo.Index, s
 }
 
 func fitsExperimental(span vertexSpan, v []rendergeo.Vertex, i []rendergeo.Index) bool {
-	return len(v) <= span.end-span.start && len(i) <= span.indexEnd-span.indexStart
+	return len(v) <= span.End-span.Start && len(i) <= span.IndexEnd-span.IndexStart
 }
 func replaceExperimental(dstV []rendergeo.Vertex, dstI []rendergeo.Index, span vertexSpan, v []rendergeo.Vertex, i []rendergeo.Index) {
-	copy(dstV[span.start:span.end], v)
-	clear(dstV[span.start+len(v) : span.end])
+	copy(dstV[span.Start:span.End], v)
+	clear(dstV[span.Start+len(v) : span.End])
 	for j, k := range i {
-		dstI[span.indexStart+j] = rendergeo.Index(span.start) + k
+		dstI[span.IndexStart+j] = rendergeo.Index(span.Start) + k
 	}
-	for j := span.indexStart + len(i); j < span.indexEnd; j++ {
-		dstI[j] = rendergeo.Index(span.start)
+	for j := span.IndexStart + len(i); j < span.IndexEnd; j++ {
+		dstI[j] = rendergeo.Index(span.Start)
 	}
 }
 

@@ -74,7 +74,7 @@ func TestHeadlessVulkanPortableCPUFallback(t *testing.T) {
 				t.Fatal(st, err)
 			}
 			out := ownraster.New(w.Width, w.Height)
-			if err = w.cpuPresent.target.read(out); err != nil || !slices.Equal(out.Pixels, a.own.canvas.Surface.Pixels) {
+			if err = w.cpuPresent.target.read(out); err != nil || !slices.Equal(out.Pixels, a.own.Canvas().Surface.Pixels) {
 				t.Fatal("fallback pixels differ", err)
 			}
 		}()
@@ -119,7 +119,7 @@ func TestNativeVulkanStartupSameHostFallback(t *testing.T) {
 				t.Fatal(st, e)
 			}
 			out := ownraster.New(w.Width, w.Height)
-			if e = w.cpuPresent.target.read(out); e != nil || !slices.Equal(out.Pixels, a.own.canvas.Surface.Pixels) {
+			if e = w.cpuPresent.target.read(out); e != nil || !slices.Equal(out.Pixels, a.own.Canvas().Surface.Pixels) {
 				t.Fatal("CPU result differs", e)
 			}
 		}()

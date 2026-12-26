@@ -11,33 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
-	"image"
-	"math"
-	"slices"
 	"time"
 	"unsafe"
 
-	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/textmask"
 )
 
-type cpuMaskEntry struct {
-	mask  *ownraster.Mask
-	glyph bool
-	ppem  float64
-}
-type cpuMaskRef struct {
-	entry *cpuMaskEntry
-	src   ownraster.Rect
-}
+type cpuMaskEntry = rendergeo.MaskEntry
 type ownCPU struct {
-	static         *ownraster.DisplayList
-	staticNodes    []*Node
-	movingVertices []rendergeo.Vertex
-	canvas         *ownraster.RetainedCanvas
-	refs, lastRefs []cpuMaskRef
-	spans          []ownraster.PixelSpan
-	maskBytes      int
+	*rendergeo.CPUFrame
+	maskBytes int
 }
 
 const cpuMaskBudget = 24 << 20
@@ -53,11 +36,11 @@ func (a *AtlasRenderer) UseOwnCPU() error {
 	if a.w == nil || a.w.accelerated {
 		return fmt.Errorf("own CPU requires a software window")
 	}
-	canvas, e := ownraster.NewRetainedCanvas(a.w.Width, a.w.Height)
+	frame, e := rendergeo.NewCPUFrame(a.w.Width, a.w.Height)
 	if e != nil {
 		return e
 	}
-	a.own = &ownCPU{canvas: canvas}
+	a.own = &ownCPU{CPUFrame: frame}
 	return nil
 }
 
@@ -74,10 +57,10 @@ func (a *AtlasRenderer) storeCPUMask(k atlasKey, e atlasEntry, pixels *C.uint32_
 	if err != nil {
 		return e, err
 	}
-	e.cpu = &cpuMaskEntry{mask: mask, glyph: k.kind == "glyph", ppem: k.size}
+	e.cpu = &cpuMaskEntry{Mask: mask, Glyph: k.kind == "glyph", PPEM: k.size}
 	// The active and previous display lists hold immutable mask pointers.
 	// Dropping cache entries never invalidates either retained frame.
-	cost := e.cpu.mask.StorageBytes()
+	cost := e.cpu.Mask.StorageBytes()
 	if len(a.entries) >= cpuMaskEntries || o.maskBytes+cost > cpuMaskBudget {
 		clear(a.entries)
 		o.maskBytes = 0
@@ -94,152 +77,25 @@ func (a *AtlasRenderer) storeCPUMask(k atlasKey, e atlasEntry, pixels *C.uint32_
 	}
 	return e, nil
 }
-func (o *ownCPU) resize(w, h int) error {
-	canvas, e := ownraster.NewRetainedCanvas(w, h)
+func (a *AtlasRenderer) drawOwnMotion(poses []LayerPose, solids, text []vertexSpan, st *AtlasStats, start motionClock) error {
+	calls, e := a.own.DrawMotion(poses, solids, text, a.solid, a.solidIndices, a.textured, a.texturedIndices, func(p rendergeo.LayerPose) ([]rendergeo.Vertex, []rendergeo.Index, bool) {
+		if !a.rerasterShapePose(p) {
+			return nil, nil, false
+		}
+		v, i := a.coveragePose(p)
+		return v, i, true
+	})
 	if e != nil {
 		return e
 	}
-	o.canvas = canvas
-	o.invalidateStatic()
-	return nil
-}
-func (o *ownCPU) resetRefs() { clear(o.refs); o.refs = o.refs[:0] }
-func (o *ownCPU) register(base int, entry *cpuMaskEntry, src ownraster.Rect) {
-	i := base / 4
-	if len(o.refs) <= i {
-		o.refs = append(o.refs, make([]cpuMaskRef, i+1-len(o.refs))...)
-	}
-	o.refs[i] = cpuMaskRef{entry: entry, src: src}
-}
-func (o *ownCPU) sameRefs() bool { return slices.Equal(o.refs, o.lastRefs) }
-func (o *ownCPU) rememberRefs()  { clear(o.lastRefs); o.lastRefs = append(o.lastRefs[:0], o.refs...) }
-
-func ownChannel(c rendergeo.Channel) uint8 { return rendergeo.Byte(c) }
-func ownColor(v rendergeo.Vertex) uint32 {
-	return v.RGB()
-}
-func ownPoint(v rendergeo.Vertex) ownraster.Point {
-	return ownraster.Point{X: float64(v.Position.X), Y: float64(v.Position.Y)}
-}
-
-func (o *ownCPU) draw(texture bool, vertices []rendergeo.Vertex, indices []rendergeo.Index) error {
-	return o.drawRange(texture, vertices, indices, 0)
-}
-func (o *ownCPU) drawRange(texture bool, vertices []rendergeo.Vertex, indices []rendergeo.Index, offset int) error {
-	if len(indices)%6 != 0 {
-		return fmt.Errorf("own CPU expected quad geometry")
-	}
-	o.spans = o.spans[:0]
-	var group float32
-	flush := func() {
-		if len(o.spans) > 0 {
-			o.canvas.AddSpans(o.spans)
-			o.spans = o.spans[:0]
-		}
-	}
-	for i := 0; i < len(indices); i += 6 {
-		globalBase := int(indices[i])
-		base := globalBase - offset
-		if base < 0 || base+3 >= len(vertices) {
-			return fmt.Errorf("own CPU invalid quad index")
-		}
-		if int(indices[i+1]) != globalBase+1 || int(indices[i+2]) != globalBase+2 || indices[i+3] != indices[i] || int(indices[i+4]) != globalBase+2 || int(indices[i+5]) != globalBase+3 {
-			return fmt.Errorf("own CPU received non-quad geometry")
-		}
-		v0, v1, v3 := vertices[base], vertices[base+1], vertices[base+3]
-		color, alpha := ownColor(v0), ownChannel(v0.Color.A)
-		if alpha == 0 {
-			continue
-		}
-		if texture {
-			if globalBase/4 >= len(o.refs) || o.refs[globalBase/4].entry == nil {
-				return fmt.Errorf("own CPU missing retained mask")
-			}
-			ref := o.refs[globalBase/4]
-			if e := o.canvas.AddMask(ownraster.MaskPaint{Mask: ref.entry.mask, Src: ref.src, P0: ownPoint(v0), P1: ownPoint(v1), P3: ownPoint(v3), Color: color, Opacity: alpha, Glyph: ref.entry.glyph, PPEM: ref.entry.ppem}); e != nil {
-				return e
-			}
-			continue
-		}
-		// Quality shape rasterization produces axis-aligned, constant
-		// coverage quads. Moving shapes are re-integrated before this call.
-		x0, y0, x1, y1 := float64(v0.Position.X), float64(v0.Position.Y), float64(v1.Position.X), float64(v3.Position.Y)
-		if x0 != math.Trunc(x0) || y0 != math.Trunc(y0) || x1 != math.Trunc(x1) || y1 != math.Trunc(y1) || v1.Position.Y != v0.Position.Y || v3.Position.X != v0.Position.X {
-			return fmt.Errorf("own CPU received non-device-aligned coverage run")
-		}
-		if len(o.spans) > 0 && group != v0.TexCoord.X {
-			flush()
-		}
-		group = v0.TexCoord.X
-		o.spans = append(o.spans, ownraster.PixelSpan{Rect: image.Rect(int(x0), int(y0), int(x1), int(y1)), Color: color, Alpha: alpha})
-	}
-	flush()
-	return nil
-}
-func (o *ownCPU) invalidateStatic() {
-	o.static = nil
-	clear(o.staticNodes)
-	o.staticNodes = o.staticNodes[:0]
-}
-
-func (a *AtlasRenderer) drawOwnMotion(poses []LayerPose, solids, text []vertexSpan, st *AtlasStats, start motionClock) error {
-	o := a.own
-	o.canvas.Begin()
-	matches := o.static != nil && len(o.staticNodes) == len(poses)
-	if matches {
-		for i, p := range poses {
-			if o.staticNodes[i] != p.Node {
-				matches = false
-				break
-			}
-		}
-	}
-	if !matches {
-		o.invalidateStatic()
-		if e := o.draw(false, a.solid, staticIndices(a.solidIndices, solids)); e != nil {
-			return e
-		}
-		if e := o.draw(true, a.textured, staticIndices(a.texturedIndices, text)); e != nil {
-			return e
-		}
-		o.static = o.canvas.Freeze()
-		for _, p := range poses {
-			o.staticNodes = append(o.staticNodes, p.Node)
-		}
-		o.canvas.Begin()
-	}
-	o.canvas.AppendFrozen(o.static)
-	st.GeometryCalls = 2
-	for i, p := range poses {
-		r, t := solids[i], text[i]
-		if a.rerasterShapePose(p) {
-			v, indices := a.coveragePose(p)
-			if e := o.draw(false, v, indices); e != nil {
-				return e
-			}
-		} else if r.end > r.start {
-			o.movingVertices = append(o.movingVertices[:0], a.solid[r.start:r.end]...)
-			applyPose(o.movingVertices, vertexSpan{start: 0, end: len(o.movingVertices)}, p)
-			if e := o.drawRange(false, o.movingVertices, a.solidIndices[r.indexStart:r.indexEnd], r.start); e != nil {
-				return e
-			}
-		}
-		if t.end > t.start {
-			o.movingVertices = append(o.movingVertices[:0], a.textured[t.start:t.end]...)
-			applyPose(o.movingVertices, vertexSpan{start: 0, end: len(o.movingVertices)}, p)
-			if e := o.drawRange(true, o.movingVertices, a.texturedIndices[t.indexStart:t.indexEnd], t.start); e != nil {
-				return e
-			}
-		}
-		st.GeometryCalls += 2
-	}
+	st.GeometryCalls = calls
 	st.Prepare = start.elapsed()
-	return o.finish(a.w, st)
+	return a.own.finish(a.w, st)
 }
 
 func (o *ownCPU) finish(w *Window, st *AtlasStats) error {
 	start := time.Now()
-	result := o.canvas.Render()
+	result := o.Canvas().Render()
 	st.RasterEnd = time.Since(start)
 	st.TileReplay = st.RasterEnd
 	st.DirtyTiles = result.Tiles
@@ -248,7 +104,7 @@ func (o *ownCPU) finish(w *Window, st *AtlasStats) error {
 	}
 	start = time.Now()
 	if w.cpuPresent != nil {
-		pixels, err := w.cpuPresent.submit(o.canvas.Surface, result.Dirty)
+		pixels, err := w.cpuPresent.submit(o.Canvas().Surface, result.Dirty)
 		st.Present = time.Since(start)
 		st.DirtyPixels = pixels
 		st.PresentationBytes = 4 * pixels

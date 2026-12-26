@@ -50,7 +50,7 @@ func TestWaylandNativeCPUDesktop(t *testing.T) {
 			}
 			if !st.Deferred {
 				p := ownraster.New(w.Width, w.Height)
-				if err = w.cpuPresent.target.read(p); err != nil || !slices.Equal(p.Pixels, a.own.canvas.Surface.Pixels) {
+				if err = w.cpuPresent.target.read(p); err != nil || !slices.Equal(p.Pixels, a.own.Canvas().Surface.Pixels) {
 					t.Fatalf("committed buffer differs from raster: %v", err)
 				}
 				return st

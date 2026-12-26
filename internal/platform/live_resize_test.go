@@ -76,7 +76,7 @@ func TestLiveExposeSameThreadAndRetainedGlyphs(t *testing.T) {
 		if w.Width != size[0] || w.Height != size[1] || root.Bounds.W != float64(size[0]) || root.Bounds.H != float64(size[1]) {
 			t.Fatalf("stale drawable %dx%d / %+v", w.Width, w.Height, root.Bounds)
 		}
-		if a.own.canvas.Surface.W != w.Width || a.own.canvas.Surface.H != w.Height {
+		if a.own.Canvas().Surface.W != w.Width || a.own.Canvas().Surface.H != w.Height {
 			t.Fatal("stale retained raster")
 		}
 		if a.fontEpoch != epoch {

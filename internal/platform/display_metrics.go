@@ -5,6 +5,7 @@ package platform
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/platform/display"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/style"
 )
 
@@ -17,7 +18,7 @@ func NewDisplayMetrics(nativeW, nativeH, pixelW, pixelH int, scale float64) Disp
 	return display.NewMetrics(nativeW, nativeH, pixelW, pixelH, scale)
 }
 func validDisplayScale(v float64) bool { return display.ValidScale(v) }
-func scaleRect(r Rect, s float64) Rect { return Rect{X: r.X * s, Y: r.Y * s, W: r.W * s, H: r.H * s} }
+func scaleRect(r Rect, s float64) Rect { return rendergeo.ScaleRect(r, s) }
 
 // Metrics returns the committed drawable metrics; only the render thread
 // mutates them. Input and layout use these same metrics until a new frame.
@@ -92,59 +93,9 @@ func (w *Window) SetDisplayScaleFixture(scale float64) error {
 	return nil
 }
 
-func scaleStyle(s style.Style, f float64) style.Style {
-	s.W *= f
-	s.H *= f
-	s.Gap *= f
-	s.PX *= f
-	s.PY *= f
-	s.Radius *= f
-	s.Size *= f
-	s.BorderWidth *= f
-	s.RingWidth *= f
-	return s
-}
-
-type styleRestore struct {
-	n      *Node
-	st     style.Style
-	abs    *Rect
-	scroll float64
-}
-
-// Scale the render-local style/absolute geometry while laying out and
-// preparing physical glyphs and vertices. Restore authored styles even when
-// preparation fails. The node's physical Bounds remain the retained geometry.
+func scaleStyle(s style.Style, f float64) style.Style { return rendergeo.ScaleStyle(s, f) }
 func withScaledStyles(root *Node, scale float64) func() {
-	if scale == 1 {
-		return func() {}
-	}
-	var restore []styleRestore
-	var visit func(*Node)
-	visit = func(n *Node) {
-		restore = append(restore, styleRestore{n, n.Style, n.Absolute, n.ScrollY})
-		n.Style = scaleStyle(n.Style, scale)
-		n.ScrollY *= scale
-		n.MeasuredWidth *= scale
-		n.MeasuredHeight *= scale
-		if n.Absolute != nil {
-			b := scaleRect(*n.Absolute, scale)
-			n.Absolute = &b
-		}
-		for _, c := range n.Children {
-			visit(c)
-		}
-	}
-	visit(root)
-	return func() {
-		for _, r := range restore {
-			r.n.Style = r.st
-			r.n.Absolute = r.abs
-			r.n.ScrollY = r.scroll
-			r.n.MeasuredWidth /= scale
-			r.n.MeasuredHeight /= scale
-		}
-	}
+	return rendergeo.WithScaledStyles(root, scale)
 }
 func (a *AtlasRenderer) withScaledStyles(root *Node) func() {
 	return withScaledStyles(root, a.w.Metrics().Scale)

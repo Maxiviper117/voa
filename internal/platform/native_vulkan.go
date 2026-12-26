@@ -136,10 +136,10 @@ func (a *AtlasRenderer) drawVulkanMotion(poses []LayerPose, spans, textSpans []v
 		}
 		for i, p := range poses {
 			r, t := spans[i], textSpans[i]
-			if e := appendStable(false, a.solid, a.solidIndices[r.indexStart:r.indexEnd]); e != nil {
+			if e := appendStable(false, a.solid, a.solidIndices[r.IndexStart:r.IndexEnd]); e != nil {
 				return e
 			}
-			if e := appendStable(true, a.textured, a.texturedIndices[t.indexStart:t.indexEnd]); e != nil {
+			if e := appendStable(true, a.textured, a.texturedIndices[t.IndexStart:t.IndexEnd]); e != nil {
 				return e
 			}
 			g.layers = append(g.layers, p.Node)

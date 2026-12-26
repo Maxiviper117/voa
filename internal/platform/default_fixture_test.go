@@ -35,14 +35,14 @@ func TestExplicitCPUFixture(t *testing.T) {
 	if st, err := a.Frame(root, true, ""); err != nil || st.PresentationBytes != 160*100*4 {
 		t.Fatalf("initial frame: %+v %v", st, err)
 	}
-	if !slices.Equal(target.frame.Pixels, a.own.canvas.Surface.Pixels) {
+	if !slices.Equal(target.frame.Pixels, a.own.Canvas().Surface.Pixels) {
 		t.Fatal("fixture differs from raster")
 	}
 	ResizeFixture(w, 220, 130)
 	if st, err := a.Frame(root, true, ""); err != nil || st.PresentationBytes != 220*130*4 {
 		t.Fatalf("resized frame: %+v %v", st, err)
 	}
-	if !slices.Equal(target.frame.Pixels, a.own.canvas.Surface.Pixels) {
+	if !slices.Equal(target.frame.Pixels, a.own.Canvas().Surface.Pixels) {
 		t.Fatal("resized fixture differs from raster")
 	}
 	if st, err := a.Frame(root, false, ""); err != nil || st.PresentationBytes != 0 {

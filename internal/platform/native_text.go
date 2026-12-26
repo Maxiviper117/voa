@@ -120,6 +120,7 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/platform/textmask"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/style"
 	"image"
 	"math"
@@ -403,11 +404,7 @@ func (a *AtlasRenderer) glyphCaretX(k fontKey, text string, r glyphRun, caret in
 
 // Use four horizontal raster phases instead of independently rounding glyphs
 // or resampling integer masks. Baselines remain pixel-aligned vertically.
-func textPixelClip(b Rect) image.Rectangle {
-	// Exact pixel-center ownership: prevent fractional clip edges from
-	// modifying the sampling coordinates of an already phase-rasterized glyph.
-	return image.Rect(int(math.Ceil(b.X-.5)), int(math.Ceil(b.Y-.5)), int(math.Ceil(b.X+b.W-.5)), int(math.Ceil(b.Y+b.H-.5)))
-}
+func textPixelClip(b Rect) image.Rectangle { return rendergeo.TextPixelClip(b) }
 
 func glyphPosition(k fontKey, g glyphItem, x, baseline float64) (atlasKey, int, int) {
 	ix, iy, phase := textmask.Placement(x+g.x, baseline+g.y, k.mono)

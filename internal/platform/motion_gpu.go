@@ -107,8 +107,8 @@ func (a *AtlasRenderer) uploadMotion(poses []LayerPose, solids, text []vertexSpa
 	for i, p := range poses {
 		g.nodes = append(g.nodes, p.Node)
 		r, t := solids[i], text[i]
-		add(i, a.solid, a.solidIndices[r.indexStart:r.indexEnd], 0)
-		add(i, a.textured, a.texturedIndices[t.indexStart:t.indexEnd], 1)
+		add(i, a.solid, a.solidIndices[r.IndexStart:r.IndexEnd], 0)
+		add(i, a.textured, a.texturedIndices[t.IndexStart:t.IndexEnd], 1)
 	}
 	bytes := uint64(len(vertices)) * uint64(goVertexSize)
 	if bytes > math.MaxUint32 {

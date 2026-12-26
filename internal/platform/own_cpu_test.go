@@ -39,7 +39,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 	if first.UploadBytes != 0 || first.CPUAtlasBytes <= 0 || first.NewGlyphs == 0 || first.NewIcons == 0 || first.PresentationBytes != 400*300*4 {
 		t.Fatalf("unexpected first frame: %+v", first)
 	}
-	original := append([]uint32(nil), a.own.canvas.Surface.Pixels...)
+	original := append([]uint32(nil), a.own.Canvas().Surface.Pixels...)
 	iconLight := 0
 	for y := 24; y < 44; y++ {
 		for x := 24; x < 44; x++ {
@@ -62,7 +62,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if slices.Equal(original, a.own.canvas.Surface.Pixels) || st.PresentationBytes == 0 || st.PresentationBytes >= 400*300*4 || st.UploadBytes != 0 {
+	if slices.Equal(original, a.own.Canvas().Surface.Pixels) || st.PresentationBytes == 0 || st.PresentationBytes >= 400*300*4 || st.UploadBytes != 0 {
 		t.Fatalf("text edit failed or repainted entire frame: %+v", st)
 	}
 	if e = a.ValidateAtlas(); e != nil {
@@ -76,7 +76,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Eviction while a prepared scene is retained must not invalidate masks.
-	oldRefs := append([]cpuMaskRef(nil), a.own.refs...)
+	oldRefs := a.own.References()
 	a.own.maskBytes = cpuMaskBudget
 	run, e := a.shape(fontKey{size: 23}, "Ω")
 	if e != nil || len(run.glyphs) == 0 {
@@ -86,7 +86,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 	if _, e = a.get(key); e != nil {
 		t.Fatal(e)
 	}
-	if !slices.Equal(oldRefs, a.own.refs) {
+	if !slices.Equal(oldRefs, a.own.References()) {
 		t.Fatal("cache eviction mutated prepared mask references")
 	}
 	p.X++
@@ -102,7 +102,7 @@ func TestProductionOwnCPUCompleteScene(t *testing.T) {
 	if _, e = a.Frame(frame, true, filepath.Join(dir, "resized.png")); e != nil {
 		t.Fatal(e)
 	}
-	if a.own.canvas.Surface.W != 420 || a.own.canvas.Surface.H != 320 {
+	if a.own.Canvas().Surface.W != 420 || a.own.Canvas().Surface.H != 320 {
 		t.Fatal("own framebuffer size did not follow resize")
 	}
 }
