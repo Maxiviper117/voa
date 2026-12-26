@@ -45,6 +45,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private static native EditorSnapshot imeState(long session);
     private static native boolean imeEdit(long session, long token, int operation, String text, int a, int b);
     private static native void focusLost(long session);
+    private static native boolean hardwareKey(long session,long epoch,long token,int code,int unicode,boolean shift,boolean ctrl,boolean repeat);
     private static native boolean clipboardAction(long session,long token,int key);
     private static native ClipboardJob takeClipboard(long session);
     private static native boolean completeClipboard(long session,long id,boolean success,String text);
@@ -85,15 +86,12 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private boolean clipboardKey(long token,int key) {
         return !closing&&session!=0&&clipboardAction(session,token,key);
     }
-    private int shortcut(KeyEvent event) {
-        if(!event.isCtrlPressed()||event.getRepeatCount()!=0)return 0;
-        switch(event.getKeyCode()){
-            case KeyEvent.KEYCODE_A:return 'a';
-            case KeyEvent.KEYCODE_C:return 'c';
-            case KeyEvent.KEYCODE_X:return 'x';
-            case KeyEvent.KEYCODE_V:return 'v';
-            default:return 0;
-        }
+    private boolean dispatchNativeKey(long token,KeyEvent event) {
+        if(closing||session==0||!surfaceLive||event.getAction()!=KeyEvent.ACTION_DOWN)return false;
+        // Text already delivered through InputConnection.commitText does not
+        // enter here. Only actual framework KeyDown/sendKeyEvent callbacks do.
+        return hardwareKey(session,epoch,token,event.getKeyCode(),event.getUnicodeChar(),
+            event.isShiftPressed(),event.isCtrlPressed()&&!event.isAltPressed(),event.getRepeatCount()!=0);
     }
 
     // A detached synchronous shadow from Go; never an independent Java editor.
@@ -158,8 +156,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             return s!=null && s.active && s.full;
         }
         @Override public boolean onKeyDown(int keyCode,KeyEvent event){
-            int key=shortcut(event);EditorSnapshot s=currentIME();
-            if(key!=0&&s!=null&&s.active&&s.full&&clipboardKey(s.token,key))return true;
+            if(dispatchNativeKey(0,event))return true;
             return super.onKeyDown(keyCode,event);
         }
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
@@ -248,8 +245,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             return true;
         }
         @Override public boolean sendKeyEvent(KeyEvent event) {
-            int key=shortcut(event);
-            return event.getAction()==KeyEvent.ACTION_DOWN&&key!=0&&snapshot()!=null&&clipboardKey(token,key);
+            return snapshot()!=null&&dispatchNativeKey(token,event);
         }
         @Override public boolean performContextMenuAction(int id) {
             if(snapshot()==null)return false;

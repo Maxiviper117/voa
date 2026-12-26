@@ -291,9 +291,25 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		t.Fatal("native paste")
 	}
 	modelWhen(func(m androiddemo.Model) bool { return m.Name == "Português😀" })
+	// Physical keys use existing UI controls, not an independent editor.
+	// End, shift-left selects the supplementary scalar, then space and
+	// repeated layout-translated characters replace it exactly once each.
+	for _, k := range []struct {
+		code          int
+		char          rune
+		shift, repeat bool
+	}{
+		{123, 0, false, false}, {21, 0, true, false}, {62, ' ', false, false}, {33, 'é', false, false}, {33, 'é', false, true},
+	} {
+		if !h.HardwareKey(1, 0, k.code, k.char, k.shift, false, k.repeat) {
+			t.Fatal("hardware key rejected", k)
+		}
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Name == "Português éé" })
+	t.Log("actual actor physical keyboard navigation, selection and Unicode repeat committed")
 	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)

@@ -32,7 +32,7 @@ type IMEState struct {
 
 type imeLane struct {
 	owner                                  imeowner.Owner
-	token                                  uint64
+	token, generation                      uint64
 	depth                                  int
 	active                                 bool
 	queued                                 *scene.ControlInput
@@ -74,6 +74,12 @@ func (h *Host) SetIMEFocus(f scene.IMEFocus) bool {
 		h.ime.dispatchedGeneration, h.ime.dispatchedSerial = 0, 0
 	}
 	h.ime.active = h.ime.owner.Active()
+	if receipt != imeowner.Ignored {
+		h.ime.generation = f.Generation
+		if !h.ime.active {
+			h.ime.generation = 0
+		}
+	}
 	// A generation can be offered without a disclosed document. Active
 	// does not imply that range-based queries or edits are permitted.
 	notify := h.ime.notify
@@ -198,7 +204,7 @@ func (h *Host) NativeFocusLost() {
 	}
 	h.retireClipboardLocked()
 	h.retireIMELocked()
-	h.cancelTouchesLocked()
+	h.cancelInputLocked()
 	h.focusLost = true
 	h.focusRetired = true
 	h.wake.Notify()

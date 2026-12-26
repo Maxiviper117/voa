@@ -31,6 +31,10 @@ func (h *Host) ObserveClipboard(notify func()) {
 func (h *Host) ClipboardAction(token uint64, key int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.clipboardActionLocked(token, key)
+}
+
+func (h *Host) clipboardActionLocked(token uint64, key int) bool {
 	if h.closed || !h.available || !h.ime.active || h.ime.token != token ||
 		(key != 'c' && key != 'x' && key != 'v' && key != 'a') || h.clip.intent != nil || h.clip.request != nil || h.clip.result != nil {
 		return false

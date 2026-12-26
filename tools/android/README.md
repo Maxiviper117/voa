@@ -123,3 +123,15 @@ the write succeeds. Paste accepts actual text only, not URI coercion. Verify
 failed/late writes cannot alter another editor. Private/cropped editor
 connections, extracted-text monitoring, other hardware keys, drop, SVG and
 color glyphs remain unsupported.
+
+The interactive app probe admits Android hardware KeyEvent down callbacks via
+the shared actor FIFO. Tab/Shift-Tab, arrows, enter, backspace/delete, home/end,
+escape, control shortcuts, layout-translated Unicode scalars and repeated
+key-downs reach the same Voa controls as desktop. Space is resolved against
+presented actor focus at delivery; it either activates a control or inserts
+text, never both. IME-synthesized keys must match their InputConnection at
+admission and cannot cross the editor generation at dequeue. Native text
+delivered with commitText is not reinjected as a key. Dead-key marker values
+are rejected rather than inserted as Unicode; native hardware dead-key
+composition, non-keyboard controller events and physical-device validation
+remain separate.

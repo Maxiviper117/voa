@@ -13,7 +13,7 @@ python artifacts/agnesse/slim.py
 | --- |
 | tools/acceptance |
 
-| decision:voa_fixture.AndroidAppTouch | | | | | | | | | | |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fixture | switch? | slider? | reset volume? | count? | pixels? | ime commit? | ime pixels? | failed cut? | confirmed cut? | unicode paste? |
-| native | 1 | 1 | 40 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| decision:voa_fixture.AndroidAppTouch | | | | | | | | | | | |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fixture | switch? | slider? | reset volume? | count? | pixels? | ime commit? | ime pixels? | failed cut? | confirmed cut? | unicode paste? | physical keys? |
+| native | 1 | 1 | 40 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
