@@ -45,6 +45,8 @@ type Control struct {
 	dragCancel   func()
 	beforeAction func(*behavior.ChangeDetails)
 	revision     uint64
+	rangeSet     func(int)
+	rangeValue   func() int
 }
 
 // Semantics returns the current accessibility state of the control.

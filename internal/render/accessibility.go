@@ -46,7 +46,7 @@ func (r *Renderer) presentedAccessibility(metrics display.Metrics) scene.Accessi
 		if rect.W <= 0 || rect.H <= 0 {
 			continue
 		}
-		frame.Nodes = append(frame.Nodes, scene.AccessibleNode{AccessibleSwitch: b.Accessible, Bounds: rect})
+		frame.Nodes = append(frame.Nodes, scene.AccessibleNode{AccessibleControl: b.Accessible, Bounds: rect})
 	}
 	return frame
 }

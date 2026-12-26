@@ -12,9 +12,9 @@ import (
 
 const maxAccessibleNodes = 128
 
-// VirtualSwitch describes one Android virtual node. Virtual IDs are distinct
+// VirtualControl describes one Android virtual node. Virtual IDs are distinct
 // from actor IDs, never reused even after native surface/focus retirement.
-type VirtualSwitch struct {
+type VirtualControl struct {
 	ID   int32
 	Node scene.AccessibleNode
 }
@@ -23,7 +23,7 @@ type VirtualSwitch struct {
 type AccessibilityState struct {
 	Epoch, Revision uint64
 	Width, Height   int
-	Nodes           []VirtualSwitch
+	Nodes           []VirtualControl
 }
 
 type accessibilityLane struct {
@@ -81,7 +81,7 @@ func (h *Host) SetAccessibility(f scene.AccessibilityFrame) {
 	seen := map[uint64]bool{}
 	for _, n := range f.Nodes {
 		b := n.Bounds
-		if len(next.Nodes) >= maxAccessibleNodes || n.ID == 0 || seen[n.ID] || n.Name == "" || len(n.Name) > 1024 || !utf8.ValidString(n.Name) || !(b.X >= 0 && b.Y >= 0 && b.W > 0 && b.H > 0 && b.X+b.W <= float64(next.Width)+.000001 && b.Y+b.H <= float64(next.Height)+.000001) {
+		if len(next.Nodes) >= maxAccessibleNodes || !n.Valid() || n.ID == 0 || seen[n.ID] || n.Name == "" || len(n.Name) > 1024 || !utf8.ValidString(n.Name) || !(b.X >= 0 && b.Y >= 0 && b.W > 0 && b.H > 0 && b.X+b.W <= float64(next.Width)+.000001 && b.Y+b.H <= float64(next.Height)+.000001) {
 			continue
 		}
 		seen[n.ID] = true
@@ -93,7 +93,7 @@ func (h *Host) SetAccessibility(f scene.AccessibilityFrame) {
 			a.nextID++
 			id = a.nextID
 		}
-		next.Nodes = append(next.Nodes, VirtualSwitch{ID: id, Node: n})
+		next.Nodes = append(next.Nodes, VirtualControl{ID: id, Node: n})
 	}
 	a.state = next
 	a.acceptedPost = a.post
@@ -128,6 +128,11 @@ func (h *Host) AccessibilitySnapshot() AccessibilityState {
 // AccessibilityClick accepts one action on the offered virtual identity and
 // exact epoch/revision. It is ordered with pointer, key, IME and clipboard.
 func (h *Host) AccessibilityClick(epoch, revision uint64, virtual int32) bool {
+	return h.AccessibilityAction(epoch, revision, virtual, scene.AccessibleClick, 0)
+}
+
+// AccessibilityAction admits a role-compatible semantic intent on the exact frame.
+func (h *Host) AccessibilityAction(epoch, revision uint64, virtual int32, action scene.AccessibleAction, progress float64) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	a := &h.access
@@ -135,13 +140,13 @@ func (h *Host) AccessibilityClick(epoch, revision uint64, virtual int32) bool {
 		return false
 	}
 	for _, n := range a.state.Nodes {
-		if n.ID != virtual || n.Node.Disabled {
+		if n.ID != virtual || !n.Node.Accepts(action, progress) {
 			continue
 		}
 		a.nextAction++
 		a.pending = a.nextAction
 		h.order++
-		e := scene.ControlInput{Kind: scene.AccessibilityClickKind, AccessibilityID: n.Node.ID, AccessibilityRevision: revision, AccessibilitySerial: a.pending, At: time.Now()}
+		e := scene.ControlInput{Kind: scene.AccessibilityClickKind, AccessibilityID: n.Node.ID, AccessibilityRevision: revision, AccessibilitySerial: a.pending, AccessibilityAction: action, AccessibilityProgress: progress, At: time.Now()}
 		h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedInput{epoch: epoch, order: h.order, input: e}
 		h.queueCount++
 		h.wake.Notify()
@@ -161,7 +166,7 @@ func (h *Host) accessibilityCurrentLocked(e scene.ControlInput) bool {
 		return false
 	}
 	for _, n := range a.state.Nodes {
-		if n.Node.ID == e.AccessibilityID && !n.Node.Disabled {
+		if n.Node.ID == e.AccessibilityID && n.Node.Accepts(e.AccessibilityAction, e.AccessibilityProgress) {
 			return true
 		}
 	}
@@ -203,7 +208,7 @@ func (h *Host) AccessibilityWire() []byte {
 		if n.Disabled {
 			flags |= 2
 		}
-		for _, x := range []uint32{uint32(v.ID), uint32(math.Floor(r.X)), uint32(math.Floor(r.Y)), uint32(min(s.Width, int(math.Ceil(r.X+r.W)))), uint32(min(s.Height, int(math.Ceil(r.Y+r.H)))), flags, uint32(len(n.Name))} {
+		for _, x := range []uint32{uint32(v.ID), uint32(math.Floor(r.X)), uint32(math.Floor(r.Y)), uint32(min(s.Width, int(math.Ceil(r.X+r.W)))), uint32(min(s.Height, int(math.Ceil(r.Y+r.H)))), flags, uint32(n.Role), uint32(n.Progress), uint32(len(n.Name))} {
 			b = binary.LittleEndian.AppendUint32(b, x)
 		}
 		b = append(b, n.Name...)

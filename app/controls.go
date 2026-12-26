@@ -64,16 +64,17 @@ func (c *Controls[M, Msg]) view(v *View[Msg], m M) *ui.Node {
 	// IDs are actor-owned and never reused. A removed control loses its
 	// identity even if an equivalent control subsequently appears.
 	active := make(map[*ui.Control]uint64)
-	for _, control := range c.focus.AccessibilitySwitches() {
+	for _, control := range c.focus.AccessibilityControls() {
 		id := c.accessibility[control]
 		if id == 0 {
 			c.nextAccessible++
 			id = c.nextAccessible
 		}
 		active[control] = id
-		semantic := control.Semantics()
+		semantic, _ := control.AccessibilityProjection()
 		binding := v.bindings[control.Root]
-		binding.Accessible = scene.AccessibleSwitch{ID: id, Name: semantic.Name, Checked: semantic.Checked, Disabled: semantic.Disabled}
+		semantic.ID = id
+		binding.Accessible = semantic
 		v.bindings[control.Root] = binding
 	}
 	c.accessibility = active

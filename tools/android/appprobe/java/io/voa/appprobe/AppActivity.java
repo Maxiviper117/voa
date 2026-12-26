@@ -62,7 +62,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private static native ClipboardJob takeClipboard(long session);
     private static native boolean completeClipboard(long session,long id,boolean success,String text);
     private static native byte[] accessibilityState(long session);
-    private static native boolean accessibilityClick(long session,long epoch,long revision,int id);
+    private static native boolean accessibilityAction(long session,long epoch,long revision,int id,int action,float progress);
     private static native void accessibilityFocusGained(long session);
 
     static final class ClipboardJob {
@@ -167,16 +167,17 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
 
     // Android owns only virtual accessibility focus/hover. The checked
     // state, names, geometry and identities are snapshots from the Go actor.
-    private static final class AccessibleSwitch {
-        final int id,flags; final Rect pixels; final String name;
-        AccessibleSwitch(int id,Rect pixels,int flags,String name){this.id=id;this.pixels=pixels;this.flags=flags;this.name=name;}
+    private static final class AccessibleControl {
+        final int id,flags,role,progress; final Rect pixels; final String name;
+        AccessibleControl(int id,Rect pixels,int flags,int role,int progress,String name){this.id=id;this.pixels=pixels;this.flags=flags;this.role=role;this.progress=progress;this.name=name;}
+        String className(){return role==0?"android.widget.Switch":role==1?"android.widget.Button":"android.widget.SeekBar";}
         boolean checked(){return (flags&1)!=0;}
         boolean enabled(){return (flags&2)==0;}
     }
     private static final class AccessibleFrame {
         long epoch,revision; int width,height;
-        final List<AccessibleSwitch> nodes=new ArrayList<>();
-        AccessibleSwitch find(int id){for(AccessibleSwitch n:nodes)if(n.id==id)return n;return null;}
+        final List<AccessibleControl> nodes=new ArrayList<>();
+        AccessibleControl find(int id){for(AccessibleControl n:nodes)if(n.id==id)return n;return null;}
     }
     private AccessibleFrame currentAccessibility(){
         AccessibleFrame out=new AccessibleFrame();
@@ -189,10 +190,10 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             int count=b.getInt();
             if(out.epoch!=epoch||out.revision<=0||out.width<=0||out.height<=0||count<0||count>128)return new AccessibleFrame();
             for(int i=0;i<count;i++){
-                int id=b.getInt(),l=b.getInt(),t=b.getInt(),r=b.getInt(),bottom=b.getInt(),flags=b.getInt(),n=b.getInt();
-                if(id<=0||l<0||t<0||r<=l||bottom<=t||r>out.width||bottom>out.height||(flags&~3)!=0||n<=0||n>1024||n>b.remaining()||out.find(id)!=null)return new AccessibleFrame();
+                int id=b.getInt(),l=b.getInt(),t=b.getInt(),r=b.getInt(),bottom=b.getInt(),flags=b.getInt(),role=b.getInt(),progress=b.getInt(),n=b.getInt();
+                if(id<=0||l<0||t<0||r<=l||bottom<=t||r>out.width||bottom>out.height||(flags&~3)!=0||role<0||role>2||(role!=0&&(flags&1)!=0)||(role!=2&&progress!=0)||progress<0||progress>100||n<=0||n>1024||n>b.remaining()||out.find(id)!=null)return new AccessibleFrame();
                 byte[] name=new byte[n];b.get(name);
-                out.nodes.add(new AccessibleSwitch(id,new Rect(l,t,r,bottom),flags,new String(name,StandardCharsets.UTF_8)));
+                out.nodes.add(new AccessibleControl(id,new Rect(l,t,r,bottom),flags,role,progress,new String(name,StandardCharsets.UTF_8)));
             }
             if(b.hasRemaining())return new AccessibleFrame();
             return out;
@@ -205,12 +206,12 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(editorView!=null&&!closing)editorView.access.refresh();
         });
     }
-    private final class SwitchProvider extends AccessibilityNodeProvider {
+    private final class ControlProvider extends AccessibilityNodeProvider {
         final EditorSurface view;
         int focused=-1,hovered=-1;
         AccessibleFrame last=new AccessibleFrame();
-        SwitchProvider(EditorSurface view){this.view=view;}
-        Rect local(AccessibleFrame f,AccessibleSwitch n){
+        ControlProvider(EditorSurface view){this.view=view;}
+        Rect local(AccessibleFrame f,AccessibleControl n){
             if(f.width<=0||f.height<=0)return new Rect();
             return new Rect((int)Math.floor(n.pixels.left*(double)view.getWidth()/f.width),
                 (int)Math.floor(n.pixels.top*(double)view.getHeight()/f.height),
@@ -226,21 +227,29 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(id==View.NO_ID){
                 AccessibilityNodeInfo info=AccessibilityNodeInfo.obtain(view);
                 view.onInitializeAccessibilityNodeInfo(info);
-                for(AccessibleSwitch n:f.nodes)if(visible(local(f,n)))info.addChild(view,n.id);
+                for(AccessibleControl n:f.nodes)if(visible(local(f,n)))info.addChild(view,n.id);
                 return info;
             }
-            AccessibleSwitch n=f.find(id);if(n==null)return null;
+            AccessibleControl n=f.find(id);if(n==null)return null;
             Rect bounds=local(f,n);boolean shown=visible(bounds);
             if(!shown)return null;
             AccessibilityNodeInfo info=AccessibilityNodeInfo.obtain();
             info.setSource(view,id);info.setParent(view);info.setPackageName(getPackageName());
-            info.setClassName("android.widget.Switch");info.setText(n.name);
-            info.setEnabled(n.enabled());info.setCheckable(true);info.setChecked(n.checked());
-            info.setClickable(n.enabled());info.setFocusable(true);
+            info.setClassName(n.className());info.setText(n.name);
+            info.setEnabled(n.enabled());info.setCheckable(n.role==0);info.setChecked(n.role==0&&n.checked());
+            if(n.role==2)info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,0,100,n.progress));
+            info.setClickable(n.enabled()&&n.role!=2);info.setScrollable(n.enabled()&&n.role==2);info.setFocusable(true);
             // Accessibility focus is separate from text/keyboard focus.
             info.setAccessibilityFocused(focused==id);
             info.addAction(focused==id?AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS:AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
-            if(n.enabled())info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if(n.enabled()){
+                if(n.role!=2)info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                else {
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+                    if(n.progress<100)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                    if(n.progress>0)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                }
+            }
             info.setBoundsInParent(bounds);
             int[] xy=new int[2];view.getLocationOnScreen(xy);bounds.offset(xy[0],xy[1]);
             info.setBoundsInScreen(bounds);info.setVisibleToUser(true);
@@ -251,7 +260,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(text==null||text.isEmpty())return result;
             AccessibleFrame f=currentAccessibility();
             String query=text.toLowerCase(Locale.ROOT);
-            for(AccessibleSwitch n:f.nodes){
+            for(AccessibleControl n:f.nodes){
                 if((id==View.NO_ID||id==n.id)&&n.name.toLowerCase(Locale.ROOT).contains(query)){
                     AccessibilityNodeInfo info=createAccessibilityNodeInfo(n.id);
                     if(info!=null)result.add(info);
@@ -262,18 +271,18 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         @Override public AccessibilityNodeInfo findFocus(int focus){
             return focus==AccessibilityNodeInfo.FOCUS_ACCESSIBILITY&&focused>0?createAccessibilityNodeInfo(focused):null;
         }
-        void event(int type,int id,AccessibleSwitch n){
+        void event(int type,int id,AccessibleControl n){
             AccessibilityManager manager=getSystemService(AccessibilityManager.class);
             if(manager==null||!manager.isEnabled()||view.getParent()==null)return;
             AccessibilityEvent e=AccessibilityEvent.obtain(type);
             e.setSource(view,id);e.setPackageName(getPackageName());
-            e.setClassName(n==null?"android.view.SurfaceView":"android.widget.Switch");
+            e.setClassName(n==null?"android.view.SurfaceView":n.className());
             if(n!=null){e.getText().add(n.name);e.setChecked(n.checked());e.setEnabled(n.enabled());}
             if(type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)e.setContentChangeTypes(n==null?AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE:AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION);
             view.getParent().requestSendAccessibilityEvent(view,e);
         }
         @Override public boolean performAction(int id,int action,Bundle arguments){
-            AccessibleFrame f=currentAccessibility();AccessibleSwitch n=f.find(id);
+            AccessibleFrame f=currentAccessibility();AccessibleControl n=f.find(id);
             if(n==null||!visible(local(f,n)))return false;
             if(action==AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS){
                 if(focused==id)return false;
@@ -284,7 +293,18 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
                 focused=-1;event(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED,id,n);return true;
             }
             // Return accepted intent only. Never update the Java checked state.
-            if(action==AccessibilityNodeInfo.ACTION_CLICK&&n.enabled())return accessibilityClick(session,f.epoch,f.revision,id);
+            if(!n.enabled())return false;
+            if(action==AccessibilityNodeInfo.ACTION_CLICK&&n.role!=2)return accessibilityAction(session,f.epoch,f.revision,id,0,0);
+            if(n.role==2){
+                if(action==AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId()){
+                    if(arguments==null||!arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE))return false;
+                    float progress=arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE,Float.NaN);
+                    if(!Float.isFinite(progress)||progress<0||progress>100)return false;
+                    return accessibilityAction(session,f.epoch,f.revision,id,1,progress);
+                }
+                if(action==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD&&n.progress<100)return accessibilityAction(session,f.epoch,f.revision,id,2,0);
+                if(action==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD&&n.progress>0)return accessibilityAction(session,f.epoch,f.revision,id,3,0);
+            }
             return false;
         }
         boolean hover(MotionEvent e){
@@ -292,7 +312,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(manager==null||!manager.isTouchExplorationEnabled())return false;
             AccessibleFrame f=currentAccessibility();int id=-1;
             if(e.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT){
-                for(AccessibleSwitch n:f.nodes){Rect r=local(f,n);if(visible(r)&&r.contains((int)e.getX(),(int)e.getY())){id=n.id;break;}}
+                for(AccessibleControl n:f.nodes){Rect r=local(f,n);if(visible(r)&&r.contains((int)e.getX(),(int)e.getY())){id=n.id;break;}}
             }
             if(id!=hovered){
                 if(hovered>0)event(AccessibilityEvent.TYPE_VIEW_HOVER_EXIT,hovered,f.find(hovered));
@@ -309,10 +329,10 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(focused>0&&f.find(focused)==null){event(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED,focused,last.find(focused));focused=-1;}
             if(hovered>0&&f.find(hovered)==null){event(AccessibilityEvent.TYPE_VIEW_HOVER_EXIT,hovered,last.find(hovered));hovered=-1;}
             boolean changed=f.epoch!=last.epoch||f.nodes.size()!=last.nodes.size();
-            for(AccessibleSwitch n:f.nodes){
-                AccessibleSwitch prior=last.find(n.id);
-                if(prior==null||prior.flags!=n.flags||!prior.pixels.equals(n.pixels)||!prior.name.equals(n.name))changed=true;
-                if(prior!=null&&prior.checked()!=n.checked())event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,n.id,n);
+            for(AccessibleControl n:f.nodes){
+                AccessibleControl prior=last.find(n.id);
+                if(prior==null||prior.flags!=n.flags||prior.role!=n.role||prior.progress!=n.progress||!prior.pixels.equals(n.pixels)||!prior.name.equals(n.name))changed=true;
+                if(prior!=null&&(prior.checked()!=n.checked()||prior.progress!=n.progress))event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,n.id,n);
             }
             last=f;
             if(changed)event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,View.NO_ID,null);
@@ -320,7 +340,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     }
 
     private final class EditorSurface extends SurfaceView {
-        final SwitchProvider access=new SwitchProvider(this);
+        final ControlProvider access=new ControlProvider(this);
         @Override public AccessibilityNodeProvider getAccessibilityNodeProvider(){return access;}
         @Override public boolean dispatchHoverEvent(MotionEvent e){return access.hover(e)||super.dispatchHoverEvent(e);}
 

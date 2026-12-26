@@ -13,7 +13,7 @@ python artifacts/agnesse/slim.py
 | --- |
 | tools/acceptance |
 
-| decision:voa_fixture.AndroidAccessibilityApp | | | | | | | | | | |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fixture | discoverable? | actor? | checked? | pixels? | stable i d? | private? | stale? | resize? | scale? | new action? |
-| native | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| decision:voa_fixture.AndroidAccessibilityApp | | | | | | | | | | | | | | | | |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fixture | discoverable? | actor? | checked? | pixels? | stable i d? | private? | stale? | resize? | scale? | new action? | roles? | range? | increment? | decrement? | reset action? | invalid? |
+| native | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |

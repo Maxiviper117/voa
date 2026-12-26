@@ -6,6 +6,8 @@ import (
 	"math"
 )
 
+const sliderKeyboardStep = 5
+
 // Slider binds an integer signal to a labeled slider with pointer and keyboard input.
 func Slider(s *Scope, label string, value *Signal[int], opts ControlOptions) *Control {
 	fill, empty := Box(""), Box("")
@@ -22,6 +24,8 @@ func Slider(s *Scope, label string, value *Signal[int], opts ControlOptions) *Co
 	c.dragStart = func() { original = value.Peek() }
 	c.dragCancel = func() { value.Set(original) }
 	set := func(v int) { value.Set(max(0, min(100, v))) }
+	c.rangeSet = set
+	c.rangeValue = func() int { return max(0, min(100, value.Peek())) }
 	c.activate = func(x, y float64) {
 		b := track.Bounds
 		tw := thumb.Bounds.W
@@ -31,9 +35,9 @@ func Slider(s *Scope, label string, value *Signal[int], opts ControlOptions) *Co
 	c.key = func(e ControlInput) bool {
 		switch e.Key {
 		case 1073741904, 1073741905:
-			set(value.Peek() - 5)
+			set(value.Peek() - sliderKeyboardStep)
 		case 1073741903, 1073741906:
-			set(value.Peek() + 5)
+			set(value.Peek() + sliderKeyboardStep)
 		case 1073741898:
 			set(0)
 		case 1073741901:

@@ -31,6 +31,7 @@ import (
 	"github.com/Maxiviper117/voa/internal/platform/androidfont"
 	"github.com/Maxiviper117/voa/internal/platform/androidhost"
 	"github.com/Maxiviper117/voa/internal/platform/androidsurface"
+	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 func log(s string) { p := C.CString(s); defer C.free(unsafe.Pointer(p)); C.voa_app_log(p) }
@@ -241,9 +242,12 @@ func voaAppAccessibilityState(handle, env C.uintptr_t) C.uintptr_t {
 	return C.voa_app_accessibility_bytes(env, (*C.uint8_t)(unsafe.Pointer(&bytes[0])), C.int(len(bytes)))
 }
 
-//export voaAppAccessibilityClick
-func voaAppAccessibilityClick(handle C.uintptr_t, epoch, revision C.uint64_t, id C.int) C.int {
-	return ok(host(handle).AccessibilityClick(uint64(epoch), uint64(revision), int32(id)))
+//export voaAppAccessibilityAction
+func voaAppAccessibilityAction(handle C.uintptr_t, epoch, revision C.uint64_t, id, action C.int, progress C.float) C.int {
+	if action < 0 || action > 3 {
+		return 0
+	}
+	return ok(host(handle).AccessibilityAction(uint64(epoch), uint64(revision), int32(id), scene.AccessibleAction(action), float64(progress)))
 }
 
 //export voaAppAccessibilityFocusGained

@@ -170,8 +170,8 @@ uintptr_t voa_app_accessibility_bytes(uintptr_t env_addr,const uint8_t *data,int
 JNIEXPORT jbyteArray JNICALL Java_io_voa_appprobe_AppActivity_accessibilityState(JNIEnv *env,jclass cls,jlong handle){
     (void)cls;return (jbyteArray)voaAppAccessibilityState((uintptr_t)handle,(uintptr_t)env);
 }
-JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_accessibilityClick(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong revision,jint id){
-    (void)env;(void)cls;return voaAppAccessibilityClick((uintptr_t)handle,(uint64_t)epoch,(uint64_t)revision,id)?JNI_TRUE:JNI_FALSE;
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_accessibilityAction(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong revision,jint id,jint action,jfloat progress){
+    (void)env;(void)cls;return voaAppAccessibilityAction((uintptr_t)handle,(uint64_t)epoch,(uint64_t)revision,id,action,progress)?JNI_TRUE:JNI_FALSE;
 }
 JNIEXPORT void JNICALL Java_io_voa_appprobe_AppActivity_accessibilityFocusGained(JNIEnv *env,jclass cls,jlong handle){
     (void)env;(void)cls;voaAppAccessibilityFocusGained((uintptr_t)handle);

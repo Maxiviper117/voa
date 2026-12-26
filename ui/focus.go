@@ -2,9 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"math"
+	"time"
+
 	"github.com/Maxiviper117/voa/behavior"
 	"github.com/Maxiviper117/voa/internal/scene"
-	"time"
 )
 
 // FocusScope manages keyboard traversal and temporary overlay focus for a control tree.
@@ -581,6 +583,73 @@ func (f *FocusScope) ActivateAccessibilitySwitch(c *Control) bool {
 		if active == c {
 			return c.activateFrom(behavior.WithSource(behavior.SourceAccessibility, "click"))
 		}
+	}
+	return false
+}
+
+// AccessibilityControls returns supported mounted semantic controls, never editors.
+func (f *FocusScope) AccessibilityControls() []*Control {
+	root, controls := f.active()
+	var out []*Control
+	for _, c := range controls {
+		if c == nil || c.semantics.Name == "" || !contains(root, c.Root) {
+			continue
+		}
+		if _, ok := c.AccessibilityProjection(); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// AccessibilityProjection returns detached semantic metadata for supported controls.
+func (c *Control) AccessibilityProjection() (scene.AccessibleControl, bool) {
+	s := c.Semantics()
+	result := scene.AccessibleControl{Name: s.Name, Disabled: s.Disabled}
+	switch s.Role {
+	case "switch":
+		result.Role = scene.AccessibleSwitchRole
+		result.Checked = s.Checked
+	case "button":
+		result.Role = scene.AccessibleButtonRole
+	case "slider":
+		if c.rangeSet == nil || c.rangeValue == nil {
+			return result, false
+		}
+		result.Role = scene.AccessibleSliderRole
+		result.Progress = c.rangeValue()
+	default:
+		return result, false
+	}
+	return result, result.Valid()
+}
+
+// ActivateAccessibility routes a compatible semantic action through the control's
+// validated transition without moving keyboard focus or simulating a pointer.
+func (f *FocusScope) ActivateAccessibility(c *Control, action scene.AccessibleAction, progress float64) bool {
+	for _, active := range f.AccessibilityControls() {
+		if active != c {
+			continue
+		}
+		m, ok := c.AccessibilityProjection()
+		if !ok || !m.Accepts(action, progress) {
+			return false
+		}
+		d := behavior.WithSource(behavior.SourceAccessibility, "click")
+		if action == scene.AccessibleClick {
+			return c.activateFrom(d)
+		}
+		d = behavior.WithSource(behavior.SourceAccessibility, "range")
+		v := m.Progress
+		switch action {
+		case scene.AccessibleSetProgress:
+			v = int(math.Round(progress))
+		case scene.AccessibleIncrement:
+			v = min(100, v+sliderKeyboardStep)
+		case scene.AccessibleDecrement:
+			v = max(0, v-sliderKeyboardStep)
+		}
+		return behavior.Dispatch(d, c.beforeAction, func() { c.rangeSet(v) })
 	}
 	return false
 }

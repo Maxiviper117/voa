@@ -16,10 +16,10 @@ type Binding struct {
 	Action      string
 	Target      KeyRef
 	Row         bool
-	Opacity     float64          `json:",omitempty"`
-	DropID      uint64           `json:",omitempty"`
-	DropFormats DropFormat       `json:",omitempty"`
-	Accessible  AccessibleSwitch `json:",omitzero"`
+	Opacity     float64           `json:",omitempty"`
+	DropID      uint64            `json:",omitempty"`
+	DropFormats DropFormat        `json:",omitempty"`
+	Accessible  AccessibleControl `json:",omitzero"`
 }
 
 // SnapshotNode describes one element in a scene snapshot without live callbacks.

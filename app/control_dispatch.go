@@ -53,7 +53,7 @@ func (a *actor[M, Msg]) dispatchControl(frame *scene.ControlFrame, replay bool) 
 	if frame.Input.Kind == scene.AccessibilityClickKind {
 		for control, id := range c.accessibility {
 			if id == frame.Input.AccessibilityID && id != 0 {
-				changed = c.focus.ActivateAccessibilitySwitch(control)
+				changed = c.focus.ActivateAccessibility(control, frame.Input.AccessibilityAction, frame.Input.AccessibilityProgress)
 				break
 			}
 		}
