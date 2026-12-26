@@ -10,6 +10,7 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"image"
 	"time"
 	"unsafe"
@@ -48,12 +49,12 @@ func (a *AtlasRenderer) beginLegacyGeometry() error {
 	}
 	return nil
 }
-func (a *AtlasRenderer) drawLegacyGeometry(textured bool, vertices []C.GPUVertex, indices []C.int) error {
+func (a *AtlasRenderer) drawLegacyGeometry(textured bool, vertices []rendergeo.Vertex, indices []rendergeo.Index) error {
 	var texture *C.SDL_Texture
 	if textured {
 		texture = a.tex
 	}
-	if C.voa_RenderGeometry(a.w.r, texture, &vertices[0], C.int(len(vertices)), &indices[0], C.int(len(indices))) != 0 {
+	if C.voa_RenderGeometry(a.w.r, texture, nativeVertices(vertices), C.int(len(vertices)), nativeIndices(indices), C.int(len(indices))) != 0 {
 		return sdlError("geometry")
 	}
 	return nil

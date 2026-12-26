@@ -9,6 +9,7 @@ import "C"
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"image"
 	"image/png"
 	"math"
@@ -44,7 +45,7 @@ func (g *vulkanGeometry) begin() {
 	g.batches = g.batches[:0]
 }
 
-func appendVulkanVertices(target *[]vulkan.Vertex, textured bool, vertices []C.GPUVertex, indices []C.int, width, height int) (vulkan.Batch, error) {
+func appendVulkanVertices(target *[]vulkan.Vertex, textured bool, vertices []rendergeo.Vertex, indices []rendergeo.Index, width, height int) (vulkan.Batch, error) {
 	if len(indices)%3 != 0 {
 		return vulkan.Batch{}, fmt.Errorf("invalid triangle range")
 	}
@@ -54,7 +55,7 @@ func appendVulkanVertices(target *[]vulkan.Vertex, textured bool, vertices []C.G
 			return vulkan.Batch{}, fmt.Errorf("invalid vertex index")
 		}
 		v := vertices[i]
-		p := vulkan.Vertex{X: float32(v.position.x), Y: float32(v.position.y), R: float32(v.color.r) / float32(C.channelMax), G: float32(v.color.g) / float32(C.channelMax), B: float32(v.color.b) / float32(C.channelMax), A: float32(v.color.a) / float32(C.channelMax), U: float32(v.tex_coord.x), V: float32(v.tex_coord.y)}
+		p := vulkan.Vertex{X: float32(v.Position.X), Y: float32(v.Position.Y), R: float32(v.Color.R) / float32(rendergeo.ChannelMax), G: float32(v.Color.G) / float32(rendergeo.ChannelMax), B: float32(v.Color.B) / float32(rendergeo.ChannelMax), A: float32(v.Color.A) / float32(rendergeo.ChannelMax), U: float32(v.TexCoord.X), V: float32(v.TexCoord.Y)}
 		if textured {
 			p.Mask = 1
 		}
@@ -63,7 +64,7 @@ func appendVulkanVertices(target *[]vulkan.Vertex, textured bool, vertices []C.G
 	return vulkan.Batch{First: uint32(first), Count: uint32(len(indices)), Width: uint32(width), Height: uint32(height)}, nil
 }
 
-func (g *vulkanGeometry) draw(textured bool, vertices []C.GPUVertex, indices []C.int, width, height int) error {
+func (g *vulkanGeometry) draw(textured bool, vertices []rendergeo.Vertex, indices []rendergeo.Index, width, height int) error {
 	batch, err := appendVulkanVertices(&g.vertices, textured, vertices, indices, width, height)
 	if err == nil {
 		g.batches = append(g.batches, vulkan.DrawBatch{Batch: batch, Pose: vulkan.IdentityPose()})
@@ -120,7 +121,7 @@ func (a *AtlasRenderer) drawVulkanMotion(poses []LayerPose, spans, textSpans []v
 		g.begin()
 		g.stable = g.stable[:0]
 		g.layers = g.layers[:0]
-		appendStable := func(textured bool, v []C.GPUVertex, indices []C.int) error {
+		appendStable := func(textured bool, v []rendergeo.Vertex, indices []rendergeo.Index) error {
 			b, e := appendVulkanVertices(&g.vertices, textured, v, indices, width, height)
 			if e == nil {
 				g.stable = append(g.stable, b)

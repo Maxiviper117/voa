@@ -2,13 +2,9 @@
 
 package platform
 
-/*
-#include "native.h"
-*/
-import "C"
-
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"unsafe"
 )
 
@@ -27,5 +23,7 @@ func (*blendRenderer) open(*Window, int) error {
 func (*blendRenderer) close()                                          {}
 func (*blendRenderer) upload(int, int, int, int, unsafe.Pointer) error { panic("Blend2D disabled") }
 func (*blendRenderer) begin() error                                    { panic("Blend2D disabled") }
-func (*blendRenderer) draw(bool, []C.GPUVertex, []C.int) error         { panic("Blend2D disabled") }
-func (*blendRenderer) finish(*Window, *AtlasStats) error               { panic("Blend2D disabled") }
+func (*blendRenderer) draw(bool, []rendergeo.Vertex, []rendergeo.Index) error {
+	panic("Blend2D disabled")
+}
+func (*blendRenderer) finish(*Window, *AtlasStats) error { panic("Blend2D disabled") }

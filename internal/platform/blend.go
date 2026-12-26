@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"time"
 	"unsafe"
 )
@@ -60,12 +61,12 @@ func (b *blendRenderer) begin() error {
 	}
 	return nil
 }
-func (b *blendRenderer) draw(textured bool, v []C.GPUVertex, indices []C.int) error {
+func (b *blendRenderer) draw(textured bool, v []rendergeo.Vertex, indices []rendergeo.Index) error {
 	var t C.int
 	if textured {
 		t = 1
 	}
-	if C.voa_blend_draw(b.handle, t, &v[0], C.int(len(v)), &indices[0], C.int(len(indices))) != 0 {
+	if C.voa_blend_draw(b.handle, t, nativeVertices(v), C.int(len(v)), nativeIndices(indices), C.int(len(indices))) != 0 {
 		return fmt.Errorf("Blend2D geometry failed")
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"github.com/Maxiviper117/voa/internal/icons"
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/style"
 	"math"
@@ -79,12 +80,12 @@ type AtlasRenderer struct {
 	fontEpoch                                 uint64
 	expDamage                                 experimentalDamage
 	expFixedPatch                             bool
-	expSolidScratch, expTextScratch           []C.GPUVertex
-	expSolidIndexScratch, expTextIndexScratch []C.int
+	expSolidScratch, expTextScratch           []rendergeo.Vertex
+	expSolidIndexScratch, expTextIndexScratch []rendergeo.Index
 	gpu                                       motionGPU
 	blend                                     blendRenderer
 	solidRanges, texturedRanges               map[*Node]vertexSpan
-	motionSolid, motionText                   []C.GPUVertex
+	motionSolid, motionText                   []rendergeo.Vertex
 	w                                         *Window
 	legacyAtlas
 	entries                       map[atlasKey]atlasEntry
@@ -93,10 +94,10 @@ type AtlasRenderer struct {
 	complexText                   complexTextShaper
 	x, y, row                     int
 	ready                         bool
-	solid, textured               []C.GPUVertex
-	solidIndices, texturedIndices []C.int
-	lastText                      []C.GPUVertex
-	lastIndices                   []C.int
+	solid, textured               []rendergeo.Vertex
+	solidIndices, texturedIndices []rendergeo.Index
+	lastText                      []rendergeo.Vertex
+	lastIndices                   []rendergeo.Index
 	stats                         AtlasStats
 }
 
@@ -300,13 +301,9 @@ func (a *AtlasRenderer) get(k atlasKey) (atlasEntry, error) {
 }
 
 // SDL2 stores color channels as bytes. SDL3 uses normalized floats.
-func channel(v uint8) C.ColorChannel { return C.ColorChannel(float64(v) * C.channelMax / 255) }
-func vertex(x, y, u, v float64, col Color) C.GPUVertex {
-	return C.GPUVertex{
-		position:  C.FPoint{x: C.float(x), y: C.float(y)},
-		color:     C.VertexColor{r: channel(uint8(col >> 16)), g: channel(uint8(col >> 8)), b: channel(uint8(col)), a: C.channelMax},
-		tex_coord: C.FPoint{x: C.float(u), y: C.float(v)},
-	}
+func channel(v uint8) rendergeo.Channel { return rendergeo.FromByte(v) }
+func vertex(x, y, u, v float64, col Color) rendergeo.Vertex {
+	return rendergeo.New(x, y, u, v, uint32(col))
 }
 
 // Cache unit normals so increasing contour precision doesn't add trigonometry
@@ -347,7 +344,7 @@ func (a *AtlasRenderer) fillContour(b Rect, r float64, col Color, segments int) 
 	offset := len(a.solid)
 	if r < 0.5 {
 		a.solid = append(a.solid, vertex(b.X, b.Y, 0, 0, col), vertex(b.X+b.W, b.Y, 0, 0, col), vertex(b.X+b.W, b.Y+b.H, 0, 0, col), vertex(b.X, b.Y+b.H, 0, 0, col))
-		a.solidIndices = append(a.solidIndices, C.int(offset), C.int(offset+1), C.int(offset+2), C.int(offset), C.int(offset+2), C.int(offset+3))
+		a.solidIndices = append(a.solidIndices, rendergeo.Index(offset), rendergeo.Index(offset+1), rendergeo.Index(offset+2), rendergeo.Index(offset), rendergeo.Index(offset+2), rendergeo.Index(offset+3))
 		return
 	}
 	// Rounded rectangles have an opaque inset mesh and a half-pixel
@@ -362,7 +359,7 @@ func (a *AtlasRenderer) fillContour(b Rect, r float64, col Color, segments int) 
 			inner := max(0, r-.5)
 			outer := r + .5
 			edge := vertex(c[0]+cs*outer, c[1]+sn*outer, 0, 0, col)
-			edge.color.a = 0
+			edge.Color.A = 0
 			a.solid = append(a.solid, vertex(c[0]+cs*inner, c[1]+sn*inner, 0, 0, col), edge)
 			count++
 		}
@@ -370,7 +367,7 @@ func (a *AtlasRenderer) fillContour(b Rect, r float64, col Color, segments int) 
 	for i := 0; i < count; i++ {
 		curr := offset + 1 + 2*i
 		next := offset + 1 + 2*((i+1)%count)
-		a.solidIndices = append(a.solidIndices, C.int(offset), C.int(curr), C.int(next), C.int(curr), C.int(curr+1), C.int(next), C.int(next), C.int(curr+1), C.int(next+1))
+		a.solidIndices = append(a.solidIndices, rendergeo.Index(offset), rendergeo.Index(curr), rendergeo.Index(next), rendergeo.Index(curr), rendergeo.Index(curr+1), rendergeo.Index(next), rendergeo.Index(next), rendergeo.Index(curr+1), rendergeo.Index(next+1))
 	}
 }
 
@@ -409,29 +406,29 @@ func (a *AtlasRenderer) vectorBorder(b Rect, radius, width float64, stroke, back
 			ox, oy := x+(nx-sx)*r, y+(ny-sy)*r
 			ix, iy := x-sx*width+(nx-sx)*inner, y-sy*width+(ny-sy)*inner
 			out := vertex(ox+nx*fringe, oy+ny*fringe, 0, 0, stroke)
-			out.color.a = 0
+			out.Color.A = 0
 			edge := vertex(ox-nx*fringe, oy-ny*fringe, 0, 0, stroke)
 			if inner == 0 {
 				nx, ny = sx, sy
 			}
 			in := vertex(ix-nx*inset, iy-ny*inset, 0, 0, background)
 			if background == 0 {
-				in.color = out.color
+				in.Color = out.Color
 			}
 			a.solid = append(a.solid, out, edge,
 				vertex(ix+nx*inset, iy+ny*inset, 0, 0, stroke), in)
-			curr := C.int(base + 4*i)
+			curr := rendergeo.Index(base + 4*i)
 			next := curr + 4
 			i++
 			if i == count {
-				next = C.int(base)
+				next = rendergeo.Index(base)
 			}
 			a.solidIndices = append(a.solidIndices,
 				curr, curr+1, next, next, curr+1, next+1,
 				curr+1, curr+2, next+1, next+1, curr+2, next+2,
 				curr+2, curr+3, next+2, next+2, curr+3, next+3)
 			if background != 0 {
-				a.solidIndices = append(a.solidIndices, curr+3, next+3, C.int(base+4*count))
+				a.solidIndices = append(a.solidIndices, curr+3, next+3, rendergeo.Index(base+4*count))
 			}
 		}
 	}
@@ -461,42 +458,24 @@ func (a *AtlasRenderer) shapes(n *Node) {
 func (a *AtlasRenderer) nodeShapes(n *Node, s style.Style) {
 	a.shapeCoverage.clip = n.Clip
 	defer func() { a.shapeCoverage.clip = nil }()
-	b := n.Bounds
-	if rw := s.RingWidth; rw > 0 {
-		a.border(Rect{X: b.X - rw, Y: b.Y - rw, W: b.W + 2*rw, H: b.H + 2*rw}, s.Radius+rw, rw, s.RingColor, 0)
-	}
-	if s.Border {
-		bw := s.BorderWidth
-		if bw <= 0 {
-			bw = 1
-		}
-		a.border(b, s.Radius, bw, s.Stroke, s.BG)
-	} else if s.BG != 0 {
-		a.fill(b, s.Radius, s.BG)
-	}
+	var shapes [5]rendergeo.Shape
+	commands := rendergeo.BaseShapes(shapes[:0], n.Bounds, s)
 	if n.Kind == "input" && n.Caret >= 0 {
 		display := n.TextPresentation()
 		run, err := a.shape(fontKeyFor(s), display.Text)
 		if err == nil {
-			f := a.w.Metrics().Scale
-			caretX := func(i int) float64 {
-				return max(b.X, min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), display.Text, run, i)))
-			}
-			if display.SelectionStart < display.SelectionEnd {
-				x1, x2 := caretX(display.SelectionStart), caretX(display.SelectionEnd)
-				a.fill(Rect{X: min(x1, x2), Y: b.Y + 5*f, W: max(0, max(x1, x2)-min(x1, x2)), H: max(0, b.H-10*f)}, 0, namedColor("indigo-200"))
-			}
-			if display.PreeditStart < display.PreeditEnd {
-				x1, x2 := caretX(display.PreeditStart), caretX(display.PreeditEnd)
-				a.fill(Rect{X: min(x1, x2), Y: b.Y + b.H - 5*f, W: max(0, max(x1, x2)-min(x1, x2)), H: f}, 0, namedColor("indigo-600"))
-			}
-			if display.Caret >= 0 {
-				cx := caretX(display.Caret) + f
-				a.fill(Rect{X: min(b.X+b.W-3*f, cx), Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}, 0, namedColor("indigo-300"))
-			}
+			commands = rendergeo.EditorShapes(commands, n.Bounds, s, display, a.w.Metrics().Scale, func(i int) float64 {
+				return a.glyphCaretX(fontKeyFor(s), display.Text, run, i)
+			})
 		}
 	}
-
+	for _, shape := range commands {
+		if shape.Width != 0 {
+			a.border(shape.Bounds, shape.Radius, shape.Width, shape.Stroke, shape.Background)
+		} else {
+			a.fill(shape.Bounds, shape.Radius, shape.Stroke)
+		}
+	}
 }
 func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 	if e.w <= 0 || e.h <= 0 {
@@ -517,7 +496,7 @@ func (a *AtlasRenderer) quad(e atlasEntry, x, y float64, col Color, clip Rect) {
 		a.own.register(o, e.cpu, ownraster.Rect{X: l - x, Y: t - y, W: r - l, H: b - t})
 	}
 	a.textured = append(a.textured, vertex(l, t, u1, v1, col), vertex(r, t, u2, v1, col), vertex(r, b, u2, v2, col), vertex(l, b, u1, v2, col))
-	a.texturedIndices = append(a.texturedIndices, C.int(o), C.int(o+1), C.int(o+2), C.int(o), C.int(o+2), C.int(o+3))
+	a.texturedIndices = append(a.texturedIndices, rendergeo.Index(o), rendergeo.Index(o+1), rendergeo.Index(o+2), rendergeo.Index(o), rendergeo.Index(o+2), rendergeo.Index(o+3))
 	a.stats.Quads++
 }
 func (a *AtlasRenderer) contents(n *Node) error {
@@ -668,7 +647,7 @@ func (a *AtlasRenderer) frame(root *Node, layout bool, shot string, same bool) (
 	if err := a.beginGeometry(); err != nil {
 		return a.stats, err
 	}
-	draw := func(textured bool, v []C.GPUVertex, i []C.int) error {
+	draw := func(textured bool, v []rendergeo.Vertex, i []rendergeo.Index) error {
 		if len(v) == 0 || len(i) == 0 {
 			return nil
 		}

@@ -2,13 +2,9 @@
 
 package platform
 
-/*
-#include "native_geometry.h"
-*/
-import "C"
-
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"image"
 	"time"
 	"unsafe"
@@ -87,7 +83,7 @@ func (a *AtlasRenderer) uploadLegacyAtlas(atlasEntry, unsafe.Pointer) error {
 	return unavailableLegacy()
 }
 func (a *AtlasRenderer) beginLegacyGeometry() error { return unavailableLegacy() }
-func (a *AtlasRenderer) drawLegacyGeometry(bool, []C.GPUVertex, []C.int) error {
+func (a *AtlasRenderer) drawLegacyGeometry(bool, []rendergeo.Vertex, []rendergeo.Index) error {
 	return unavailableLegacy()
 }
 func (a *AtlasRenderer) presentLegacy(string, *AtlasStats) error { return unavailableLegacy() }

@@ -24,8 +24,8 @@ func TestBorderMesh(t *testing.T) {
 		t.Fatal("invalid strip")
 	}
 	point := func(i int) (float64, float64) {
-		p, q := a.solid[i].position, a.solid[i+1].position
-		return float64(p.x+q.x) / 2, float64(p.y+q.y) / 2
+		p, q := a.solid[i].Position, a.solid[i+1].Position
+		return float64(p.X+q.X) / 2, float64(p.Y+q.Y) / 2
 	}
 	for i := 0; i < end; i += 4 {
 		x, y := point(i)

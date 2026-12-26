@@ -2,55 +2,11 @@
 
 package platform
 
-/*
-#include "native.h"
-*/
-import "C"
 import (
 	"fmt"
-	"math"
-	"sort"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"time"
 )
-
-// LayerPose specifies a layer's transform and opacity relative to its prepared geometry.
-type LayerPose struct {
-	Node                        *Node
-	X, Y, Scale, Angle, Opacity float64
-	// Logical translates X/Y from DIPs at frame preparation; legacy
-	// low-level fixtures can keep physical-pixel translations.
-	Logical bool
-}
-type vertexSpan struct{ start, end, indexStart, indexEnd int }
-
-func staticIndices(indices []C.int, ranges []vertexSpan) []C.int {
-	ordered := append([]vertexSpan(nil), ranges...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].indexStart < ordered[j].indexStart })
-	out := make([]C.int, 0, len(indices))
-	at := 0
-	for _, r := range ordered {
-		if r.indexEnd <= r.indexStart {
-			continue
-		}
-		out = append(out, indices[at:r.indexStart]...)
-		at = r.indexEnd
-	}
-	return append(out, indices[at:]...)
-}
-
-func applyPose(vertices []C.GPUVertex, span vertexSpan, p LayerPose) {
-	centerX := p.Node.Bounds.X + p.Node.Bounds.W/2
-	centerY := p.Node.Bounds.Y + p.Node.Bounds.H/2
-	sn, cs := math.Sincos(p.Angle)
-	for i := span.start; i < span.end; i++ {
-		v := &vertices[i]
-		x, y := (float64(v.position.x)-centerX)*p.Scale, (float64(v.position.y)-centerY)*p.Scale
-		v.position.x = C.float(centerX + x*cs - y*sn + p.X)
-		v.position.y = C.float(centerY + x*sn + y*cs + p.Y)
-		alpha := float64(v.color.a) / C.channelMax * max(0, min(1, p.Opacity))
-		v.color.a = channel(uint8(math.Round(255 * alpha)))
-	}
-}
 
 // Go's monotonic clock is independent of the window host.
 type motionClock time.Time
@@ -135,7 +91,7 @@ func (a *AtlasRenderer) motionFrame(poses []LayerPose, shot string) (AtlasStats,
 		if err := a.beginGeometry(); err != nil {
 			return st, err
 		}
-		draw := func(textured bool, v []C.GPUVertex, i []C.int) error {
+		draw := func(textured bool, v []rendergeo.Vertex, i []rendergeo.Index) error {
 			if len(v) == 0 || len(i) == 0 {
 				return nil
 			}

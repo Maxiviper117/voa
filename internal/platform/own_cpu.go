@@ -10,6 +10,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"image"
 	"math"
 	"slices"
@@ -32,7 +33,7 @@ type cpuMaskRef struct {
 type ownCPU struct {
 	static         *ownraster.DisplayList
 	staticNodes    []*Node
-	movingVertices []C.GPUVertex
+	movingVertices []rendergeo.Vertex
 	canvas         *ownraster.RetainedCanvas
 	refs, lastRefs []cpuMaskRef
 	spans          []ownraster.PixelSpan
@@ -113,23 +114,23 @@ func (o *ownCPU) register(base int, entry *cpuMaskEntry, src ownraster.Rect) {
 func (o *ownCPU) sameRefs() bool { return slices.Equal(o.refs, o.lastRefs) }
 func (o *ownCPU) rememberRefs()  { clear(o.lastRefs); o.lastRefs = append(o.lastRefs[:0], o.refs...) }
 
-func ownChannel(c C.ColorChannel) uint8 { return uint8(math.Round(float64(c) * 255 / C.channelMax)) }
-func ownColor(v C.GPUVertex) uint32 {
-	return uint32(ownChannel(v.color.r))<<16 | uint32(ownChannel(v.color.g))<<8 | uint32(ownChannel(v.color.b))
+func ownChannel(c rendergeo.Channel) uint8 { return rendergeo.Byte(c) }
+func ownColor(v rendergeo.Vertex) uint32 {
+	return v.RGB()
 }
-func ownPoint(v C.GPUVertex) ownraster.Point {
-	return ownraster.Point{X: float64(v.position.x), Y: float64(v.position.y)}
+func ownPoint(v rendergeo.Vertex) ownraster.Point {
+	return ownraster.Point{X: float64(v.Position.X), Y: float64(v.Position.Y)}
 }
 
-func (o *ownCPU) draw(texture bool, vertices []C.GPUVertex, indices []C.int) error {
+func (o *ownCPU) draw(texture bool, vertices []rendergeo.Vertex, indices []rendergeo.Index) error {
 	return o.drawRange(texture, vertices, indices, 0)
 }
-func (o *ownCPU) drawRange(texture bool, vertices []C.GPUVertex, indices []C.int, offset int) error {
+func (o *ownCPU) drawRange(texture bool, vertices []rendergeo.Vertex, indices []rendergeo.Index, offset int) error {
 	if len(indices)%6 != 0 {
 		return fmt.Errorf("own CPU expected quad geometry")
 	}
 	o.spans = o.spans[:0]
-	var group C.float
+	var group float32
 	flush := func() {
 		if len(o.spans) > 0 {
 			o.canvas.AddSpans(o.spans)
@@ -146,7 +147,7 @@ func (o *ownCPU) drawRange(texture bool, vertices []C.GPUVertex, indices []C.int
 			return fmt.Errorf("own CPU received non-quad geometry")
 		}
 		v0, v1, v3 := vertices[base], vertices[base+1], vertices[base+3]
-		color, alpha := ownColor(v0), ownChannel(v0.color.a)
+		color, alpha := ownColor(v0), ownChannel(v0.Color.A)
 		if alpha == 0 {
 			continue
 		}
@@ -162,14 +163,14 @@ func (o *ownCPU) drawRange(texture bool, vertices []C.GPUVertex, indices []C.int
 		}
 		// Quality shape rasterization produces axis-aligned, constant
 		// coverage quads. Moving shapes are re-integrated before this call.
-		x0, y0, x1, y1 := float64(v0.position.x), float64(v0.position.y), float64(v1.position.x), float64(v3.position.y)
-		if x0 != math.Trunc(x0) || y0 != math.Trunc(y0) || x1 != math.Trunc(x1) || y1 != math.Trunc(y1) || v1.position.y != v0.position.y || v3.position.x != v0.position.x {
+		x0, y0, x1, y1 := float64(v0.Position.X), float64(v0.Position.Y), float64(v1.Position.X), float64(v3.Position.Y)
+		if x0 != math.Trunc(x0) || y0 != math.Trunc(y0) || x1 != math.Trunc(x1) || y1 != math.Trunc(y1) || v1.Position.Y != v0.Position.Y || v3.Position.X != v0.Position.X {
 			return fmt.Errorf("own CPU received non-device-aligned coverage run")
 		}
-		if len(o.spans) > 0 && group != v0.tex_coord.x {
+		if len(o.spans) > 0 && group != v0.TexCoord.X {
 			flush()
 		}
-		group = v0.tex_coord.x
+		group = v0.TexCoord.X
 		o.spans = append(o.spans, ownraster.PixelSpan{Rect: image.Rect(int(x0), int(y0), int(x1), int(y1)), Color: color, Alpha: alpha})
 	}
 	flush()
