@@ -1,6 +1,9 @@
 package io.voa.appprobe;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.view.KeyEvent;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -42,6 +45,56 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private static native EditorSnapshot imeState(long session);
     private static native boolean imeEdit(long session, long token, int operation, String text, int a, int b);
     private static native void focusLost(long session);
+    private static native boolean clipboardAction(long session,long token,int key);
+    private static native ClipboardJob takeClipboard(long session);
+    private static native boolean completeClipboard(long session,long id,boolean success,String text);
+
+    static final class ClipboardJob {
+        final long id; final boolean write; final String text;
+        ClipboardJob(long id,boolean write,String text) {this.id=id;this.write=write;this.text=text;}
+    }
+    private final AtomicBoolean clipboardNotification=new AtomicBoolean();
+    public void notifyClipboard() {
+        if(clipboardNotification.compareAndSet(false,true))uiHandler.post(()->{
+            clipboardNotification.set(false);
+            performClipboard();
+        });
+    }
+    private void performClipboard() {
+        if(closing||session==0)return;
+        ClipboardJob job=takeClipboard(session);
+        if(job==null)return;
+        boolean success=false;String result="";
+        try {
+            ClipboardManager manager=getSystemService(ClipboardManager.class);
+            // Only explicit actor requests reach this native UI lane. Do not
+            // inspect the clipboard for a write and never coerce URI content.
+            if(manager!=null&&editorView!=null&&editorView.hasWindowFocus()){
+                if(job.write){manager.setPrimaryClip(ClipData.newPlainText("Voa",job.text));success=true;}
+                else {
+                    ClipData clip=manager.getPrimaryClip();
+                    if(clip!=null&&clip.getItemCount()>0){
+                        CharSequence text=clip.getItemAt(0).getText();
+                        if(text!=null&&text.length()<=1048576){result=text.toString();success=true;}
+                    }
+                }
+            }
+        } catch(RuntimeException e) {Log.w("VoaAppProbe","native clipboard rejected");}
+        completeClipboard(session,job.id,success,result);
+    }
+    private boolean clipboardKey(long token,int key) {
+        return !closing&&session!=0&&clipboardAction(session,token,key);
+    }
+    private int shortcut(KeyEvent event) {
+        if(!event.isCtrlPressed()||event.getRepeatCount()!=0)return 0;
+        switch(event.getKeyCode()){
+            case KeyEvent.KEYCODE_A:return 'a';
+            case KeyEvent.KEYCODE_C:return 'c';
+            case KeyEvent.KEYCODE_X:return 'x';
+            case KeyEvent.KEYCODE_V:return 'v';
+            default:return 0;
+        }
+    }
 
     // A detached synchronous shadow from Go; never an independent Java editor.
     static final class EditorSnapshot {
@@ -103,6 +156,11 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         @Override public boolean onCheckIsTextEditor() {
             EditorSnapshot s=currentIME();
             return s!=null && s.active && s.full;
+        }
+        @Override public boolean onKeyDown(int keyCode,KeyEvent event){
+            int key=shortcut(event);EditorSnapshot s=currentIME();
+            if(key!=0&&s!=null&&s.active&&s.full&&clipboardKey(s.token,key))return true;
+            return super.onKeyDown(keyCode,event);
         }
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
             EditorSnapshot s=currentIME();
@@ -189,8 +247,19 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             if(manager!=null)manager.hideSoftInputFromWindow(editorView.getWindowToken(),0);
             return true;
         }
-        @Override public boolean sendKeyEvent(android.view.KeyEvent key) {return false;}
-        @Override public boolean performContextMenuAction(int id) {return false;}
+        @Override public boolean sendKeyEvent(KeyEvent event) {
+            int key=shortcut(event);
+            return event.getAction()==KeyEvent.ACTION_DOWN&&key!=0&&snapshot()!=null&&clipboardKey(token,key);
+        }
+        @Override public boolean performContextMenuAction(int id) {
+            if(snapshot()==null)return false;
+            int key=0;
+            if(id==android.R.id.copy)key='c';
+            else if(id==android.R.id.cut)key='x';
+            else if(id==android.R.id.paste||id==android.R.id.pasteAsPlainText)key='v';
+            else if(id==android.R.id.selectAll)key='a';
+            return key!=0&&clipboardKey(token,key);
+        }
         @Override public void closeConnection() {
             // Complete a valid outstanding native batch; stale connections
             // have no right to finalize anything on the new editor.

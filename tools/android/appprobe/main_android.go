@@ -8,6 +8,8 @@ package main
 #include <stdlib.h>
 void voa_app_log(const char *message);
 void voa_app_notify_ime(uintptr_t env, uintptr_t activity);
+void voa_app_notify_clipboard(uintptr_t env, uintptr_t activity);
+uintptr_t voa_app_clipboard_job(uintptr_t env,uint64_t id,int write,const uint16_t *text,int length);
 uintptr_t voa_app_ime_snapshot(uintptr_t env, uint64_t token, int active, int full, int depth, int cursor, int anchor, int markStart, int markEnd, const uint16_t *text, int length);
 */
 import "C"
@@ -51,6 +53,8 @@ func voaAppRun(handle, env, provider, activity C.uintptr_t) C.int {
 	h := host(handle)
 	h.ObserveIME(func() { C.voa_app_notify_ime(env, activity) })
 	defer h.ObserveIME(nil)
+	h.ObserveClipboard(func() { C.voa_app_notify_clipboard(env, activity) })
+	defer h.ObserveClipboard(nil)
 	fonts := androidfont.SceneFonts{Cache: androidfont.NewCache(androidfont.FromCallback(uintptr(env), uintptr(provider)))}
 	painter, e := nativehost.NewCPUPainter(h, fonts)
 	if e != nil {
@@ -167,5 +171,45 @@ func voaAppIMEEdit(handle C.uintptr_t, token C.uint64_t, op C.int, units *C.uint
 
 //export voaAppFocusLost
 func voaAppFocusLost(handle C.uintptr_t) { host(handle).NativeFocusLost() }
+
+//export voaAppClipboardAction
+func voaAppClipboardAction(handle C.uintptr_t, token C.uint64_t, key C.int) C.int {
+	return ok(host(handle).ClipboardAction(uint64(token), int(key)))
+}
+
+//export voaAppTakeClipboard
+func voaAppTakeClipboard(handle, env C.uintptr_t) C.uintptr_t {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	r, accepted := host(handle).TakeClipboardRequest()
+	if !accepted {
+		return 0
+	}
+	u := utf16.Encode([]rune(r.Text))
+	var ptr *C.uint16_t
+	if len(u) > 0 {
+		ptr = (*C.uint16_t)(unsafe.Pointer(&u[0]))
+	}
+	return C.voa_app_clipboard_job(env, C.uint64_t(r.ID), ok(r.Write), ptr, C.int(len(u)))
+}
+
+//export voaAppCompleteClipboard
+func voaAppCompleteClipboard(handle C.uintptr_t, id C.uint64_t, success C.int, units *C.uint16_t, length C.int) C.int {
+	if length < 0 || length > 1<<20 || (length > 0 && units == nil) {
+		return ok(host(handle).CompleteClipboard(uint64(id), false, ""))
+	}
+	s := unsafe.Slice((*uint16)(unsafe.Pointer(units)), int(length))
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0xd800 && s[i] <= 0xdbff {
+			if i+1 >= len(s) || s[i+1] < 0xdc00 || s[i+1] > 0xdfff {
+				return ok(host(handle).CompleteClipboard(uint64(id), false, ""))
+			}
+			i++
+		} else if s[i] >= 0xdc00 && s[i] <= 0xdfff {
+			return ok(host(handle).CompleteClipboard(uint64(id), false, ""))
+		}
+	}
+	return ok(host(handle).CompleteClipboard(uint64(id), success != 0, string(utf16.Decode(s))))
+}
 
 func main() {}

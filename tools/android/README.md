@@ -116,5 +116,10 @@ close the keyboard. Same-SurfaceHolder resize preserves the native connection
 so showing the keyboard does not cause a hide/show loop. Rapidly switch focus, rotate while composing, and verify
 there are no stale replays. The Java UI only receives a native shadow snapshot,
 and sends token-bound UTF-16 edits; only the actual Go app actor can commit the
-document. Private/cropped editor connections, extracted-text monitoring,
-hardware key events, clipboard, drop, SVG and color glyphs remain unsupported.
+document. Copy, cut, paste and select-all are supported through IME context-menu actions
+and hardware Ctrl+A/C/X/V. The actor issues an explicit clipboard request; the
+Android UI Handler returns its correlated OS result, and a cut only edits after
+the write succeeds. Paste accepts actual text only, not URI coercion. Verify
+failed/late writes cannot alter another editor. Private/cropped editor
+connections, extracted-text monitoring, other hardware keys, drop, SVG and
+color glyphs remain unsupported.

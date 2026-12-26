@@ -67,6 +67,7 @@ func (h *Host) SetIMEFocus(f scene.IMEFocus) bool {
 	}
 	receipt := h.ime.owner.Present(f)
 	if receipt == imeowner.Opened || receipt == imeowner.Reset || receipt == imeowner.Closed {
+		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0
 		h.ime.queued = nil
@@ -175,6 +176,7 @@ func (h *Host) ResumeIMEInput() {
 	h.ime.dispatchedGeneration, h.ime.dispatchedSerial = 0, 0
 	notify := h.ime.notify
 	if receipt == imeowner.Reset {
+		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0
 		h.ime.queued = nil
@@ -194,6 +196,7 @@ func (h *Host) NativeFocusLost() {
 	if h.closed {
 		return
 	}
+	h.retireClipboardLocked()
 	h.retireIMELocked()
 	h.cancelTouchesLocked()
 	h.focusLost = true

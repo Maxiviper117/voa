@@ -56,7 +56,7 @@ type Host struct {
 	order                             uint64
 	ime                               imeLane
 	focusLost, focusRetired           bool
-	clipboard                         *scene.ControlInput
+	clip                              clipboardLane
 	touchActive, cancelPending        bool
 	touchID                           uint64
 	err                               error
@@ -124,6 +124,7 @@ func (h *Host) attach(info androidsurface.Info, drawable androidsurface.Drawable
 	}
 	h.cancelTouchesLocked()
 	if !resize || !h.available {
+		h.retireClipboardLocked()
 		h.retireIMELocked()
 	}
 	h.info, h.available = info, true
@@ -137,6 +138,7 @@ func (h *Host) Detach(epoch uint64) {
 	h.mu.Lock()
 	if h.available && h.info.Epoch == epoch {
 		h.available = false
+		h.retireClipboardLocked()
 		h.retireIMELocked()
 		h.cancelTouchesLocked()
 		h.invalidateLocked()
@@ -152,6 +154,7 @@ func (h *Host) Stop() {
 		h.mu.Lock()
 		h.closed = true
 		h.available = false
+		h.retireClipboardLocked()
 		h.retireIMELocked()
 		h.cancelTouchesLocked()
 		h.signalLocked()
@@ -332,16 +335,21 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 				h.mu.Unlock()
 				return scene.ControlInput{Kind: 8, At: time.Now()}
 			}
-			if h.clipboard != nil {
-				e := *h.clipboard
-				h.clipboard = nil
-				h.mu.Unlock()
-				return e
-			}
 			if h.cancelPending {
 				h.cancelPending = false
 				h.mu.Unlock()
 				return scene.ControlInput{Kind: 11, At: time.Now()}
+			}
+			before := ^uint64(0)
+			if h.queueCount > 0 {
+				before = h.queue[h.queueHead].order
+			}
+			if h.ime.queued != nil && h.ime.order < before {
+				before = h.ime.order
+			}
+			if e, ok := h.popClipboardLocked(before); ok {
+				h.mu.Unlock()
+				return e
 			}
 			if h.ime.queued != nil && (h.queueCount == 0 || h.ime.order < h.queue[h.queueHead].order) {
 				e, ok := h.popIMELocked()
@@ -438,29 +446,6 @@ func (h *Host) SetDropZones(z []scene.DropZone) error {
 
 // CompleteDrop cannot be called for a valid native Android drop yet.
 func (h *Host) CompleteDrop(uint64, bool) {}
-
-// RequestClipboard reports a failed native clipboard request rather than
-// inventing data or suppressing a cut/paste receipt.
-func (h *Host) RequestClipboard(r scene.ClipboardRequest) {
-	if r.ID == 0 {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.closed {
-		return
-	}
-	// Clipboard failures have their own bounded receipt lane; a surface
-	// replacement/overflow must not discard the actor's pending result.
-	if h.clipboard != nil {
-		h.err = fmt.Errorf("overlapping Android clipboard requests")
-		h.wake.Notify()
-		return
-	}
-	e := scene.ControlInput{Kind: scene.ClipboardResultKind, ClipboardID: r.ID, ClipboardOK: false, At: time.Now()}
-	h.clipboard = &e
-	h.wake.Notify()
-}
 
 var _ nativehost.Window = (*Host)(nil)
 var _ nativehost.CPUDrawable = (*Host)(nil)

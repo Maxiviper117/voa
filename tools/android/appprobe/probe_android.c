@@ -94,3 +94,45 @@ JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_imeEdit(JNIEnv *env,
 JNIEXPORT void JNICALL Java_io_voa_appprobe_AppActivity_focusLost(JNIEnv *env,jclass cls,jlong handle) {
     (void)env; (void)cls; voaAppFocusLost((uintptr_t)handle);
 }
+
+
+void voa_app_notify_clipboard(uintptr_t env_addr,uintptr_t activity_addr){
+    JNIEnv *env=(JNIEnv*)env_addr; jobject activity=(jobject)activity_addr;
+    jclass cls=(*env)->GetObjectClass(env,activity);
+    if(!cls)return;
+    jmethodID method=(*env)->GetMethodID(env,cls,"notifyClipboard","()V");
+    if(method)(*env)->CallVoidMethod(env,activity,method);
+    (*env)->DeleteLocalRef(env,cls);
+}
+uintptr_t voa_app_clipboard_job(uintptr_t env_addr,uint64_t id,int write,const uint16_t *text,int length){
+    JNIEnv *env=(JNIEnv*)env_addr;
+    jclass cls=(*env)->FindClass(env,"io/voa/appprobe/AppActivity$ClipboardJob");
+    if(!cls)return 0;
+    jmethodID init=(*env)->GetMethodID(env,cls,"<init>","(JZLjava/lang/String;)V");
+    if(!init){(*env)->DeleteLocalRef(env,cls);return 0;}
+    jchar empty=0;
+    jstring str=(*env)->NewString(env,length?(const jchar*)text:&empty,length);
+    jobject job=NULL;
+    if(str){job=(*env)->NewObject(env,cls,init,(jlong)id,write?JNI_TRUE:JNI_FALSE,str);(*env)->DeleteLocalRef(env,str);}
+    (*env)->DeleteLocalRef(env,cls);
+    return (uintptr_t)job;
+}
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_clipboardAction(JNIEnv *env,jclass cls,jlong handle,jlong token,jint key){
+    (void)env;(void)cls;return voaAppClipboardAction((uintptr_t)handle,(uint64_t)token,key)?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT jobject JNICALL Java_io_voa_appprobe_AppActivity_takeClipboard(JNIEnv *env,jclass cls,jlong handle){
+    (void)cls;return (jobject)voaAppTakeClipboard((uintptr_t)handle,(uintptr_t)env);
+}
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_completeClipboard(JNIEnv *env,jclass cls,jlong handle,jlong id,jboolean success,jstring text){
+    (void)cls;
+    const jchar *chars=NULL;jsize len=0;
+    if(text){
+        len=(*env)->GetStringLength(env,text);
+        if(len>1048576)return voaAppCompleteClipboard((uintptr_t)handle,(uint64_t)id,0,NULL,0)?JNI_TRUE:JNI_FALSE;
+        chars=(*env)->GetStringChars(env,text,NULL);
+        if(!chars)return JNI_FALSE;
+    }
+    int result=voaAppCompleteClipboard((uintptr_t)handle,(uint64_t)id,success?1:0,(uint16_t*)chars,len);
+    if(chars)(*env)->ReleaseStringChars(env,text,chars);
+    return result?JNI_TRUE:JNI_FALSE;
+}
