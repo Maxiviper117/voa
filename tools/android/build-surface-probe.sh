@@ -7,6 +7,8 @@ cd "$root"
 out="${1:-$root/artifacts/android-surface-probe}"
 mkdir -p "$out"
 out="$(realpath "$out")"
+source tools/android/output-lock.sh
+voa_lock_output "$out"
 toolchain="${ANDROID_NDK_TOOLCHAIN:-$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64}"
 if [[ ! -x "$toolchain/bin/aarch64-linux-android26-clang" ]]; then
     echo 'Android NDK compiler not found' >&2; exit 1
@@ -32,6 +34,8 @@ assert loads and all(int(row[-1],16)>=0x4000 for row in loads), "ELF LOAD alignm
 PY
 done
 if [[ -n "${ANDROID_JAR:-}" && -n "${AAPT2:-}" && -n "${ZIPALIGN:-}" && -n "${APKSIGNER_JAR:-}" ]]; then
+    stage="$(mktemp -d "$out/sign.XXXXXX")"
+    trap 'rm -rf -- "$stage"' EXIT
     # AAPT2 can package this pure NativeActivity probe without a Java compiler.
     # The only signing material here is a disposable LOCAL DEBUG key.
     "$AAPT2" link -I "$ANDROID_JAR" --manifest tools/android/surfaceprobe/AndroidManifest.xml -o "$out/base.apk"
@@ -45,14 +49,17 @@ with zipfile.ZipFile(root/"base.apk","a",compression=zipfile.ZIP_STORED) as apk:
 PY
     "$ZIPALIGN" -P 16 -f 4 "$out/base.apk" "$out/aligned.apk"
     if [[ ! -f "$out/surface-probe-debug.jks" ]]; then
-        keytool -genkeypair -storetype PKCS12 -keystore "$out/surface-probe-debug.jks" \
+        (umask 077; keytool -genkeypair -storetype PKCS12 -keystore "$stage/surface-probe-debug.jks" \
             -storepass android -alias surface-probe-debug -keyalg RSA -keysize 2048 \
-            -validity 365 -dname 'CN=Voa Surface Probe Debug' >/dev/null
+            -validity 365 -dname 'CN=Voa Surface Probe Debug' >/dev/null)
+        chmod 600 "$stage/surface-probe-debug.jks"
+        mv -- "$stage/surface-probe-debug.jks" "$out/surface-probe-debug.jks"
     fi
     java -jar "$APKSIGNER_JAR" sign --ks "$out/surface-probe-debug.jks" --ks-pass pass:android \
-      --ks-key-alias surface-probe-debug --key-pass pass:android --out "$out/voa-surface-probe.apk" "$out/aligned.apk"
-    "$ZIPALIGN" -c -P 16 4 "$out/voa-surface-probe.apk"
-    java -jar "$APKSIGNER_JAR" verify --verbose "$out/voa-surface-probe.apk"
-    "$AAPT2" dump badging "$out/voa-surface-probe.apk"
+      --ks-key-alias surface-probe-debug --key-pass pass:android --out "$stage/voa-surface-probe.apk" "$out/aligned.apk"
+    "$ZIPALIGN" -c -P 16 4 "$stage/voa-surface-probe.apk"
+    java -jar "$APKSIGNER_JAR" verify --verbose "$stage/voa-surface-probe.apk"
+    "$AAPT2" dump badging "$stage/voa-surface-probe.apk"
+    mv -f -- "$stage/voa-surface-probe.apk" "$out/voa-surface-probe.apk"
 fi
 echo "Probe output: $out"

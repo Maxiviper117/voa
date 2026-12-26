@@ -9,7 +9,7 @@ area because of buffer rotation. Android's redraw and destroy callbacks
 honor frame completion and the lease drain barrier. Rendering runs in a
 separate locked Go OS thread.
 
-On a Linux build host with a genuine Android NDK installed:
+On a Linux build host with a genuine Android NDK and `flock` (util-linux) installed:
 
 ```sh
 export ANDROID_NDK_HOME=/path/to/android-ndk
@@ -198,7 +198,7 @@ or emulator/device execution.
 ## Package your own Go application (Android API 31+)
 
 The reusable Android adapter now runs a Go application supplied by its own
-module, not only Voa's internal probe. Use a Linux build host with the SDK/NDK,
+module, not only Voa's internal probe. Use a Linux build host with `flock` (util-linux), the SDK/NDK,
 JDK and tools above. From your own Go main package (with Voa as a dependency):
 
 ```go
@@ -228,6 +228,12 @@ your own Go main package for ARM64 and x86-64 and produces
 are in the APK manifest; the fully qualified Activity class is a shared
 implementation detail. Keep the output directory's debug signing key for
 rebuilds; use a different output directory for a different application.
+All Android packaging entry points take a nonblocking lock on the canonical
+output directory before modifying build artifacts. A concurrent build is
+rejected clearly; never remove the persistent `.voa-build.lock` file while
+a builder may be running. A failed build keeps the prior published APK, not
+a successful new build: check the command exit status before using the output.
+The debug key is private and should not be distributed with the APK.
 No external app imports Voa internal packages or copies JNI source.
 
 This is a **debug APK** with Voa's own CPU rendering and no SDL/WebView;
@@ -241,3 +247,23 @@ manifest identities, identical Android adapter dex, different Go program
 libraries, SDK/ABI/imports, 16 KiB alignment and debug signatures. It does
 not assert installation or execution on a phone; that still needs real
 emulator/device acceptance.
+
+### Device smoke (when an emulator or device is available)
+
+Install the two verified debug APKs side by side, then launch these exact
+components (the counter manifest does not use its application ID as the
+Activity class namespace):
+
+```sh
+adb install /path/to/output/counter/voa-app.apk
+adb install /path/to/output/probe/voa-app-probe.apk
+adb shell am start -n com.example.independentcounter/io.voa.appprobe.AppActivity
+adb shell am start -n io.voa.appprobe/io.voa.appprobe.AppActivity
+```
+
+Verify the actual independent first frames and an increment action on the
+counter. For an update, rebuild the same application ID in the same output
+directory and compare certificate digests with `apksigner verify --print-certs`
+before `adb install -r`. A different debug certificate is a signing mismatch,
+not a renderer failure. The counter is intentionally in-memory, not a
+persistence test.
