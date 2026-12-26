@@ -1,4 +1,4 @@
-//go:build linux && nativewayland
+//go:build !android && linux && nativewayland
 
 package platform
 

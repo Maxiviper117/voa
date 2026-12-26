@@ -1,4 +1,4 @@
-//go:build nativevulkan && (linux || (windows && amd64))
+//go:build !android && nativevulkan && (linux || (windows && amd64))
 
 package platform
 

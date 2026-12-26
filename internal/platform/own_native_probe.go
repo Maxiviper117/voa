@@ -1,4 +1,4 @@
-//go:build linux && voa_alloc_probe
+//go:build !android && linux && voa_alloc_probe
 
 package platform
 

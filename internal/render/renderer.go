@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Maxiviper117/voa/internal/platform"
+	"github.com/Maxiviper117/voa/internal/nativehost"
+	"github.com/Maxiviper117/voa/internal/platform/display"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/motion"
@@ -54,8 +56,9 @@ func (m Layer) bounds(rect, root scene.Rect) scene.Rect {
 
 // Renderer owns the mounted tree, animation tracks and native resources on the render thread.
 type Renderer struct {
-	Window                    *platform.Window
-	Atlas                     *platform.AtlasRenderer
+	desktopAccess
+	window                    nativehost.Window
+	painter                   nativehost.Painter
 	Engine                    *motion.Engine
 	Tree                      *scene.Tree
 	Current                   scene.Scene
@@ -67,12 +70,20 @@ type Renderer struct {
 	cpuAtlasBytes             int
 }
 
-// NewRenderer binds a window and atlas to a render-thread scene consumer.
-func NewRenderer(w *platform.Window, a *platform.AtlasRenderer) *Renderer {
+// NewHostedRenderer binds the common scene consumer to a native host.
+func NewHostedRenderer(w nativehost.Window, a nativehost.Painter) *Renderer {
 	if w != nil {
 		w.UseLogicalInput()
 	}
-	return &Renderer{Window: w, Atlas: a, Engine: motion.New(), motions: map[string]Layer{}}
+	return &Renderer{window: w, painter: a, Engine: motion.New(), motions: map[string]Layer{}}
+}
+
+// Metrics returns committed drawable metrics without exposing the backend.
+func (r *Renderer) Metrics() display.Metrics {
+	if r.window == nil {
+		return display.NewMetrics(1, 1, 1, 1, 1)
+	}
+	return r.window.Metrics()
 }
 
 // Apply mounts a scene revision and reconciles retained nodes and motion tracks.
@@ -83,10 +94,10 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	if r.Current.Revision > 0 && s.Revision > r.Current.Revision+1 {
 		r.Skipped += int(s.Revision - r.Current.Revision - 1)
 	}
-	if err := r.Atlas.SyncDrawable(); err != nil {
+	if err := r.painter.SyncDrawable(); err != nil {
 		return err
 	}
-	oldMetrics := r.Window.Metrics()
+	oldMetrics := r.Metrics()
 	type old struct {
 		base, visual scene.Rect
 		vx, vy       float64
@@ -104,20 +115,22 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	if e != nil {
 		return e
 	}
-	logicalW, logicalH := r.Window.Metrics().LogicalSize()
+	logicalW, logicalH := r.Metrics().LogicalSize()
 	if logicalW != s.Width || logicalH != s.Height {
-		if e = r.Atlas.RecreateDrawable(s.Width, s.Height); e != nil {
+		if e = r.painter.RecreateDrawable(s.Width, s.Height); e != nil {
 			return e
 		}
 		r.DrawableRebuilds++
+		s.Width, s.Height = r.Metrics().LogicalSize()
 	}
-	stats, e := r.Atlas.PrepareMotionScene(next.Root)
+	stats, e := r.painter.PrepareMotionScene(next.Root)
 	if e != nil {
 		return e
 	}
 	r.preparedBytes += stats.UploadBytes
 	r.cpuAtlasBytes += stats.CPUAtlasBytes
-	metrics := r.Window.Metrics()
+	metrics := r.Metrics()
+	s.Width, s.Height = metrics.LogicalSize()
 	live := map[string]bool{}
 	for _, key := range next.Rows {
 		live[key] = true
@@ -166,26 +179,27 @@ func (r *Renderer) CPUAtlasBytes() int { return r.cpuAtlasBytes }
 func (r *Renderer) Advance(at time.Duration) { r.Engine.AdvanceTo(at) }
 
 // Present draws the current scene and optionally writes a screenshot.
-func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
+func (r *Renderer) Present(shot string) (nativehost.AtlasStats, error) {
 	if r.Tree == nil {
-		return platform.AtlasStats{}, fmt.Errorf("no scene")
+		return nativehost.AtlasStats{}, fmt.Errorf("no scene")
 	}
-	var poses []platform.LayerPose
+	var poses []rendergeo.LayerPose
 	for _, key := range r.Tree.Rows {
 		m := r.motions[key]
 		opacity := m.Opacity.Value()
 		if alpha := r.Tree.Bindings[key].Opacity; alpha > 0 {
 			opacity *= alpha
 		}
-		poses = append(poses, platform.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity, Logical: true})
+		poses = append(poses, rendergeo.LayerPose{Node: r.Tree.Nodes[key], X: m.X.Value(), Y: m.Y.Value(), Scale: m.Scale.Value(), Opacity: opacity, Logical: true})
 	}
-	st, e := r.Atlas.MotionFrame(poses, shot)
+	st, e := r.painter.MotionFrame(poses, shot)
 	if e != nil || st.Deferred {
 		return st, e
 	}
 	// Publish hit geometry only after successful native presentation. Captured pointer
 	// positions resolve using the same transforms and z-order as the last frame.
-	metrics := r.Window.Metrics()
+	metrics := r.Metrics()
+	r.Current.Width, r.Current.Height = metrics.LogicalSize()
 	p := Presented{Revision: r.Current.Revision, Focus: r.Current.Focus, FocusToken: r.Current.FocusToken}
 	addHit := func(n *scene.Node, rect scene.Rect, b scene.Binding) {
 		if n.Clip != nil {
@@ -219,17 +233,17 @@ func (r *Renderer) Present(shot string) (platform.AtlasStats, error) {
 		}
 	}
 	r.Displayed = p
-	if !r.Window.SetIMEFocus(r.presentedIME(metrics)) {
+	if !r.window.SetIMEFocus(r.presentedIME(metrics)) {
 		return st, fmt.Errorf("native input method focus rejected")
 	}
-	if err := r.Window.SetDropZones(r.presentedDrops(metrics)); err != nil {
+	if err := r.window.SetDropZones(r.presentedDrops(metrics)); err != nil {
 		return st, err
 	}
 	return st, nil
 }
 
 // Event targets native input against the frame that was presented.
-func (p Presented) Event(e platform.NativeInput) (Event, bool) {
+func (p Presented) Event(e nativehost.NativeInput) (Event, bool) {
 	base := Event{Revision: p.Revision, FocusToken: p.FocusToken}
 	switch e.Kind {
 	case 2:
@@ -287,7 +301,7 @@ func (p Presented) Point(id int, action string) (float64, float64, bool) {
 func (r *Renderer) Position(id int) float64 {
 	for _, key := range r.Tree.Rows {
 		if r.Tree.Bindings[key].Target.ID == id {
-			return r.Window.Metrics().LogicalRect(r.Tree.Nodes[key].Bounds).Y + r.motions[key].Y.Value()
+			return r.Metrics().LogicalRect(r.Tree.Nodes[key].Bounds).Y + r.motions[key].Y.Value()
 		}
 	}
 	return math.NaN()

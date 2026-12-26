@@ -1,18 +1,18 @@
 package render
 
 import (
-	"github.com/Maxiviper117/voa/internal/platform"
+	"github.com/Maxiviper117/voa/internal/platform/display"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"strings"
 )
 
-func (r *Renderer) presentedIME(metrics platform.DisplayMetrics) scene.IMEFocus {
+func (r *Renderer) presentedIME(metrics display.Metrics) scene.IMEFocus {
 	if r.Tree == nil || r.Tree.IMEKey == "" {
 		return scene.IMEFocus{}
 	}
 	key := r.Tree.IMEKey
 	n := r.Tree.Nodes[key]
-	rect := metrics.LogicalRect(r.Atlas.IMECaret(n))
+	rect := metrics.LogicalRect(r.painter.IMECaret(n))
 	for _, row := range r.Tree.Rows {
 		if key == row || strings.HasPrefix(key, row+"/") {
 			m := r.motions[row]

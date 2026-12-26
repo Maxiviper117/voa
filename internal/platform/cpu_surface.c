@@ -1,4 +1,4 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 #include "cpu_surface.h"
 #include <stdlib.h>

@@ -1,9 +1,10 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package platform
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/nativehost"
 	"time"
 )
 
@@ -55,12 +56,8 @@ func (n *Window) Event(root *Node, timeout int) (int, bool) {
 	return n.legacyTreeEvent(root, timeout)
 }
 
-// FrameStats records drawing costs and transferred bytes for a frame.
-type FrameStats struct {
-	Layout, Paint, Upload, Present time.Duration
-	Bytes                          int
-	Nodes                          int
-}
+// FrameStats is the common frame statistics contract.
+type FrameStats = nativehost.FrameStats
 
 // Backend returns the renderer and graphics device names.
 func (n *Window) Backend() (string, string) {

@@ -1,4 +1,4 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package platform
 
@@ -9,6 +9,7 @@ import "C"
 import (
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/icons"
+	"github.com/Maxiviper117/voa/internal/nativehost"
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/style"
@@ -59,16 +60,8 @@ type glyphRun struct {
 	resolvedFont                  fontKey
 }
 
-// AtlasStats records cache activity, uploads, geometry and timing for an atlas frame.
-type AtlasStats struct {
-	Deferred                                                                            bool
-	NewGlyphs, NewIcons, CacheHits, ShapeMisses, UploadBytes, Quads, GeometryCalls      int
-	CPUAtlasBytes, PresentationBytes, DirtyPixels, DirtyTiles, DirectRects, FullRepaint int
-	GeometryUploadBytes, DynamicGeometryBytes, StagingBytes                             int
-	Layout, Prepare, Submit                                                             time.Duration
-	RasterQueue, RasterEnd, TextureUpload, SDLDraw, SDLFlush, Present                   time.Duration
-	TileDamage, TileReplay, TileJoin, TileCopy                                          time.Duration
-}
+// AtlasStats is the common native presentation statistics contract.
+type AtlasStats = nativehost.AtlasStats
 
 // AtlasRenderer caches shaped text, rasterized glyphs and icons for a native window.
 type AtlasRenderer struct {

@@ -2,12 +2,11 @@ package ui
 
 import (
 	"github.com/Maxiviper117/voa/behavior"
-	"github.com/Maxiviper117/voa/internal/platform"
 	"github.com/Maxiviper117/voa/internal/scene"
 )
 
 // ControlInput carries native input into the control dispatch path.
-type ControlInput = platform.ControlInput
+type ControlInput = scene.ControlInput
 
 // PointerType identifies the source of a native pointer contact.
 type PointerType = scene.PointerType

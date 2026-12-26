@@ -1,5 +1,3 @@
-//go:build linux || (windows && amd64)
-
 package app
 
 import (
@@ -9,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/Maxiviper117/voa/internal/platform"
+	"github.com/Maxiviper117/voa/internal/nativehost"
 	engine "github.com/Maxiviper117/voa/internal/render"
 	transport "github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/ui"
@@ -344,29 +342,34 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 	}
 }
 
-// Run owns the native event pump and render clock until quit or cancellation.
-func Run[M, Msg any](parent context.Context, p Program[M, Msg]) error {
-	return run(parent, p, nil)
+// RunHosted runs the actual application actor, ordered input and present
+// receipt loop on a supplied native window and scene painter. The caller
+// constructs them on the native owner thread; RunHosted owns their close
+// sequence. Native-only launchers bind their lifecycle/input adapters here.
+func RunHosted[M, Msg any](parent context.Context, p Program[M, Msg], w nativehost.Window, atlas nativehost.Painter) error {
+	if w == nil || atlas == nil {
+		return fmt.Errorf("missing native host or scene painter")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	return runHostedLoop(parent, p, w, atlas, engine.NewHostedRenderer(w, atlas), nil, 64, nil)
 }
 
-func run[M, Msg any](parent context.Context, p Program[M, Msg], test *playback) error {
-	return runLoop(parent, p, test, 64, nil)
+// Optional desktop playback and native acceptance instrumentation share
+// the production owner loop without being required by a mobile build.
+type loopPlayback interface {
+	active() bool
+	recordRender(time.Duration)
+	advance(*engine.Renderer, *transport.Queue, bool) (bool, error)
 }
-
-// frameProbe runs only on the window owner thread in native acceptance tests.
 type frameProbe func(*engine.Renderer, bool, bool) error
 
-func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playback, capacity int, probe frameProbe) error {
-	w, atlas, err := ui.OpenRenderer(p.Window.Title, p.Window.Width, p.Window.Height, p.Window.Renderer)
-	if err != nil {
-		return err
-	}
+func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nativehost.Window, atlas nativehost.Painter, r *engine.Renderer, test loopPlayback, capacity int, probe frameProbe) error {
 	defer w.Close()
 	defer atlas.Close()
-	r := engine.NewRenderer(w, atlas)
 	ctx, cancel := context.WithCancel(parent)
 	a := newActor(ctx, p, capacity)
-	wake := w.NewFrameWake()
+	wake := w.WakeNotifier()
 	pulse := make(chan struct{}, 1)
 	a.mail.SetNotifier(func() {
 		select {
@@ -442,7 +445,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 				}
 				pace.Presented(now, time.Since(start))
 				if test != nil {
-					test.report.Render = append(test.report.Render, time.Since(before))
+					test.recordRender(time.Since(before))
 				}
 			}
 		}
@@ -488,13 +491,13 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			default:
 			}
 		}
-		playing := test != nil && (test.receipt != nil || test.waiting != 0)
+		playing := test != nil && test.active()
 		// Never remove an ordered native event until there is room to
 		// accept it. Lifecycle processing and rendering continue even
 		// while the actor is blocked or a control receipt is in flight.
 		blocked := playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision || r.Displayed.Revision == 0 || w.NeedsRedraw()
 		if blocked {
-			quit, err := platform.PumpLifecycle(w)
+			quit, err := w.PumpLifecycle()
 			if liveErr != nil {
 				return liveErr
 			}
@@ -563,7 +566,7 @@ func runLoop[M, Msg any](parent context.Context, p Program[M, Msg], test *playba
 			}
 		} else {
 			raw := w.PollControl(engine.PollMilliseconds(wait))
-			input := platform.NativeInput{Kind: raw.Kind, X: raw.X, Y: raw.Y, Key: raw.Key, Text: raw.Text}
+			input := nativehost.NativeInput{Kind: raw.Kind, X: raw.X, Y: raw.Y, Key: raw.Key, Text: raw.Text}
 			if raw.PointerType != 0 && !raw.Primary || raw.Kind > 5 {
 				input.Kind = 3
 			}

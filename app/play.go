@@ -1,4 +1,4 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package app
 
@@ -142,3 +142,6 @@ func (t *playback) advance(r *engine.Renderer, in *transport.Queue, controls boo
 	t.steps = t.steps[1:]
 	return false, nil
 }
+
+func (t *playback) active() bool                 { return t.receipt != nil || t.waiting != 0 }
+func (t *playback) recordRender(d time.Duration) { t.report.Render = append(t.report.Render, d) }

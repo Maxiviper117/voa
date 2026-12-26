@@ -1,7 +1,7 @@
 package render
 
 import (
-	"github.com/Maxiviper117/voa/internal/platform"
+	"github.com/Maxiviper117/voa/internal/platform/display"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"strings"
 )
@@ -9,7 +9,7 @@ import (
 // presentedDrops returns exactly the clipped, visible target regions in paint
 // order. Animated rows use the same transforms as hit testing. Native adapters
 // get only numeric generations and rectangles, never actor callbacks.
-func (r *Renderer) presentedDrops(metrics platform.DisplayMetrics) []scene.DropZone {
+func (r *Renderer) presentedDrops(metrics display.Metrics) []scene.DropZone {
 	if r.Tree == nil || len(r.Tree.DropKeys) == 0 {
 		return nil
 	}

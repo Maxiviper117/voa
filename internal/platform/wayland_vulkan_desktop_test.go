@@ -1,4 +1,4 @@
-//go:build linux && nativewayland && nativevulkan
+//go:build !android && linux && nativewayland && nativevulkan
 
 package platform
 
