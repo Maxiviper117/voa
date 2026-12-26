@@ -35,7 +35,7 @@ func (f SceneFonts) Shape(s style.Style, text string) (rendergeo.TextRun, error)
 	out.Masks = func(x, baseline float64, emit func(*rendergeo.MaskEntry, float64, float64) error) error {
 		for _, g := range run.Glyphs {
 			ix, iy, phase := textmask.Placement(x+g.X, baseline+g.Y, req.Mono)
-			m, e := f.Cache.Raster(MaskKey{Face: g.Face, Glyph: g.Glyph, Size: req.Size, Phase: phase})
+			m, e := f.Cache.Raster(glyphKey(g, req.Size, phase, uint32(s.FG)))
 			if e != nil {
 				return e
 			}

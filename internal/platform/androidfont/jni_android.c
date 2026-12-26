@@ -50,14 +50,14 @@ uint8_t *voa_font_shape(uintptr_t e, uintptr_t p, const uint16_t *text, int coun
     return out;
 }
 uint8_t *voa_font_mask(uintptr_t e, uintptr_t p, uint32_t face, uint32_t glyph,
-                       float size, int phase, size_t *length) {
+                       float size, int phase, uint32_t foreground, size_t *length) {
     JNIEnv *env=(JNIEnv*)e; jobject provider=(jobject)p;
     if ((*env)->PushLocalFrame(env,4)<0) {failed(env);return NULL;}
     uint8_t *out=NULL;
     jclass cls=(*env)->GetObjectClass(env,provider);
-    jmethodID method=cls?(*env)->GetMethodID(env,cls,"mask","(IIFI)[B"):NULL;
+    jmethodID method=cls?(*env)->GetMethodID(env,cls,"mask","(IIFII)[B"):NULL;
     if (!failed(env) && method) {
-        jbyteArray result=(jbyteArray)(*env)->CallObjectMethod(env,provider,method,(jint)face,(jint)glyph,(jfloat)size,(jint)phase);
+        jbyteArray result=(jbyteArray)(*env)->CallObjectMethod(env,provider,method,(jint)face,(jint)glyph,(jfloat)size,(jint)phase,(jint)foreground);
         out=copy_result(env,result,(32u<<20)+16,length);
     }
     (*env)->PopLocalFrame(env,NULL);

@@ -15,7 +15,7 @@ type PixelSpan struct {
 	Alpha uint8
 }
 
-// MaskPaint maps a crop of an immutable grayscale mask onto an affine quad.
+// MaskPaint maps a crop of an immutable grayscale or premultiplied color glyph onto an affine quad.
 // P0 is the top-left destination corner, P1 the top-right, and P3 bottom-left.
 // Glyph selects linear-light coverage composition; icons use ordinary RGB
 // source-over so shape/icon paint colors remain consistent.
@@ -421,6 +421,10 @@ func (c *RetainedCanvas) paintAlignedMask(p MaskPaint, m *Mask, x, y int, clip i
 
 func (c *RetainedCanvas) paintMask(p MaskPaint, clip image.Rectangle) {
 	if clip.Empty() {
+		return
+	}
+	if p.Mask.IsColor() {
+		c.paintColor(p, clip)
 		return
 	}
 	dx, dy := p.P1.X-p.P0.X, p.P1.Y-p.P0.Y

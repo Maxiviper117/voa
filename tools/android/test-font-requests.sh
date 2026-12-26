@@ -14,3 +14,7 @@ java -m jdk.compiler/com.sun.tools.javac.Main -d "$out" \
  "$root/java/io/voa/fontprobe/BundledFonts.java" \
  "$root/test/io/voa/fontprobe/BundledFontsTest.java"
 java -cp "$out" io.voa.fontprobe.BundledFontsTest "$out/font-wire.bin"
+java -m jdk.compiler/com.sun.tools.javac.Main -d "$out" \
+ "$root/java/io/voa/fontprobe/ColorGlyph.java" \
+ "$root/test/io/voa/fontprobe/ColorGlyphTest.java"
+java -cp "$out" io.voa.fontprobe.ColorGlyphTest

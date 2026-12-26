@@ -13,13 +13,12 @@ Wire format, little endian, exact lengths:
 
 * Run: three float32 metrics (width, positive ascent, positive descent), uint32
   glyph count and caret count; glyph entries (face, glyph, float32 x/y); caret
-  entries (UTF-16 offset, primary x, secondary x). The decoder validates an
+  entries (UTF-16 offset, primary x, secondary x). The high bit of the face word marks a color-capable face; the remaining ID is in 1..4096. The decoder validates an
   offset at every Unicode scalar boundary and translates to UTF-8 bytes. A
   glyph is not a character. These are native caret positions, not a claim of
   grapheme navigation parity.
 * Mask: uint32 width/height, signed int32 left/top offsets relative to baseline,
-  then exactly width×height alpha bytes. Android bitmap row padding is stripped.
-  Zero-area masks have no coverage. Unsupported color layers are grayscale.
+  then exactly width×height alpha bytes, or width×height premultiplied ARGB32 little-endian words when the high bit of the width word is set. Android bitmap row padding is stripped. Color payloads are capped at 8 Mi pixels, alpha at 32 Mi pixels. Zero-area masks have no coverage. Unsupported OS color font features remain device-dependent.
 
 JNI local references are bounded to each call; raw JNIEnv and provider refs are
 borrowed only during their originating Java callback. Cache misses fail closed,
@@ -73,9 +72,7 @@ rejected runs cannot exhaust the native identity table. Retained mask
 references remain immutable across Go cache eviction. The native probe
 uses explicit generic families and reports whether a native variable
 weight is actually accepted on a given device, never treating a rejected
-probe as success. Android composition still uses individual grayscale
-coverage masks. Color glyphs, optical-size policy parity,
-and actual device execution remain separate acceptance gates.
+probe as success. Android composition supports grayscale masks and individual native color glyphs. Optical-size parity and actual device execution remain separate acceptance gates.
 
 Run `bash tools/android/test-font-requests.sh` for JVM-only validation of
 request bounds, exact effective axes and synthetic SFNT/TTC axis-table
@@ -90,3 +87,22 @@ is cached under a strict request. Controlled applications may explicitly map
 this error to a model message through `Program.RecoverFont`; the host retires
 input and mounts a fresh revision after that actor receipt. The font provider
 never clears axes itself. See the Android example for the model-backed policy.
+
+
+## Native color glyphs
+
+The selected face's bounded SFNT/TTC table directory determines whether a
+color glyph is possible (COLR, CBDT, sbix or SVG). Capability is not a claim
+that every glyph in that face is colored. Candidate glyphs use an opaque
+authored foreground and one native ARGB_8888 glyph bitmap; the native
+foreground is part of that candidate's raster key, since some COLR layers
+depend on it. Ordinary faces keep the same alpha mask keys and painter.
+Native raw ABGR words (Android Bitmap.Config documentation) are converted
+to little-endian premultiplied ARGB without unpremultiplication. The Go
+decoder rejects malformed dimensions, format mismatch and non-premultiplied
+channels. Voa's retained CPU compositor owns immutable color samples, clip,
+source-over opacity once, fractional translation and affine sampling;
+intrinsic pixels are never recolored or filtered through a grayscale mask.
+No native UI painter or external rendering dependency is introduced.
+The Android probe builds with SDK35/API31, but actual device emoji/font
+coverage and native raster fidelity still require device acceptance.

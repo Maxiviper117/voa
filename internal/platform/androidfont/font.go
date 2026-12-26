@@ -63,9 +63,10 @@ type MaskKey struct {
 	Face, Glyph uint32
 	Size        float32
 	Phase       uint8
+	Foreground  uint32 // opaque RGB, only for color-capable faces
 }
 
-// Mask retains immutable grayscale coverage plus baseline-relative bounds.
+// Mask retains immutable grayscale coverage or native premultiplied color plus baseline-relative bounds.
 type Mask struct {
 	Pixels    *ownraster.Mask
 	Left, Top int
@@ -80,6 +81,20 @@ type Provider interface {
 }
 
 const maxGlyphs = 16384
+const colorFace uint32 = 1 << 31
+
+func validFace(face uint32) bool {
+	id := face &^ colorFace
+	return id >= 1 && id <= 4096
+}
+
+func glyphKey(g Glyph, size float32, phase uint8, rgb uint32) MaskKey {
+	k := MaskKey{Face: g.Face, Glyph: g.Glyph, Size: size, Phase: phase}
+	if g.Face&colorFace != 0 {
+		k.Foreground = rgb & 0xffffff
+	}
+	return k
+}
 
 func finite(v float64) bool     { return !math.IsNaN(v) && !math.IsInf(v, 0) && math.Abs(v) <= 1<<24 }
 func u(b []byte, i int) uint32  { return binary.LittleEndian.Uint32(b[i : i+4]) }
@@ -120,7 +135,7 @@ func DecodeRun(r Request, b []byte) (Run, error) {
 	pos := 20
 	for i := range out.Glyphs {
 		g := Glyph{Face: u(b, pos), Glyph: u(b, pos+4), X: f(b, pos+8), Y: f(b, pos+12)}
-		if g.Face == 0 || !finite(g.X) || !finite(g.Y) {
+		if !validFace(g.Face) || !finite(g.X) || !finite(g.Y) {
 			return bad()
 		}
 		out.Glyphs[i] = g
@@ -146,19 +161,38 @@ func DecodeRun(r Request, b []byte) (Run, error) {
 	return out, nil
 }
 
-// DecodeMask accepts precisely one packed ALPHA_8 glyph, not a UI bitmap.
+// DecodeMask accepts one packed ALPHA_8 or premultiplied ARGB glyph, not a UI bitmap.
 func DecodeMask(b []byte) (Mask, error) {
 	if len(b) < 16 {
 		return Mask{}, fmt.Errorf("invalid native glyph mask")
 	}
-	w, h := int(u(b, 0)), int(u(b, 4))
+	colored := u(b, 0)&colorFace != 0
+	w, h := int(u(b, 0)&^colorFace), int(u(b, 4))
 	n, e := textmask.Dimensions(w, h)
-	if e != nil || len(b) != 16+n {
+	if e != nil || (colored && n > 8<<20) {
+		return Mask{}, fmt.Errorf("invalid native glyph mask size")
+	}
+	bytesPerPixel := 1
+	if colored {
+		bytesPerPixel = 4
+	}
+	if len(b) != 16+n*bytesPerPixel {
 		return Mask{}, fmt.Errorf("invalid native glyph mask size")
 	}
 	left, top := int(int32(u(b, 8))), int(int32(u(b, 12)))
 	if left < -16384 || left > 16384 || top < -16384 || top > 16384 {
 		return Mask{}, fmt.Errorf("invalid mask origin")
+	}
+	if colored {
+		if n == 0 {
+			return Mask{Left: left, Top: top}, nil
+		}
+		pixels := make([]uint32, n)
+		for i := range pixels {
+			pixels[i] = u(b, 16+i*4)
+		}
+		m, e := ownraster.NewColorGlyph(w, h, pixels)
+		return Mask{Pixels: m, Left: left, Top: top}, e
 	}
 	pixels, e := textmask.Alpha(w, h, b[16:len(b):len(b)])
 	return Mask{Pixels: pixels, Left: left, Top: top}, e
@@ -210,7 +244,7 @@ func (c *Cache) Shape(r Request) (Run, error) {
 
 // Raster reuses phase-specific immutable coverage.
 func (c *Cache) Raster(k MaskKey) (Mask, error) {
-	if k.Face == 0 || !(k.Size >= 1 && k.Size <= 1024) || k.Phase > 3 {
+	if !validFace(k.Face) || k.Foreground > 0xffffff || (k.Face&colorFace == 0 && k.Foreground != 0) || !(k.Size >= 1 && k.Size <= 1024) || k.Phase > 3 {
 		return Mask{}, fmt.Errorf("invalid glyph identity")
 	}
 	if m, ok := c.masks[k]; ok {
@@ -221,6 +255,9 @@ func (c *Cache) Raster(k MaskKey) (Mask, error) {
 		return Mask{}, e
 	}
 	if m.Pixels != nil {
+		if m.Pixels.IsColor() != (k.Face&colorFace != 0) {
+			return Mask{}, fmt.Errorf("native glyph format mismatch")
+		}
 		m.entry = &rendergeo.MaskEntry{Mask: m.Pixels, Glyph: true, PPEM: float64(k.Size)}
 	}
 	cost := m.Pixels.StorageBytes()
@@ -245,7 +282,7 @@ func (c *Cache) Draw(canvas *ownraster.RetainedCanvas, r Request, x, base float6
 	}
 	for _, g := range run.Glyphs {
 		ix, iy, phase := textmask.Placement(x+g.X, base+g.Y, r.Mono)
-		m, e := c.Raster(MaskKey{Face: g.Face, Glyph: g.Glyph, Size: r.Size, Phase: phase})
+		m, e := c.Raster(glyphKey(g, r.Size, phase, color))
 		if e != nil {
 			return Run{}, e
 		}
