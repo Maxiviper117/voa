@@ -234,14 +234,23 @@ set `VOA_TEST_SELECTION=1` and run
 `go test -tags=sdl3gpu,blend2d -count=1 ./internal/platform`.
 Run `tla -config model/renderer.cfg model/Renderer.tla` with tla-ts.
 
-## Android native CPU presentation (device probe)
+## Native Android applications (debug APK)
 
-The Android CPU surface adapter uses the shared Voa damage and display
-metrics contract, actual `ANativeWindow_lock` / unlock-and-post, and
-generation-bound surface leases. The [NativeActivity probe](tools/android/README.md)
-builds genuine Android arm64 and x86-64 libraries and optionally an aligned
-debug APK. This is a native surface canary, not the complete Voa Android app
-host; real device acceptance and app/input/font integration remain pending.
+Voa runs its own typed Go `app.Program`, controls, layout and CPU renderer
+on an Android SurfaceView. Android supplies lifecycle, input, clipboard,
+native glyph masks and supported accessibility semantics; no SDL or WebView
+is required. Register a fresh program factory in your own Go main package
+using `android.Register` in `init`, then run:
+
+```sh
+go run github.com/Maxiviper117/voa/cmd/voa-android \
+  -id com.example.counter -label "My Counter" -out ./dist/android
+```
+
+See the [Android toolchain instructions and standalone counter example](tools/android/README.md#package-your-own-go-application-android-api-31).
+The packager cross-links actual ARM64 and x86-64 libraries into an aligned,
+debug-signed API-31+ APK with your own application ID. Actual emulator/device,
+TalkBack, release packaging and Android GPU acceptance remain outstanding.
 
 ## Native text input transactions
 
@@ -254,8 +263,7 @@ change the committed value or selection, and a commit replaces the marked
 range instead of unioning it with selection. Explicit successor ranges are
 validated atomically before publishing the model or rendering the preedit.
 See [the editor contract](internal/scene/IME.md) for native adapter rules.
-The [shared native owner](internal/platform/imeowner/README.md) supports synchronous UTF-16 query shadow, nested batches, and exact presented actor receipt without speculative model writes. This portable contract does not imply that native macOS and Android hosts
-have been implemented or verified.
+The [shared native owner](internal/platform/imeowner/README.md) supports synchronous UTF-16 query shadow, nested batches, and exact presented actor receipt without speculative model writes. The shared contract is also used by the Android native host; platform runtime acceptance requires actual device testing. Native macOS host integration remains pending.
 
 ## Experimental SDL3 GPU backend
 

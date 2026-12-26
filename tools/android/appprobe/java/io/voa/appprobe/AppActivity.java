@@ -484,6 +484,11 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         Display display = getDisplay();
         int refresh = display == null ? 60 : Math.round(display.getRefreshRate());
         session = create(refresh);
+        if (session == 0) {
+            Log.e("VoaAppProbe", "no registered native program");
+            finish();
+            return;
+        }
         final long handle = session;
         redraws = Executors.newSingleThreadExecutor();
         worker = new Thread(() -> {

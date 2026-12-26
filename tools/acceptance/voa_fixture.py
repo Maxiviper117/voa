@@ -1152,3 +1152,20 @@ class AndroidAccessibilitySelect:
     def select_current(self): return int(self.report["SelectCurrent"])
     def cancel_preserves(self): return int(self.report["CancelPreserves"])
     def privacy_after(self): return int(self.report["PrivacyAfter"])
+
+
+class AndroidRegistration:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_REGISTER_REPORT"]) / "registration.json").read_text())
+    def missing(self): return int(self.report["Missing"])
+    def nil_rejected(self): return int(self.report["NilRejected"])
+    def registered(self): return int(self.report["Registered"])
+    def lazy(self): return int(self.report["Lazy"])
+    def duplicate_rejected(self): return int(self.report["DuplicateRejected"])
+    def first_frame(self): return int(self.report["FirstFrame"])
+    def first_changes(self): return int(self.report["FirstChanges"])
+    def one_start(self): return int(self.report["OneStart"])
+    def fresh_session(self): return int(self.report["FreshSession"])
+    def factory_failure(self): return int(self.report["FactoryFailure"])
