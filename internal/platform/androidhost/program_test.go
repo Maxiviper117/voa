@@ -1,0 +1,208 @@
+package androidhost
+
+import (
+	"context"
+	"encoding/json"
+	"image"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Maxiviper117/voa/app"
+	"github.com/Maxiviper117/voa/internal/nativehost"
+	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/androiddemo"
+	"github.com/Maxiviper117/voa/internal/platform/androidfont"
+	"github.com/Maxiviper117/voa/internal/platform/androidsurface"
+	"github.com/Maxiviper117/voa/internal/scene"
+)
+
+// Controlled font masks intentionally do not stand in for Android device
+// execution. The same actual native APK program/host/CPU painter is exercised.
+type fontFixture struct{}
+
+func (fontFixture) Shape(r androidfont.Request) (androidfont.Run, error) {
+	var out androidfont.Run
+	out.Ascent = float64(r.Size) * .75
+	out.Descent = float64(r.Size) * .25
+	for off := 0; off < len(r.Text); {
+		rr, n := utf8.DecodeRuneInString(r.Text[off:])
+		out.Carets = append(out.Carets, androidfont.Caret{Byte: off, Primary: out.Width, Secondary: out.Width})
+		out.Glyphs = append(out.Glyphs, androidfont.Glyph{Face: 1, Glyph: uint32(rr), X: out.Width})
+		out.Width += float64(r.Size) * .55
+		off += n
+	}
+	out.Carets = append(out.Carets, androidfont.Caret{Byte: len(r.Text), Primary: out.Width, Secondary: out.Width})
+	return out, nil
+}
+func (fontFixture) Raster(k androidfont.MaskKey) (androidfont.Mask, error) {
+	return androidfont.Mask{Pixels: ownraster.NewMask(4, 5, []byte{0, 255, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255}), Top: -5}, nil
+}
+
+type imageDrawable struct {
+	*drawable
+	mu     sync.Mutex
+	pixels []uint32
+}
+
+func (d *imageDrawable) Submit(s *ownraster.Surface, rects []image.Rectangle) (int, error) {
+	n, e := d.drawable.Submit(s, rects)
+	if e != nil {
+		return n, e
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.pixels) != len(s.Pixels) {
+		d.pixels = make([]uint32, len(s.Pixels))
+	}
+	for _, r := range rects {
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			lo, hi := y*s.W+r.Min.X, y*s.W+r.Max.X
+			copy(d.pixels[lo:hi], s.Pixels[lo:hi])
+		}
+	}
+	return n, nil
+}
+func (d *imageDrawable) capture() []uint32 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.pixels)
+}
+
+type targets struct{ toggle, slider, reset scene.Rect }
+type observedPainter struct {
+	*nativehost.CPUPainter
+	bounds chan targets
+}
+
+func parentOf(root, target *scene.Node) *scene.Node {
+	for _, c := range root.Children {
+		if c == target {
+			return root
+		}
+		if p := parentOf(c, target); p != nil {
+			return p
+		}
+	}
+	return nil
+}
+func (p *observedPainter) PrepareMotionScene(root *scene.Node) (nativehost.AtlasStats, error) {
+	st, e := p.CPUPainter.PrepareMotionScene(root)
+	if e != nil || st.Deferred {
+		return st, e
+	}
+	toggle, label, reset := root.Find("Native switch"), root.Find("40%"), root.Find("Reset settings")
+	if toggle != nil && label != nil && reset != nil {
+		slider := parentOf(root, label)
+		if slider != nil && len(slider.Children) > 0 {
+			select {
+			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds}:
+			default:
+			}
+		}
+	}
+	return st, nil
+}
+
+func TestAndroidAppProgramTouch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	h := New(120)
+	d := &imageDrawable{drawable: newDrawable()}
+	if !h.Attach(androidsurface.Info{Epoch: 1, Width: 360, Height: 640, Density: 1}, d) {
+		t.Fatal("attach")
+	}
+	p := androiddemo.Program(func(e error) { t.Log(e) })
+	p.History = &app.History[androiddemo.Model, androiddemo.Message]{}
+	painter, e := nativehost.NewCPUPainter(h, androidfont.SceneFonts{Cache: androidfont.NewCache(fontFixture{})})
+	if e != nil {
+		t.Fatal(e)
+	}
+	observed := &observedPainter{CPUPainter: painter, bounds: make(chan targets, 1)}
+	initial, ok := h.Redraw(1)
+	if !ok {
+		t.Fatal("redraw")
+	}
+	done := make(chan error, 1)
+	go func() { done <- app.RunHosted(ctx, p, h, observed) }()
+	defer func() {
+		h.Stop()
+		select {
+		case e := <-done:
+			if e != nil {
+				t.Error(e)
+			}
+		case <-time.After(time.Second):
+			t.Error("actor failed to stop")
+		}
+	}()
+	if !h.WaitRedraw(ctx, 1, initial) {
+		t.Fatal("initial native receipt")
+	}
+	var bounds targets
+	select {
+	case bounds = <-observed.bounds:
+	case <-ctx.Done():
+		t.Fatal("no control layout")
+	}
+	first := d.capture()
+	tap := func(id uint64, b scene.Rect) {
+		t.Helper()
+		x, y := b.X+b.W/2, b.Y+b.H/2
+		if !h.Touch(1, id, 7, x, y) || !h.Touch(1, id, 2, x, y) {
+			t.Fatal("touch rejected", b)
+		}
+	}
+	modelWhen := func(predicate func(androiddemo.Model) bool) androiddemo.Model {
+		t.Helper()
+		for {
+			entries := p.History.Entries()
+			if len(entries) > 0 {
+				story, e := p.History.Replay(p, entries[len(entries)-1].Sequence)
+				if e != nil {
+					t.Fatal(e)
+				}
+				m := story.Model()
+				story.Close()
+				if predicate(m) {
+					ticket, ok := h.Redraw(1)
+					if !ok || !h.WaitRedraw(ctx, 1, ticket) {
+						t.Fatal("typed update did not reach native surface")
+					}
+					return m
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("native control transition missed")
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}
+	tap(1, bounds.toggle)
+	modelWhen(func(m androiddemo.Model) bool { return !m.Enabled })
+	if slices.Equal(first, d.capture()) {
+		t.Fatal("switch changed model but not native pixels")
+	}
+	track := bounds.slider
+	if !h.Touch(1, 2, 7, track.X+track.W*.4, track.Y+track.H/2) ||
+		!h.Touch(1, 2, 6, track.X+track.W*.85, track.Y+track.H/2) ||
+		!h.Touch(1, 2, 2, track.X+track.W*.85, track.Y+track.H/2) {
+		t.Fatal("slider drag rejected")
+	}
+	changed := modelWhen(func(m androiddemo.Model) bool { return m.Volume > 70 })
+	tap(3, bounds.reset)
+	reset := modelWhen(func(m androiddemo.Model) bool { return m.Enabled && m.Volume == 40 && m.Count == 1 })
+	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1}
+		b, _ := json.Marshal(report)
+		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	t.Logf("real Android demo Program: slider %d -> reset %d, %d surface posts", changed.Volume, reset.Volume, d.posts.Load())
+}
