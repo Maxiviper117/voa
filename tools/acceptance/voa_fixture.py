@@ -1210,3 +1210,20 @@ class AndroidFontStyle:
     def idle(self): return int(self.report["Idle"])
     def run_eviction(self): return int(self.report["RunEviction"])
     def retained_mask(self): return int(self.report["RetainedMask"])
+
+class AndroidBundledFonts:
+    def set_fixture(self, fixture):
+        if fixture != "native": raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_BUNDLED_FONT_REPORT"]) / "bundled-font.json").read_text())
+    def registered(self): return int(self.report["Register"])
+    def immutable(self): return int(self.report["Immutable"])
+    def duplicate(self): return int(self.report["Duplicate"])
+    def namespace(self): return int(self.report["Namespace"])
+    def malformed(self): return int(self.report["Malformed"])
+    def index(self): return int(self.report["Index"])
+    def atomic(self): return int(self.report["Atomic"])
+    def size(self): return int(self.report["Size"])
+    def second(self): return int(self.report["Second"])
+    def concurrent(self): return int(self.report["Concurrent"])
+    def frozen(self): return int(self.report["Frozen"])
+    def wire(self): return int(self.report["Wire"])

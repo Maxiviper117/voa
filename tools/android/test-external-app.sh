@@ -7,6 +7,7 @@ mkdir -p "$out"; out="$(realpath "$out")"
 module="$(mktemp -d)"
 trap 'rm -rf -- "$module"' EXIT
 cp "$repo/tools/android/example/"*.go "$module/"
+mkdir "$module/fonts"; cp "$repo/tools/android/example/fonts/voa-fixture.ttf" "$module/fonts/"
 (
  cd "$module"
  go mod init example.com/independent-counter
@@ -83,7 +84,7 @@ assert imports == {'libandroid.so','liblog.so','libdl.so','libc.so'}, imports
 PY
  done
 done
-python3 - "$out" <<'PY'
+python3 - "$out" "$repo" <<'PY'
 from pathlib import Path
 import zipfile,sys
 root=Path(sys.argv[1])
@@ -92,6 +93,8 @@ with zipfile.ZipFile(root/"counter/voa-app.apk") as app, zipfile.ZipFile(root/"p
     for abi in ("arm64-v8a","x86_64"):
         path=f"lib/{abi}/libvoa_app_probe.so"
         a,b=app.read(path),probe.read(path)
+        fixture=(Path(sys.argv[2])/"tools/android/example/fonts/voa-fixture.ttf").read_bytes()
+        assert fixture in a and fixture not in b
         assert a!=b and b"Independent Counter" in a and b"Voa / Android" in b
         assert b"Voa / Android" not in a and b"Independent Counter" not in b
 PY

@@ -8,3 +8,9 @@ java -m jdk.compiler/com.sun.tools.javac.Main -d "$out" \
  "$root/java/io/voa/fontprobe/FontRequest.java" \
  "$root/test/io/voa/fontprobe/FontRequestTest.java"
 java -cp "$out" io.voa.fontprobe.FontRequestTest
+repo="$(cd "$root/../../.." && pwd)"
+(cd "$repo" && VOA_ANDROID_BUNDLED_FONT_REPORT="$out" go test ./android -run '^TestAndroidBundledFontContract$' -count=1)
+java -m jdk.compiler/com.sun.tools.javac.Main -d "$out" \
+ "$root/java/io/voa/fontprobe/BundledFonts.java" \
+ "$root/test/io/voa/fontprobe/BundledFontsTest.java"
+java -cp "$out" io.voa.fontprobe.BundledFontsTest "$out/font-wire.bin"
