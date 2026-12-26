@@ -194,3 +194,50 @@ The current adapter exposes seven supported roles (not full native accessibility
 editor accessibility or arbitrary semantic roles).
 Controlled host/actor assertions and APK compilation do not prove TalkBack
 or emulator/device execution.
+
+## Package your own Go application (Android API 31+)
+
+The reusable Android adapter now runs a Go application supplied by its own
+module, not only Voa's internal probe. Use a Linux build host with the SDK/NDK,
+JDK and tools above. From your own Go main package (with Voa as a dependency):
+
+```go
+func init() {
+    if err := android.Register(program); err != nil {
+        panic(err)
+    }
+}
+func main() {} // the shared library starts through Android, not main()
+```
+
+`program` returns a fresh `app.Program[Model, Message]` on every Activity
+creation. Import `github.com/Maxiviper117/voa/android` and build the ordinary
+typed model, message and UI using `app` and `ui`. See
+[the complete independent counter](example/main.go). For native controls use
+`app.Controls`, which retains the shared behavior, IME and accessibility paths.
+
+```sh
+go run github.com/Maxiviper117/voa/cmd/voa-android \
+  -id com.example.counter -label "My Counter" -out ./dist/android
+```
+
+This resolves the same Voa module version selected by your app (including
+a local replace), compiles the shipped Java Activity and JNI bridge, links
+your own Go main package for ARM64 and x86-64 and produces
+`dist/android/voa-app.apk`. The custom application ID, version and label
+are in the APK manifest; the fully qualified Activity class is a shared
+implementation detail. Keep the output directory's debug signing key for
+rebuilds; use a different output directory for a different application.
+No external app imports Voa internal packages or copies JNI source.
+
+This is a **debug APK** with Voa's own CPU rendering and no SDL/WebView;
+release signing, AAB/Play publishing, custom app icons, Android lifecycle
+persistence, GPU acceleration and full mobile accessibility remain separate
+work. Additional native shared-library packaging is not supported yet.
+The clean-module test is
+`bash tools/android/test-external-app.sh /absolute/path/to/output`: it
+builds the independent counter and original probe, checks their distinct
+manifest identities, identical Android adapter dex, different Go program
+libraries, SDK/ABI/imports, 16 KiB alignment and debug signatures. It does
+not assert installation or execution on a phone; that still needs real
+emulator/device acceptance.
