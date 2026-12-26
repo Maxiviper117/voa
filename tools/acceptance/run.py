@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
 PAGES = {
     "AndroidAccessibility": ("internal/platform/androidhost", "TestAndroidAccessibilityContract", "VOA_ANDROID_ACCESS_REPORT", 23, []),
-    "AndroidAccessibilityApp": ("internal/platform/androidhost", "TestAndroidAccessibilityProgram", "VOA_ANDROID_ACCESS_APP_REPORT", 16, []),
+    "AndroidAccessibilityApp": ("internal/platform/androidhost", "TestAndroidAccessibilityProgram", "VOA_ANDROID_ACCESS_APP_REPORT", 26, []),
 
     "PortableIcons": ("internal/platform", "TestPortableIconParity", "VOA_ICON_PARITY_REPORT", 3, []),
     "AndroidDeadKey": ("internal/platform/androidhost", "TestAndroidDeadKeyContract", "VOA_ANDROID_DEAD_REPORT", 21, []),

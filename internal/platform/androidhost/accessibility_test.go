@@ -17,6 +17,7 @@ import (
 	"github.com/Maxiviper117/voa/internal/platform/androidfont"
 	"github.com/Maxiviper117/voa/internal/platform/androidsurface"
 	"github.com/Maxiviper117/voa/internal/scene"
+	"github.com/Maxiviper117/voa/ui"
 )
 
 func TestAndroidAccessibilityContract(t *testing.T) {
@@ -140,8 +141,16 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 			}
 		}
 	}
-	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 3 })
-	n := first.Nodes[0]
+	find := func(s AccessibilityState, name string) VirtualControl {
+		for _, n := range s.Nodes {
+			if n.Node.Name == name {
+				return n
+			}
+		}
+		return VirtualControl{}
+	}
+	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 6 })
+	n := find(first, "Native switch")
 	if !n.Node.Checked || n.Node.Name != "Native switch" || n.Node.Bounds.W <= 0 || n.Node.Bounds.Y < 20 || n.Node.Bounds.X+n.Node.Bounds.W > 720 {
 		t.Fatal(first)
 	}
@@ -150,9 +159,9 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("actor admission")
 	}
 	second := wait(func(s AccessibilityState) bool {
-		return len(s.Nodes) == 3 && s.Revision > first.Revision && !s.Nodes[0].Node.Checked
+		return len(s.Nodes) == 6 && s.Revision > first.Revision && !find(s, "Native switch").Node.Checked
 	})
-	if second.Nodes[0].ID != n.ID || h.AccessibilityClick(1, first.Revision, n.ID) || h.IMESnapshot().Active {
+	if find(second, "Native switch").ID != n.ID || h.AccessibilityClick(1, first.Revision, n.ID) || h.IMESnapshot().Active {
 		t.Fatal("stale or focus")
 	}
 	entries := p.History.Entries()
@@ -183,17 +192,17 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 	if !h.Resize(androidsurface.Info{Epoch: 2, Width: 360, Height: 640, Density: 1}, d2) {
 		t.Fatal("resize")
 	}
-	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 3 })
-	if third.Nodes[0].ID == n.ID || h.AccessibilityClick(2, third.Revision, n.ID) || third.Nodes[0].Node.Bounds.W >= second.Nodes[0].Node.Bounds.W {
+	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 6 })
+	if find(third, "Native switch").ID == n.ID || h.AccessibilityClick(2, third.Revision, n.ID) || find(third, "Native switch").Node.Bounds.W >= find(second, "Native switch").Node.Bounds.W {
 		t.Fatal("epoch/scale", third)
 	}
-	if !h.AccessibilityClick(2, third.Revision, third.Nodes[0].ID) {
+	if !h.AccessibilityClick(2, third.Revision, find(third, "Native switch").ID) {
 		t.Fatal("new action")
 	}
 	fourth := wait(func(s AccessibilityState) bool {
-		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 3 && s.Nodes[0].Node.Checked
+		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 6 && find(s, "Native switch").Node.Checked
 	})
-	slider, button := fourth.Nodes[1], fourth.Nodes[2]
+	slider, button := find(fourth, "Volume"), find(fourth, "Reset settings")
 	if slider.Node.Role != scene.AccessibleSliderRole || slider.Node.Name != "Volume" || slider.Node.Progress != 40 ||
 		button.Node.Role != scene.AccessibleButtonRole || button.Node.Name != "Reset settings" {
 		t.Fatal("role or range mismatch", fourth)
@@ -214,9 +223,9 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 			t.Fatal("action rejected", s, action, value)
 		}
 		next := wait(func(n AccessibilityState) bool {
-			return n.Epoch == 2 && n.Revision > s.Revision && len(n.Nodes) == 3 && n.Nodes[1].Node.Progress == want
+			return n.Epoch == 2 && n.Revision > s.Revision && len(n.Nodes) == 6 && find(n, "Volume").Node.Progress == want
 		})
-		if next.Nodes[1].ID != slider.ID || h.AccessibilityAction(2, s.Revision, slider.ID, action, value) {
+		if find(next, "Volume").ID != slider.ID || h.AccessibilityAction(2, s.Revision, slider.ID, action, value) {
 			t.Fatal("stale range accepted")
 		}
 		return next
@@ -232,7 +241,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("reset rejected")
 	}
 	eighth := wait(func(s AccessibilityState) bool {
-		return s.Epoch == 2 && s.Revision > seventh.Revision && len(s.Nodes) == 3 && s.Nodes[1].Node.Progress == 40
+		return s.Epoch == 2 && s.Revision > seventh.Revision && len(s.Nodes) == 6 && find(s, "Volume").Node.Progress == 40
 	})
 	_ = eighth
 	entries = p.History.Entries()
@@ -246,8 +255,100 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("reset actor model", model)
 	}
 
+	// The probe exposes three additional controls on the SAME real app.
+	check, standard, compact := find(eighth, "Select all"), find(eighth, "Standard"), find(eighth, "Compact")
+	if check.ID == 0 || check.Node.Role != scene.AccessibleCheckboxRole || check.Node.Checked || !check.Node.Mixed ||
+		standard.ID == 0 || standard.Node.Role != scene.AccessibleRadioRole || !standard.Node.Checked ||
+		compact.ID == 0 || compact.Node.Role != scene.AccessibleRadioRole || compact.Node.Checked {
+		t.Fatal("choice roles or initial state", eighth)
+	}
+	// Native wire contains the canonical mixed flag and checked radio state.
+	wire := h.AccessibilityWire()
+	offset := 28
+	flags := map[int32]uint32{}
+	for i := 0; i < 6; i++ {
+		id := int32(binary.LittleEndian.Uint32(wire[offset:]))
+		flags[id] = binary.LittleEndian.Uint32(wire[offset+20:])
+		offset += 36 + int(binary.LittleEndian.Uint32(wire[offset+32:]))
+	}
+	if offset != len(wire) || flags[check.ID] != 4 || flags[standard.ID] != 1 || flags[compact.ID] != 0 {
+		t.Fatal("choice wire", flags)
+	}
+	if h.AccessibilityClick(2, eighth.Revision, standard.ID) || h.AccessibilityAction(2, eighth.Revision, check.ID, scene.AccessibleSetProgress, 1) {
+		t.Fatal("already selected or wrong role accepted")
+	}
+	regionChanged := func(a, b []uint32, bounds scene.Rect) bool {
+		for y := max(0, int(bounds.Y)); y < min(640, int(math.Ceil(bounds.Y+bounds.H))); y++ {
+			for x := max(0, int(bounds.X)); x < min(360, int(math.Ceil(bounds.X+bounds.W))); x++ {
+				if a[y*360+x] != b[y*360+x] {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	commitModel := func(s AccessibilityState, wantCheck ui.CheckboxState, wantChoice string) {
+		t.Helper()
+		entries := p.History.Entries()
+		story, e := p.History.Replay(p, entries[len(entries)-1].Sequence)
+		if e != nil {
+			t.Fatal(e)
+		}
+		m := story.Model()
+		story.Close()
+		if m.Check != wantCheck || m.Choice != wantChoice || m.Name != "Voa" || m.Note != "" || m.Count != 1 || m.Volume != 40 || !m.Enabled ||
+			entries[len(entries)-1].Sequence != s.Revision {
+			t.Fatal("choice model/receipt", m, s.Revision)
+		}
+	}
+	choiceClick := func(s AccessibilityState, target VirtualControl, predicate func(AccessibilityState) bool) AccessibilityState {
+		t.Helper()
+		pixels := d2.capture()
+		before := len(p.History.Entries())
+		if !h.AccessibilityClick(s.Epoch, s.Revision, target.ID) {
+			t.Fatal("choice rejected", target, s)
+		}
+		next := wait(func(n AccessibilityState) bool {
+			return n.Epoch == s.Epoch && n.Revision > s.Revision && len(n.Nodes) == 6 && predicate(n)
+		})
+		if len(p.History.Entries()) != before+1 || !regionChanged(pixels, d2.capture(), target.Node.Bounds) {
+			t.Fatal("choice not one committed, visibly changed action", target)
+		}
+		if h.AccessibilityClick(s.Epoch, s.Revision, target.ID) {
+			t.Fatal("stale choice accepted")
+		}
+		if find(next, target.Node.Name).ID != target.ID {
+			t.Fatal("choice identity changed")
+		}
+		return next
+	}
+	checked := choiceClick(eighth, check, func(s AccessibilityState) bool {
+		n := find(s, "Select all").Node
+		return n.Checked && !n.Mixed
+	})
+	commitModel(checked, ui.CheckboxChecked, "standard")
+	unchecked := choiceClick(checked, check, func(s AccessibilityState) bool {
+		n := find(s, "Select all").Node
+		return !n.Checked && !n.Mixed
+	})
+	commitModel(unchecked, ui.CheckboxUnchecked, "standard")
+	selected := choiceClick(unchecked, compact, func(s AccessibilityState) bool {
+		return find(s, "Compact").Node.Checked && !find(s, "Standard").Node.Checked
+	})
+	commitModel(selected, ui.CheckboxUnchecked, "compact")
+	if h.AccessibilityClick(2, selected.Revision, compact.ID) {
+		t.Fatal("selected radio offered another click")
+	}
+	back := choiceClick(selected, standard, func(s AccessibilityState) bool {
+		return find(s, "Standard").Node.Checked && !find(s, "Compact").Node.Checked
+	})
+	commitModel(back, ui.CheckboxUnchecked, "standard")
+	if h.IMESnapshot().Active {
+		t.Fatal("semantic action focused editor")
+	}
+
 	if dir := os.Getenv("VOA_ANDROID_ACCESS_APP_REPORT"); dir != "" {
-		report := map[string]int{"Discoverable": 1, "Actor": 1, "Checked": 1, "Pixels": 1, "StableID": 1, "Private": 1, "Stale": 1, "Resize": 1, "Scale": 1, "NewAction": 1, "Roles": 1, "Range": 1, "Increment": 1, "Decrement": 1, "Reset": 1, "Invalid": 1}
+		report := map[string]int{"Discoverable": 1, "Actor": 1, "Checked": 1, "Pixels": 1, "StableID": 1, "Private": 1, "Stale": 1, "Resize": 1, "Scale": 1, "NewAction": 1, "Roles": 1, "Range": 1, "Increment": 1, "Decrement": 1, "Reset": 1, "Invalid": 1, "ChoiceRoles": 1, "MixedWire": 1, "MixedToChecked": 1, "CheckedToUnchecked": 1, "RadioExclusive": 1, "SelectedNoop": 1, "ChoiceModel": 1, "ChoicePixelRegions": 1, "ChoiceStale": 1, "OneChoiceCommit": 1}
 		b, _ := json.Marshal(report)
 		if e = os.WriteFile(filepath.Join(dir, "android-access-app.json"), b, 0600); e != nil {
 			t.Fatal(e)
