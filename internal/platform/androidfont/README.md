@@ -36,8 +36,47 @@ line, horizontal/vertical, elliptical arc and close) and circles. It rejects
 unknown icons, fills, transforms, unsupported path commands or styles instead
 of substituting placeholders. Alpha-only masks are tinted and clipped by the
 shared CPUScene, keyed by name and physical pixel size. Eviction does not
-mutate retained mask references. Custom font family/axes still fail explicitly.
+mutate retained mask references. Explicit font family/axis policy is below.
 Device execution remains a separate acceptance gate.
 
 TextShaper does not provide tab stops; tabs, line/paragraph breaks and NUL are
 rejected rather than silently shaping against inconsistent layout metrics.
+
+## Explicit family and variation requests
+
+The shared style API (`style.Style.WithVariableFont`) now reaches Android
+instead of failing every explicit request. The empty/default family retains
+the existing bold/monospace behavior. On API 31+, `sans-serif`, `serif` and
+`monospace` select Android's documented generic Typefaces. Generic names
+are normalized; `monospace` also uses Voa's existing mono phase policy.
+On API 34+, other installed system family names are admitted only when
+`Typeface.getSystemFontFamilyName()` confirms the exact requested name.
+An unverified alias or unknown family (including Android's silent default
+fallback) is rejected; arbitrary named system families on API 31–33 and
+app-bundled custom font assets are not yet supported.
+
+The Go request and run cache contain bounded UTF-8 family names and canonical
+axis tags/values normalized to the Android float32 API. The JNI provider
+constructs native FontVariationAxis settings on the same TextPaint used by
+TextShaper and StaticLayout. Paint's success alone is insufficient: Android
+can ignore undefined axes. Each actual native font face must report every
+requested axis at the requested coordinate, and its public read-only
+SFNT/TTC `fvar` table must define that coordinate within its valid range.
+The entire run fails if any fallback cannot prove the explicit settings;
+the provider does not silently replace the requested style with a default.
+This is deliberately stricter than permissive CSS-style fallback.
+
+Native identities include the actual Font, collection index, style and
+effective axes. New IDs stay private until the complete run is accepted;
+rejected runs cannot exhaust the native identity table. Retained mask
+references remain immutable across Go cache eviction. The native probe
+uses explicit generic families and reports whether a native variable
+weight is actually accepted on a given device, never treating a rejected
+probe as success. Android composition still uses individual grayscale
+coverage masks. Color glyphs, bundled fonts, optical-size policy parity,
+and actual device execution remain separate acceptance gates.
+
+Run `bash tools/android/test-font-requests.sh` for JVM-only validation of
+request bounds, exact effective axes and synthetic SFNT/TTC axis-table
+fixtures. The Go acceptance test exercises the actual shared CPUScene with
+a controlled native-provider fixture, not an Android text rasterizer.

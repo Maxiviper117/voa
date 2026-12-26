@@ -11,6 +11,7 @@ import "C"
 import (
 	"fmt"
 	"runtime"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -41,16 +42,24 @@ func (p *Native) Shape(r Request) (Run, error) {
 	if e != nil {
 		return Run{}, e
 	}
-	var ptr *C.uint16_t
-	if len(text) > 0 {
-		ptr = (*C.uint16_t)(unsafe.Pointer(&text[0]))
+	family := utf16.Encode([]rune(r.Family))
+	axes := utf16.Encode([]rune(r.Variations))
+	ptr := func(s []uint16) *C.uint16_t {
+		if len(s) == 0 {
+			return nil
+		}
+		return (*C.uint16_t)(unsafe.Pointer(&s[0]))
 	}
 	var n C.size_t
-	raw := C.voa_font_shape(C.uintptr_t(p.env), C.uintptr_t(p.provider), ptr, C.int(len(text)), C.float(r.Size), flag(r.Bold), flag(r.Mono), &n)
+	raw := C.voa_font_shape(C.uintptr_t(p.env), C.uintptr_t(p.provider),
+		ptr(text), C.int(len(text)), C.float(r.Size), flag(r.Bold), flag(r.Mono),
+		ptr(family), C.int(len(family)), ptr(axes), C.int(len(axes)), &n)
 	runtime.KeepAlive(text)
+	runtime.KeepAlive(family)
+	runtime.KeepAlive(axes)
 	b, e := payload(raw, n)
 	if e != nil {
-		return Run{}, e
+		return Run{}, fmt.Errorf("Android shaping family %q axes %q: %w", r.Family, r.Variations, e)
 	}
 	return DecodeRun(r, b)
 }
