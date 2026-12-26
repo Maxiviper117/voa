@@ -7,6 +7,8 @@ package main
 #include <stdint.h>
 #include <stdlib.h>
 void voa_app_log(const char *message);
+void voa_app_notify_ime(uintptr_t env, uintptr_t activity);
+uintptr_t voa_app_ime_snapshot(uintptr_t env, uint64_t token, int active, int full, int depth, int cursor, int anchor, int markStart, int markEnd, const uint16_t *text, int length);
 */
 import "C"
 import (
@@ -15,6 +17,7 @@ import (
 	"runtime"
 	"runtime/cgo"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/Maxiviper117/voa/app"
@@ -42,10 +45,12 @@ func voaAppCreate(refresh C.int) C.uintptr_t {
 }
 
 //export voaAppRun
-func voaAppRun(handle, env, provider C.uintptr_t) C.int {
+func voaAppRun(handle, env, provider, activity C.uintptr_t) C.int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	h := host(handle)
+	h.ObserveIME(func() { C.voa_app_notify_ime(env, activity) })
+	defer h.ObserveIME(nil)
 	fonts := androidfont.SceneFonts{Cache: androidfont.NewCache(androidfont.FromCallback(uintptr(env), uintptr(provider)))}
 	painter, e := nativehost.NewCPUPainter(h, fonts)
 	if e != nil {
@@ -64,7 +69,7 @@ func voaAppRun(handle, env, provider C.uintptr_t) C.int {
 }
 
 //export voaAppAttach
-func voaAppAttach(handle C.uintptr_t, epoch C.uint64_t, env, surface C.uintptr_t, w, h C.int, density C.float) C.int {
+func voaAppAttach(handle C.uintptr_t, epoch C.uint64_t, env, surface C.uintptr_t, w, h C.int, density C.float, resize C.int) C.int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	info := androidsurface.Info{Epoch: uint64(epoch), Width: int(w), Height: int(h), Density: float64(density)}
@@ -76,7 +81,12 @@ func voaAppAttach(handle C.uintptr_t, epoch C.uint64_t, env, surface C.uintptr_t
 		log(e.Error())
 		return 0
 	}
-	accepted := host(handle).Attach(info, native)
+	var accepted bool
+	if resize != 0 {
+		accepted = host(handle).Resize(info, native)
+	} else {
+		accepted = host(handle).Attach(info, native)
+	}
 	if accepted {
 		log(fmt.Sprintf("surface %d attached %dx%d @ %.2f", info.Epoch, info.Width, info.Height, info.Density))
 	}
@@ -115,5 +125,47 @@ func voaAppStop(handle C.uintptr_t) { host(handle).Stop() }
 
 //export voaAppDestroy
 func voaAppDestroy(handle C.uintptr_t) { cgo.Handle(handle).Delete() }
+
+//export voaAppIMEState
+func voaAppIMEState(handle, env C.uintptr_t) C.uintptr_t {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	s := host(handle).IMESnapshot()
+	v := s.View
+	start, end := -1, -1
+	if v.Marked {
+		start, end = v.MarkStart, v.MarkEnd
+	}
+	u := utf16.Encode([]rune(v.Text))
+	var ptr *C.uint16_t
+	if len(u) > 0 {
+		ptr = (*C.uint16_t)(unsafe.Pointer(&u[0]))
+	}
+	return C.voa_app_ime_snapshot(env, C.uint64_t(s.Token), ok(s.Active), ok(s.Full), C.int(s.Depth), C.int(v.Cursor), C.int(v.Anchor), C.int(start), C.int(end), ptr, C.int(len(u)))
+}
+
+//export voaAppIMEEdit
+func voaAppIMEEdit(handle C.uintptr_t, token C.uint64_t, op C.int, units *C.uint16_t, length, a, b C.int) C.int {
+	if length < 0 || length > 8096 || (length > 0 && units == nil) {
+		return 0
+	}
+	s := unsafe.Slice((*uint16)(unsafe.Pointer(units)), int(length))
+	// Java CharSequence can contain unmatched UTF-16 surrogates. Reject, never
+	// silently substitute U+FFFD for malformed input.
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0xd800 && s[i] <= 0xdbff {
+			if i+1 >= len(s) || s[i+1] < 0xdc00 || s[i+1] > 0xdfff {
+				return 0
+			}
+			i++
+		} else if s[i] >= 0xdc00 && s[i] <= 0xdfff {
+			return 0
+		}
+	}
+	return ok(host(handle).EditIME(uint64(token), androidhost.IMEOperation(op), string(utf16.Decode(s)), int(a), int(b)))
+}
+
+//export voaAppFocusLost
+func voaAppFocusLost(handle C.uintptr_t) { host(handle).NativeFocusLost() }
 
 func main() {}

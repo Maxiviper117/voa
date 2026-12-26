@@ -109,5 +109,12 @@ Device acceptance: toggle the switch, drag the volume slider, and tap Reset
 background/resume, and repeatedly replace the surface; verify no stale release
 activates a control, no blank redraw, and no worker uses a destroyed surface.
 The controlled host and app acceptance tests run without an Android device;
-cross-linking a signed APK does not establish device execution. Native keyboard
-InputConnection, clipboard, drop, SVG and color glyphs are not yet supported.
+cross-linking a signed APK does not establish device execution. Android InputConnection now uses the shared native IME owner for the explicitly
+opted-in single-line Name editor. Tap the editor, type and compose supplementary
+Unicode and CJK characters, change selection, delete around the cursor, and
+close the keyboard. Same-SurfaceHolder resize preserves the native connection
+so showing the keyboard does not cause a hide/show loop. Rapidly switch focus, rotate while composing, and verify
+there are no stale replays. The Java UI only receives a native shadow snapshot,
+and sends token-bound UTF-16 edits; only the actual Go app actor can commit the
+document. Private/cropped editor connections, extracted-text monitoring,
+hardware key events, clipboard, drop, SVG and color glyphs remain unsupported.

@@ -781,3 +781,62 @@ class AndroidAppTouch:
     def count(self): return int(self.report["Count"])
 
     def pixels(self): return int(self.report["Pixels"])
+
+    def ime_commit(self): return int(self.report["IMECommit"])
+    def ime_pixels(self): return int(self.report["IMEPixels"])
+
+class AndroidIME:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_IME_REPORT"]) / "android-ime.json").read_text())
+
+    def before_present(self): return int(self.report["BeforePresent"])
+
+    def opened(self): return int(self.report["Opened"])
+
+    def nested(self): return int(self.report["Nested"])
+
+    def marked(self): return int(self.report["Marked"])
+
+    def shadow(self): return int(self.report["Shadow"])
+
+    def inner_end(self): return int(self.report["InnerEnd"])
+
+    def outer_end(self): return int(self.report["OuterEnd"])
+
+    def batch_dispatched(self): return int(self.report["BatchDispatched"])
+
+    def queued(self): return int(self.report["Queued"])
+
+    def receipt_preserves_shadow(self): return int(self.report["ReceiptPreservesShadow"])
+
+    def second_dispatched(self): return int(self.report["SecondDispatched"])
+
+    def rejected_retires(self): return int(self.report["RejectedRetires"])
+
+    def ordered_touch(self): return int(self.report["OrderedTouch"])
+
+    def stale_focus_blocked(self): return int(self.report["StaleFocusBlocked"])
+
+    def focus_lost(self): return int(self.report["FocusLost"])
+
+    def replacement(self): return int(self.report["Replacement"])
+
+    def surrogate_reject(self): return int(self.report["SurrogateReject"])
+
+    def codepoint_delete(self): return int(self.report["CodepointDelete"])
+
+    def detached_reject(self): return int(self.report["DetachedReject"])
+
+    def private_undisclosed(self): return int(self.report["PrivateUndisclosed"])
+
+    def exposure_queues(self): return int(self.report["ExposureQueues"])
+
+    def exposure_delivers(self): return int(self.report["ExposureDelivers"])
+
+    def same_surface_resize(self): return int(self.report["SameSurfaceResize"])
+
+    def resize_while_editing(self): return int(self.report["ResizeWhileEditing"])
+
+    def resize_receipt(self): return int(self.report["ResizeReceipt"])

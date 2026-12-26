@@ -454,3 +454,6 @@ func (o *Owner) ResumeAfterBarrier(generation, serial uint64) Receipt {
 	o.blind = nil
 	return Reset
 }
+
+// Active reports whether a valid native editor generation is open.
+func (o *Owner) Active() bool { return o.focus.Generation != 0 }

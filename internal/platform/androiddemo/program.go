@@ -12,6 +12,7 @@ type Model struct {
 	Enabled bool
 	Volume  int
 	Count   int
+	Name    string
 }
 
 // Message is a typed control intent.
@@ -19,13 +20,14 @@ type Message struct {
 	Kind    int
 	Enabled bool
 	Volume  int
+	Name    string
 }
 
 // Program builds the same real Voa program for native Activity and host tests.
 func Program(fault func(error)) app.Program[Model, Message] {
 	return app.Program[Model, Message]{
 		Window:  app.Window{Title: "Voa native app", Width: 360, Height: 640, Renderer: ui.CPU},
-		Initial: Model{Enabled: true, Volume: 40},
+		Initial: Model{Enabled: true, Volume: 40, Name: "Voa"},
 		Clone:   func(m Model) Model { return m },
 		Failure: func(app.Request, app.Failure) Message { return Message{} },
 		Fault:   fault,
@@ -39,12 +41,16 @@ func Program(fault func(error)) app.Program[Model, Message] {
 				m.Enabled = true
 				m.Volume = 40
 				m.Count++
+			case 4:
+				m.Name = msg.Name
 			}
 			return app.Next[Model, Message, app.None](m)
 		}),
 		Controls: func(c *app.Controls[Model, Message]) *ui.FocusScope {
 			enabled := app.BindControl(c, func(m Model) bool { return m.Enabled }, func(v bool) Message { return Message{Kind: 1, Enabled: v} })
 			volume := app.BindControl(c, func(m Model) int { return m.Volume }, func(v int) Message { return Message{Kind: 2, Volume: v} })
+			name := app.BindControl(c, func(m Model) string { return m.Name }, func(v string) Message { return Message{Kind: 4, Name: v} })
+			editor := ui.TextInput(c.Scope, "Name", name, ui.ControlOptions{AllowIMESurrounding: true})
 			toggle := ui.Switch(c.Scope, "Native switch", enabled, ui.ControlOptions{})
 			slider := ui.Slider(c.Scope, "Volume", volume, ui.ControlOptions{})
 			reset := ui.ActionButton(c.Scope, "Reset settings", func() { c.Send(Message{Kind: 3}) }, ui.ControlOptions{})
@@ -52,9 +58,9 @@ func Program(fault func(error)) app.Program[Model, Message] {
 				ui.Text("Voa / Android", "text-xl font-bold text-slate-900"),
 				ui.Text("SDL-free native app.Program", "text-sm text-slate-700"),
 				ui.Box("bg-white rounded-xl border p-4 gap-4",
-					ui.Text("Touch controls", "text-lg font-bold text-slate-900"), toggle.Root, slider.Root, reset.Root),
+					ui.Text("Touch controls", "text-lg font-bold text-slate-900"), toggle.Root, slider.Root, reset.Root, editor.Root),
 				ui.Text("The Go actor owns the model. No WebView.", "text-sm text-slate-700"),
-			), toggle, slider, reset)
+			), toggle, slider, reset, editor)
 		},
 	}
 }

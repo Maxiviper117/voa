@@ -73,7 +73,7 @@ func (d *imageDrawable) capture() []uint32 {
 	return slices.Clone(d.pixels)
 }
 
-type targets struct{ toggle, slider, reset scene.Rect }
+type targets struct{ toggle, slider, reset, editor scene.Rect }
 type observedPainter struct {
 	*nativehost.CPUPainter
 	bounds chan targets
@@ -90,17 +90,29 @@ func parentOf(root, target *scene.Node) *scene.Node {
 	}
 	return nil
 }
+func inputNode(root *scene.Node) *scene.Node {
+	if root.Kind == "input" {
+		return root
+	}
+	for _, c := range root.Children {
+		if n := inputNode(c); n != nil {
+			return n
+		}
+	}
+	return nil
+}
 func (p *observedPainter) PrepareMotionScene(root *scene.Node) (nativehost.AtlasStats, error) {
 	st, e := p.CPUPainter.PrepareMotionScene(root)
 	if e != nil || st.Deferred {
 		return st, e
 	}
 	toggle, label, reset := root.Find("Native switch"), root.Find("40%"), root.Find("Reset settings")
-	if toggle != nil && label != nil && reset != nil {
+	editor := inputNode(root)
+	if toggle != nil && label != nil && reset != nil && editor != nil {
 		slider := parentOf(root, label)
 		if slider != nil && len(slider.Children) > 0 {
 			select {
-			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds}:
+			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds, editor.Bounds}:
 			default:
 			}
 		}
@@ -197,12 +209,34 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 	changed := modelWhen(func(m androiddemo.Model) bool { return m.Volume > 70 })
 	tap(3, bounds.reset)
 	reset := modelWhen(func(m androiddemo.Model) bool { return m.Enabled && m.Volume == 40 && m.Count == 1 })
+	tap(4, bounds.editor)
+	for !h.IMESnapshot().Full {
+		select {
+		case <-ctx.Done():
+			t.Fatal("editor not presented")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	ime := h.IMESnapshot()
+	beforeEdit := d.capture()
+	// Real controlled editor receives a native UTF-16 batch; composition is
+	// followed by a queued commit while its first receipt is in flight.
+	if !h.EditIME(ime.Token, IMEBegin, "", 0, 0) || !h.EditIME(ime.Token, IMESelection, "", 0, 3) ||
+		!h.EditIME(ime.Token, IMECompose, "A😀BC", 1, 0) || !h.EditIME(ime.Token, IMEEnd, "", 0, 0) ||
+		!h.EditIME(ime.Token, IMECommit, "é", 1, 0) {
+		t.Fatal("editor native edit rejected", h.IMESnapshot())
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Name == "é" })
+	if h.IMESnapshot().View.Text != "é" || slices.Equal(beforeEdit, d.capture()) {
+		t.Fatal("native editor receipt or pixels missing", h.IMESnapshot())
+	}
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
+	t.Logf("real Android demo editor composed supplementary Unicode and committed é")
 	t.Logf("real Android demo Program: slider %d -> reset %d, %d surface posts", changed.Volume, reset.Volume, d.posts.Load())
 }

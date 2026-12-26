@@ -8,6 +8,18 @@ import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
+import android.view.inputmethod.SurroundingText;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.concurrent.atomic.AtomicBoolean;
 import io.voa.fontprobe.GlyphProvider;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,8 +30,8 @@ import java.util.concurrent.TimeUnit;
 public final class AppActivity extends Activity implements SurfaceHolder.Callback2 {
     static { System.loadLibrary("voa_app_probe"); }
     private static native long create(int refresh);
-    private static native boolean run(long session, GlyphProvider provider);
-    private static native boolean attach(long session, long epoch, Surface surface, int w, int h, float density);
+    private static native boolean run(long session, GlyphProvider provider, AppActivity activity);
+    private static native boolean attach(long session, long epoch, Surface surface, int w, int h, float density, boolean resize);
     private static native void detach(long session, long epoch);
     private static native long requestRedraw(long session, long epoch);
     private static native boolean awaitRedraw(long session, long epoch, long ticket);
@@ -27,9 +39,172 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private static native void stop(long session);
     private static native void destroy(long session);
 
+    private static native EditorSnapshot imeState(long session);
+    private static native boolean imeEdit(long session, long token, int operation, String text, int a, int b);
+    private static native void focusLost(long session);
+
+    // A detached synchronous shadow from Go; never an independent Java editor.
+    static final class EditorSnapshot {
+        final long token;
+        final boolean active, full;
+        final int depth, cursor, anchor, markStart, markEnd;
+        final String text;
+        EditorSnapshot(long token, boolean active, boolean full, int depth, int cursor, int anchor, int markStart, int markEnd, String text) {
+            this.token=token; this.active=active; this.full=full; this.depth=depth;
+            this.cursor=cursor; this.anchor=anchor; this.markStart=markStart; this.markEnd=markEnd; this.text=text;
+        }
+    }
+
     private long session, epoch;
+    private EditorSurface editorView;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean imeNotification = new AtomicBoolean();
+    private long visibleToken;
+    private boolean visibleEditor;
+
+    // Called on the borrowed render-worker JNI lane. Coalesce notifications
+    // and apply native InputMethodManager changes only on the UI lane.
+    public void notifyIME() {
+        if (imeNotification.compareAndSet(false,true)) {
+            uiHandler.post(() -> {
+                imeNotification.set(false);
+                refreshIME();
+            });
+        }
+    }
+
+    private EditorSnapshot currentIME() {
+        return closing || session==0 ? null : imeState(session);
+    }
+    private void refreshIME() {
+        if (editorView==null || closing || session==0) return;
+        EditorSnapshot s=currentIME();
+        boolean active=s!=null && s.active && s.full && editorView.hasWindowFocus();
+        long token=s==null?0:s.token;
+        InputMethodManager manager=getSystemService(InputMethodManager.class);
+        if (manager==null) return;
+        boolean changed=visibleEditor!=active || visibleToken!=token;
+        visibleEditor=active; visibleToken=token;
+        if (changed) {
+            manager.restartInput(editorView);
+            if (active) {
+                editorView.requestFocus();
+                manager.showSoftInput(editorView,InputMethodManager.SHOW_IMPLICIT);
+            } else {
+                manager.hideSoftInputFromWindow(editorView.getWindowToken(),0);
+            }
+        }
+        if (active && s.depth==0)
+            manager.updateSelection(editorView,s.anchor,s.cursor,s.markStart,s.markEnd);
+    }
+
+    private final class EditorSurface extends SurfaceView {
+        EditorSurface() { super(AppActivity.this); setFocusable(true); setFocusableInTouchMode(true); }
+        @Override public boolean onCheckIsTextEditor() {
+            EditorSnapshot s=currentIME();
+            return s!=null && s.active && s.full;
+        }
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            EditorSnapshot s=currentIME();
+            if (s==null || !s.active || !s.full) return null;
+            info.inputType=InputType.TYPE_CLASS_TEXT;
+            info.imeOptions=EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            info.initialSelStart=s.anchor; info.initialSelEnd=s.cursor;
+            info.setInitialSurroundingText(s.text);
+            return new NativeEditorConnection(this,s.token);
+        }
+    }
+
+    private final class NativeEditorConnection extends BaseInputConnection {
+        private final long token;
+        private boolean retired;
+        NativeEditorConnection(EditorSurface view,long token) { super(view,true); this.token=token; }
+        private EditorSnapshot snapshot() {
+            EditorSnapshot s=currentIME();
+            return !retired && s!=null && s.active && s.full && s.token==token ? s : null;
+        }
+        private boolean edit(int kind,CharSequence text,int a,int b) {
+            if (snapshot()==null) return false;
+            boolean accepted=imeEdit(session,token,kind,text==null?null:text.toString(),a,b);
+            if (accepted) refreshIME();
+            return accepted;
+        }
+        @Override public Handler getHandler() { return uiHandler; }
+        @Override public boolean beginBatchEdit() { return edit(1,null,0,0); }
+        @Override public boolean endBatchEdit() {
+            if (!edit(2,null,0,0)) return false;
+            EditorSnapshot s=snapshot();
+            return s!=null && s.depth>0;
+        }
+        @Override public boolean setSelection(int start,int end) { return edit(3,null,start,end); }
+        @Override public boolean setComposingRegion(int start,int end) { return edit(4,null,start,end); }
+        @Override public boolean setComposingText(CharSequence text,int cursor) { return edit(5,text,cursor,0); }
+        @Override public boolean commitText(CharSequence text,int cursor) { return edit(6,text,cursor,0); }
+        @Override public boolean finishComposingText() { return edit(7,null,0,0); }
+        @Override public boolean deleteSurroundingText(int before,int after) {return edit(8,null,before,after);}
+        @Override public boolean deleteSurroundingTextInCodePoints(int before,int after) {return edit(9,null,before,after);}
+        private int scalarStart(String text,int i) {
+            return i>0 && i<text.length() && Character.isLowSurrogate(text.charAt(i)) ? i+1 : i;
+        }
+        private int scalarEnd(String text,int i) {
+            return i>0 && i<text.length() && Character.isLowSurrogate(text.charAt(i)) ? i-1 : i;
+        }
+        @Override public CharSequence getTextBeforeCursor(int n,int flags) {
+            EditorSnapshot s=snapshot(); if (s==null||n<0) return null;
+            int end=Math.min(s.anchor,s.cursor);
+            return s.text.substring(scalarStart(s.text,Math.max(0,end-n)),end);
+        }
+        @Override public CharSequence getTextAfterCursor(int n,int flags) {
+            EditorSnapshot s=snapshot(); if (s==null||n<0) return null;
+            int start=Math.max(s.anchor,s.cursor);
+            return s.text.substring(start,scalarEnd(s.text,start+Math.min(n,s.text.length()-start)));
+        }
+        @Override public CharSequence getSelectedText(int flags) {
+            EditorSnapshot s=snapshot(); if (s==null||s.anchor==s.cursor) return null;
+            return s.text.substring(Math.min(s.anchor,s.cursor),Math.max(s.anchor,s.cursor));
+        }
+        @Override public SurroundingText getSurroundingText(int before,int after,int flags) {
+            EditorSnapshot s=snapshot(); if (s==null||before<0||after<0) return null;
+            int a=Math.min(s.anchor,s.cursor),b=Math.max(s.anchor,s.cursor);
+            int start=scalarStart(s.text,Math.max(0,a-before));
+            int end=scalarEnd(s.text,b+Math.min(after,s.text.length()-b));
+            return new SurroundingText(s.text.substring(start,end),s.anchor-start,s.cursor-start,start);
+        }
+        @Override public int getCursorCapsMode(int modes) {
+            EditorSnapshot s=snapshot(); return s==null?0:TextUtils.getCapsMode(s.text,Math.min(s.anchor,s.cursor),modes);
+        }
+        @Override public ExtractedText getExtractedText(ExtractedTextRequest req,int flags) {
+            // Extracted-text monitoring is not advertised for the single-line probe.
+            EditorSnapshot s=snapshot(); if(s==null||(flags&GET_EXTRACTED_TEXT_MONITOR)!=0)return null;
+            ExtractedText out=new ExtractedText();
+            out.text=s.text; out.startOffset=0; out.partialStartOffset=-1; out.partialEndOffset=-1;
+            out.selectionStart=s.anchor; out.selectionEnd=s.cursor;
+            out.flags=ExtractedText.FLAG_SINGLE_LINE; return out;
+        }
+        // Don't let BaseInputConnection silently edit its own dummy Editable.
+        @Override public android.text.Editable getEditable() {return null;}
+        @Override public boolean performEditorAction(int action) {
+            if(action!=EditorInfo.IME_ACTION_DONE || !finishComposingText()) return false;
+            InputMethodManager manager=getSystemService(InputMethodManager.class);
+            if(manager!=null)manager.hideSoftInputFromWindow(editorView.getWindowToken(),0);
+            return true;
+        }
+        @Override public boolean sendKeyEvent(android.view.KeyEvent key) {return false;}
+        @Override public boolean performContextMenuAction(int id) {return false;}
+        @Override public void closeConnection() {
+            // Complete a valid outstanding native batch; stale connections
+            // have no right to finalize anything on the new editor.
+            EditorSnapshot s=snapshot();
+            while (s!=null && s.depth>0) {
+                if (!edit(2,null,0,0)) break;
+                s=snapshot();
+            }
+            retired=true;
+        }
+    }
+
     private int primary = -1;
-    private boolean closing;
+    private boolean closing, surfaceLive;
     private Thread worker;
     private ExecutorService redraws;
 
@@ -41,32 +216,43 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         final long handle = session;
         redraws = Executors.newSingleThreadExecutor();
         worker = new Thread(() -> {
-            if (!run(handle, new GlyphProvider())) {
+            if (!run(handle, new GlyphProvider(), this)) {
                 Log.e("VoaAppProbe", "native app runtime failed");
             }
         }, "voa-app-render");
         worker.start();
-        SurfaceView view = new SurfaceView(this);
+        EditorSurface view = new EditorSurface();
+        editorView=view;
         view.getHolder().addCallback(this);
         view.setOnTouchListener((v, event) -> handleTouch(event));
         setContentView(view);
+        view.requestFocus();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
         // Dimensions and density are admitted by surfaceChanged.
+        surfaceLive=false;
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
         if (closing || session == 0 || w <= 0 || h <= 0) return;
+        long previousEpoch=epoch;
         ++epoch;
         primary = -1;
-        if (!attach(session, epoch, holder.getSurface(), w, h, getResources().getDisplayMetrics().density))
+        boolean accepted=attach(session, epoch, holder.getSurface(), w, h, getResources().getDisplayMetrics().density,surfaceLive);
+        if(!accepted) {
             Log.e("VoaAppProbe", "native surface attach rejected");
+            if(surfaceLive && previousEpoch!=0) detach(session,previousEpoch);
+        }
+        surfaceLive=accepted;
+        refreshIME();
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         primary = -1;
+        surfaceLive=false;
         if (!closing && session != 0 && epoch != 0) detach(session, epoch);
+        refreshIME();
     }
 
     @Override public void surfaceRedrawNeeded(SurfaceHolder holder) {
@@ -133,11 +319,12 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused) cancelTouch();
+        if (!focused) {cancelTouch(); if(session!=0&&!closing)focusLost(session);refreshIME();}
     }
 
     @Override protected void onPause() {
         cancelTouch();
+        if(session!=0&&!closing)focusLost(session);refreshIME();
         super.onPause();
     }
 
