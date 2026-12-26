@@ -18,7 +18,7 @@ import java.util.HashMap;
 
 // Invoked only on the attached render thread. Platform APIs shape and raster
 // glyphs; the Go ownraster compositor paints the actual window.
-final class GlyphProvider {
+public final class GlyphProvider {
     private final ArrayList<Font> fonts = new ArrayList<>();
     private final HashMap<Font, Integer> ids = new HashMap<>();
 

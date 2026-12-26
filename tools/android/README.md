@@ -88,3 +88,26 @@ color emoji, and SVG/custom font family/axes are explicitly unsupported. This
 is an arranged retained Voa scene, not yet an interactive app.Program runtime
 or proof of device execution. API 31 is required for TextShaper and
 Canvas.drawGlyphs; exact font availability depends on device.
+
+## Interactive native app.Program probe
+
+The Activity runs the actual portable Voa app.Program loop, shared retained CPU
+scene/painter and Android glyph provider. SurfaceHolder owns surface epochs and
+redraw tickets; the Go worker owns posting, and stale native posts cannot
+acknowledge a replacement drawable. Primary MotionEvent contacts feed the
+ordered control mailbox in logical units only after a matching presentation.
+
+```sh
+bash tools/android/build-app-probe.sh artifacts/android-app-probe
+adb install -r artifacts/android-app-probe/voa-app-probe.apk
+adb shell am start -n io.voa.appprobe/.AppActivity
+adb logcat -s VoaAppProbe
+```
+
+Device acceptance: toggle the switch, drag the volume slider, and tap Reset
+(the default volume is 40 and the switch returns to enabled). Rotate while dragging,
+background/resume, and repeatedly replace the surface; verify no stale release
+activates a control, no blank redraw, and no worker uses a destroyed surface.
+The controlled host and app acceptance tests run without an Android device;
+cross-linking a signed APK does not establish device execution. Native keyboard
+InputConnection, clipboard, drop, SVG and color glyphs are not yet supported.

@@ -705,3 +705,79 @@ class HostedProgram:
     def input_after_present(self): return self.report["InputAfterPresent"]
     def pixels(self): return self.report["Pixels"]
     def closed(self): return self.report["Closed"]
+
+
+class AndroidAppHost:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_APP_HOST_REPORT"]) / "android-app-host.json").read_text())
+
+    def suspended(self): return int(self.report["Suspended"])
+
+    def attach(self): return int(self.report["Attach"])
+
+    def before_present(self): return int(self.report["BeforePresent"])
+
+    def after_present(self): return int(self.report["AfterPresent"])
+
+    def coalesced_move(self): return int(self.report["CoalescedMove"])
+
+    def logical_ordered(self): return int(self.report["LogicalOrdered"])
+
+    def secondary_release_rejected(self): return int(self.report["SecondaryReleaseRejected"])
+
+    def exposure_latched(self): return int(self.report["ExposureLatched"])
+
+    def exposure_waits(self): return int(self.report["ExposureWaits"])
+
+    def exposure_receipt(self): return int(self.report["ExposureReceipt"])
+
+    def exposure_during_post(self): return int(self.report["ExposureDuringPost"])
+
+    def old_ticket_only(self): return int(self.report["OldTicketOnly"])
+
+    def new_ticket_waits(self): return int(self.report["NewTicketWaits"])
+
+    def new_ticket_receipt(self): return int(self.report["NewTicketReceipt"])
+
+    def replacement(self): return int(self.report["Replacement"])
+
+    def old_input_rejected(self): return int(self.report["OldInputRejected"])
+
+    def stale_post_rejected(self): return int(self.report["StalePostRejected"])
+
+    def new_epoch_presented(self): return int(self.report["NewEpochPresented"])
+
+    def new_touch(self): return int(self.report["NewTouch"])
+
+    def resize_cancels(self): return int(self.report["ResizeCancels"])
+
+    def cancel_before_input(self): return int(self.report["CancelBeforeInput"])
+
+    def overflow_cancel(self): return int(self.report["OverflowCancel"])
+
+    def drain_pending(self): return int(self.report["DrainPending"])
+
+    def destroy_drained(self): return int(self.report["DestroyDrained"])
+
+    def close(self): return int(self.report["Close"])
+
+    def closed_rejects(self): return int(self.report["ClosedRejects"])
+
+
+class AndroidAppTouch:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_APP_TOUCH_REPORT"]) / "android-app-touch.json").read_text())
+
+    def switch(self): return int(self.report["Switch"])
+
+    def slider(self): return int(self.report["Slider"])
+
+    def reset_volume(self): return int(self.report["ResetVolume"])
+
+    def count(self): return int(self.report["Count"])
+
+    def pixels(self): return int(self.report["Pixels"])
