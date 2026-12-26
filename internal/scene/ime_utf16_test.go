@@ -88,3 +88,32 @@ func TestPortableIMEContract(t *testing.T) {
 	}
 	t.Logf("%+v", r)
 }
+
+// TestRelativeDeleteValidation rejects ambiguous merges and unsupported C FIFO serialization.
+func TestRelativeDeleteValidation(t *testing.T) {
+	u := IMEUpdate{ContextRevision: 2, RelativeDelete: IMERelativeDelete{Unit: IMEDeleteUTF16, Before: 2, After: 1}}
+	if !u.Valid() {
+		t.Fatal("valid relative deletion")
+	}
+	if _, _, ok := EncodeIMEUpdate(u); ok {
+		t.Fatal("desktop FIFO silently discarded relative deletion")
+	}
+	for _, mut := range []func(*IMEUpdate){
+		func(a *IMEUpdate) { a.ContextRevision = 0 },
+		func(a *IMEUpdate) { a.RelativeDelete.Unit = 99 },
+		func(a *IMEUpdate) { a.RelativeDelete.Unit = IMEDeleteNone },
+		func(a *IMEUpdate) { a.RelativeDelete.Before = MaxClipboardBytes + 1 },
+		func(a *IMEUpdate) { a.DeleteBefore = 1 },
+		func(a *IMEUpdate) { a.CommitPresent = true },
+		func(a *IMEUpdate) { a.Commit = "x" },
+		func(a *IMEUpdate) { a.Replace = IMEByteRange{Present: true, End: 1} },
+		func(a *IMEUpdate) { a.Preedit = IMEPreedit{Text: "x"} },
+		func(a *IMEUpdate) { a.Selection = IMEByteSelection{Present: true} },
+	} {
+		v := u
+		mut(&v)
+		if v.Valid() {
+			t.Fatal("ambiguous relative deletion", v)
+		}
+	}
+}

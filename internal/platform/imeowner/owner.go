@@ -402,8 +402,8 @@ func sameBlindMode(a, b scene.IMEFocus) bool {
 }
 
 // QueuePrivate admits a single non-range native batch in a private editor.
-// No native query is synthesized and range/selection/deletion operations
-// requiring context are rejected. The input owner retains its own simple
+// No native query is synthesized; only typed actor-relative deletion (not
+// byte offsets) is permitted. The input owner retains its own simple
 // composing payload if needed. Cropped contexts are also blind; a change
 // in disclosure mode requires a fresh native connection.
 func (o *Owner) QueuePrivate(u scene.IMEUpdate) bool {

@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "artifacts/agnesse"
 PAGES = {
     "AndroidDeadKey": ("internal/platform/androidhost", "TestAndroidDeadKeyContract", "VOA_ANDROID_DEAD_REPORT", 21, []),
-    "AndroidLimitedIME": ("internal/platform/androidhost", "TestAndroidLimitedIMEContract", "VOA_ANDROID_LIMITED_REPORT", 19, []),
+    "AndroidLimitedIME": ("internal/platform/androidhost", "TestAndroidLimitedIMEContract", "VOA_ANDROID_LIMITED_REPORT", 26, []),
     "AndroidKeyboard": ("internal/platform/androidhost", "TestAndroidKeyboardContract", "VOA_ANDROID_KEYBOARD_REPORT", 17, []),
     "AndroidClipboard": ("internal/platform/androidhost", "TestAndroidClipboardContract", "VOA_ANDROID_CLIPBOARD_REPORT", 7, []),
     "AndroidIME": ("internal/platform/androidhost", "TestAndroidIMEContract", "VOA_ANDROID_IME_REPORT", 25, []),
-    "AndroidAppTouch": ("internal/platform/androidhost", "TestAndroidAppProgramTouch", "VOA_ANDROID_APP_TOUCH_REPORT", 13, []),
+    "AndroidAppTouch": ("internal/platform/androidhost", "TestAndroidAppProgramTouch", "VOA_ANDROID_APP_TOUCH_REPORT", 14, []),
     "AndroidAppHost": ("internal/platform/androidhost", "TestAndroidHostContract", "VOA_ANDROID_APP_HOST_REPORT", 26, []),
     "HostedProgram": ("app", "TestHostedProgramNativeReceipt", "VOA_HOSTED_PROGRAM_REPORT", 7, []),
     "PortableCPUScene": ("internal/platform", "TestPortableCPUSceneParity", "VOA_CPU_SCENE_REPORT", 5, []),

@@ -795,6 +795,8 @@ class AndroidAppTouch:
 
     def dead_key(self): return int(self.report["DeadKey"])
 
+    def limited_delete(self): return int(self.report["LimitedDelete"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -955,6 +957,20 @@ class AndroidLimitedIME:
     def bounded_pending(self): return int(self.report["BoundedPending"])
 
     def focus_retires(self): return int(self.report["FocusRetires"])
+
+    def nested_delete(self): return int(self.report["NestedDelete"])
+
+    def typed_delete(self): return int(self.report["TypedDelete"])
+
+    def delete_queued(self): return int(self.report["DeleteQueued"])
+
+    def scalar_delete(self): return int(self.report["ScalarDelete"])
+
+    def delete_no_disclosure(self): return int(self.report["DeleteNoDisclosure"])
+
+    def delete_after_commit_rejected(self): return int(self.report["DeleteAfterCommitRejected"])
+
+    def only_prior_commit(self): return int(self.report["OnlyPriorCommit"])
 
 
 class AndroidDeadKey:
