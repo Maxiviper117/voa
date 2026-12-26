@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/Maxiviper117/voa/internal/ownraster"
+	"github.com/Maxiviper117/voa/internal/platform/textmask"
 )
 
 type cpuMaskEntry struct {
@@ -64,16 +65,15 @@ func (a *AtlasRenderer) OwnCPU() bool { return a.own != nil }
 
 func (a *AtlasRenderer) storeCPUMask(k atlasKey, e atlasEntry, pixels *C.uint32_t) (atlasEntry, error) {
 	o := a.own
-	bytes := e.w * e.h
-	if e.w <= 0 || e.h <= 0 || e.w > 16384 || e.h > 16384 || bytes > 32<<20 {
+	bytes, err := textmask.Dimensions(e.w, e.h)
+	if err != nil || bytes == 0 || pixels == nil {
 		return e, fmt.Errorf("invalid CPU glyph/icon mask")
 	}
-	data := unsafe.Slice(pixels, bytes)
-	coverage := make([]uint8, bytes)
-	for i, v := range data {
-		coverage[i] = uint8(v >> 24)
+	mask, err := textmask.ARGB(e.w, e.h, unsafe.Slice((*uint32)(unsafe.Pointer(pixels)), bytes))
+	if err != nil {
+		return e, err
 	}
-	e.cpu = &cpuMaskEntry{mask: ownraster.NewMask(e.w, e.h, coverage), glyph: k.kind == "glyph", ppem: k.size}
+	e.cpu = &cpuMaskEntry{mask: mask, glyph: k.kind == "glyph", ppem: k.size}
 	// The active and previous display lists hold immutable mask pointers.
 	// Dropping cache entries never invalidates either retained frame.
 	cost := e.cpu.mask.StorageBytes()

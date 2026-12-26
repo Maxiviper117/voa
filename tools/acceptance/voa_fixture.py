@@ -620,3 +620,52 @@ class AndroidSurface:
     def closed_rejects(self): return int(self.report["ClosedRejects"])
     def density_validated(self): return int(self.report["DensityValidated"])
     def exact_pixels(self): return int(self.report["ExactPixels"])
+
+
+class AndroidFont:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_FONT_REPORT"]) / "android-font.json").read_text())
+
+    def utf16(self): return int(self.report["UTF16"])
+
+    def boundaries(self): return int(self.report["Boundaries"])
+
+    def bidi(self): return int(self.report["Bidi"])
+
+    def faces(self): return int(self.report["Faces"])
+
+    def surrogate_rejected(self): return int(self.report["SurrogateRejected"])
+
+    def nan_rejected(self): return int(self.report["NaNRejected"])
+
+    def truncated_rejected(self): return int(self.report["TruncatedRejected"])
+
+    def oversize_rejected(self): return int(self.report["OversizeRejected"])
+
+    def packing(self): return int(self.report["Packing"])
+
+    def stride_rejected(self): return int(self.report["StrideRejected"])
+
+    def same_desktop_mask(self): return int(self.report["SameDesktopMask"])
+
+    def cache_hit(self): return int(self.report["CacheHit"])
+
+    def face_isolation(self): return int(self.report["FaceIsolation"])
+
+    def phase_isolation(self): return int(self.report["PhaseIsolation"])
+
+    def size_isolation(self): return int(self.report["SizeIsolation"])
+
+    def failure_rejected(self): return int(self.report["FailureRejected"])
+
+    def retry(self): return int(self.report["Retry"])
+
+    def clipped_pixels(self): return int(self.report["ClippedPixels"])
+
+    def idle(self): return int(self.report["Idle"])
+
+    def eviction_bound(self): return int(self.report["EvictionBound"])
+
+    def retained_pixels(self): return int(self.report["RetainedPixels"])
