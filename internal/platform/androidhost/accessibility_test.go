@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,7 +31,7 @@ func TestAndroidAccessibilityContract(t *testing.T) {
 		report[name] = 1
 	}
 	frame := func(rev uint64, checked, disabled bool) scene.AccessibilityFrame {
-		return scene.AccessibilityFrame{Revision: rev, Nodes: []scene.AccessibleNode{{AccessibleSwitch: scene.AccessibleSwitch{ID: 42, Name: "Native switch", Checked: checked, Disabled: disabled}, Bounds: scene.Rect{X: 2, Y: 3, W: 40, H: 15}}}}
+		return scene.AccessibilityFrame{Revision: rev, Nodes: []scene.AccessibleNode{{AccessibleControl: scene.AccessibleControl{ID: 42, Name: "Native switch", Checked: checked, Disabled: disabled}, Bounds: scene.Rect{X: 2, Y: 3, W: 40, H: 15}}}}
 	}
 	need("Attach", h.Attach(info(1), newDrawable()))
 	h.SetAccessibility(frame(1, true, false))
@@ -42,7 +44,7 @@ func TestAndroidAccessibilityContract(t *testing.T) {
 	a.Nodes[0].Node.Name = "mutation"
 	need("Detached", h.AccessibilitySnapshot().Nodes[0].Node.Name == "Native switch")
 	wire := h.AccessibilityWire()
-	need("Wire", len(wire) == 28+28+len("Native switch") && binary.LittleEndian.Uint32(wire[28:]) == uint32(id) && string(wire[56:]) == "Native switch")
+	need("Wire", len(wire) == 28+36+len("Native switch") && binary.LittleEndian.Uint32(wire[28:]) == uint32(id) && string(wire[64:]) == "Native switch")
 	need("Exact", !h.AccessibilityClick(1, 0, id) && !h.AccessibilityClick(2, 1, id) && !h.AccessibilityClick(1, 1, id+1))
 	need("OneFlight", h.AccessibilityClick(1, 1, id) && !h.AccessibilityClick(1, 1, id))
 	e := h.PollControl(0)
@@ -123,7 +125,12 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Helper()
 		for {
 			s := h.AccessibilitySnapshot()
-			if predicate(s) {
+			// Presentation and actor acknowledgement may be observed on different
+			// turns. A snapshot alone does not grant another in-flight action.
+			h.mu.Lock()
+			settled := h.accessibilityReadyLocked() && h.access.state.Revision == s.Revision && h.access.state.Epoch == s.Epoch && h.access.pending == 0 && h.access.barrier == 0
+			h.mu.Unlock()
+			if settled && predicate(s) {
 				return s
 			}
 			select {
@@ -133,7 +140,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 			}
 		}
 	}
-	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 1 })
+	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 3 })
 	n := first.Nodes[0]
 	if !n.Node.Checked || n.Node.Name != "Native switch" || n.Node.Bounds.W <= 0 || n.Node.Bounds.Y < 20 || n.Node.Bounds.X+n.Node.Bounds.W > 720 {
 		t.Fatal(first)
@@ -143,7 +150,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("actor admission")
 	}
 	second := wait(func(s AccessibilityState) bool {
-		return len(s.Nodes) == 1 && s.Revision > first.Revision && !s.Nodes[0].Node.Checked
+		return len(s.Nodes) == 3 && s.Revision > first.Revision && !s.Nodes[0].Node.Checked
 	})
 	if second.Nodes[0].ID != n.ID || h.AccessibilityClick(1, first.Revision, n.ID) || h.IMESnapshot().Active {
 		t.Fatal("stale or focus")
@@ -172,21 +179,75 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 	if !different {
 		t.Fatal("semantic receipt without new pixels")
 	}
-	if !h.Resize(androidsurface.Info{Epoch: 2, Width: 360, Height: 640, Density: 1}, &imageDrawable{drawable: newDrawable()}) {
+	d2 := &imageDrawable{drawable: newDrawable()}
+	if !h.Resize(androidsurface.Info{Epoch: 2, Width: 360, Height: 640, Density: 1}, d2) {
 		t.Fatal("resize")
 	}
-	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 1 })
+	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 3 })
 	if third.Nodes[0].ID == n.ID || h.AccessibilityClick(2, third.Revision, n.ID) || third.Nodes[0].Node.Bounds.W >= second.Nodes[0].Node.Bounds.W {
 		t.Fatal("epoch/scale", third)
 	}
 	if !h.AccessibilityClick(2, third.Revision, third.Nodes[0].ID) {
 		t.Fatal("new action")
 	}
-	wait(func(s AccessibilityState) bool {
-		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 1 && s.Nodes[0].Node.Checked
+	fourth := wait(func(s AccessibilityState) bool {
+		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 3 && s.Nodes[0].Node.Checked
 	})
+	slider, button := fourth.Nodes[1], fourth.Nodes[2]
+	if slider.Node.Role != scene.AccessibleSliderRole || slider.Node.Name != "Volume" || slider.Node.Progress != 40 ||
+		button.Node.Role != scene.AccessibleButtonRole || button.Node.Name != "Reset settings" {
+		t.Fatal("role or range mismatch", fourth)
+	}
+	for _, invalid := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -1, 101} {
+		if h.AccessibilityAction(2, fourth.Revision, slider.ID, scene.AccessibleSetProgress, invalid) {
+			t.Fatal("invalid progress admitted")
+		}
+	}
+	if h.AccessibilityClick(2, fourth.Revision, slider.ID) || h.AccessibilityAction(2, fourth.Revision, button.ID, scene.AccessibleIncrement, 0) ||
+		h.AccessibilityAction(2, fourth.Revision, slider.ID, scene.AccessibleAction(99), 0) {
+		t.Fatal("wrong role/action admitted")
+	}
+	// Model history, semantics and frame all confirm the actual range transition.
+	invoke := func(s AccessibilityState, action scene.AccessibleAction, value float64, want int) AccessibilityState {
+		t.Helper()
+		if !h.AccessibilityAction(s.Epoch, s.Revision, slider.ID, action, value) {
+			t.Fatal("action rejected", s, action, value)
+		}
+		next := wait(func(n AccessibilityState) bool {
+			return n.Epoch == 2 && n.Revision > s.Revision && len(n.Nodes) == 3 && n.Nodes[1].Node.Progress == want
+		})
+		if next.Nodes[1].ID != slider.ID || h.AccessibilityAction(2, s.Revision, slider.ID, action, value) {
+			t.Fatal("stale range accepted")
+		}
+		return next
+	}
+	rangeBefore := d2.capture()
+	fifth := invoke(fourth, scene.AccessibleSetProgress, 87.6, 88)
+	if slices.Equal(rangeBefore, d2.capture()) {
+		t.Fatal("range changed without pixels")
+	}
+	sixth := invoke(fifth, scene.AccessibleIncrement, 0, 93)
+	seventh := invoke(sixth, scene.AccessibleDecrement, 0, 88)
+	if !h.AccessibilityClick(2, seventh.Revision, button.ID) {
+		t.Fatal("reset rejected")
+	}
+	eighth := wait(func(s AccessibilityState) bool {
+		return s.Epoch == 2 && s.Revision > seventh.Revision && len(s.Nodes) == 3 && s.Nodes[1].Node.Progress == 40
+	})
+	_ = eighth
+	entries = p.History.Entries()
+	story, e = p.History.Replay(p, entries[len(entries)-1].Sequence)
+	if e != nil {
+		t.Fatal(e)
+	}
+	model = story.Model()
+	story.Close()
+	if model.Count != 1 || model.Volume != 40 || !model.Enabled || model.Note != "" || model.Name != "Voa" {
+		t.Fatal("reset actor model", model)
+	}
+
 	if dir := os.Getenv("VOA_ANDROID_ACCESS_APP_REPORT"); dir != "" {
-		report := map[string]int{"Discoverable": 1, "Actor": 1, "Checked": 1, "Pixels": 1, "StableID": 1, "Private": 1, "Stale": 1, "Resize": 1, "Scale": 1, "NewAction": 1}
+		report := map[string]int{"Discoverable": 1, "Actor": 1, "Checked": 1, "Pixels": 1, "StableID": 1, "Private": 1, "Stale": 1, "Resize": 1, "Scale": 1, "NewAction": 1, "Roles": 1, "Range": 1, "Increment": 1, "Decrement": 1, "Reset": 1, "Invalid": 1}
 		b, _ := json.Marshal(report)
 		if e = os.WriteFile(filepath.Join(dir, "android-access-app.json"), b, 0600); e != nil {
 			t.Fatal(e)

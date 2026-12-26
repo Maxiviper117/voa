@@ -1111,3 +1111,10 @@ class AndroidAccessibilityApp:
     def scale(self): return int(self.report["Scale"])
 
     def new_action(self): return int(self.report["NewAction"])
+
+    def roles(self): return int(self.report["Roles"])
+    def range(self): return int(self.report["Range"])
+    def increment(self): return int(self.report["Increment"])
+    def decrement(self): return int(self.report["Decrement"])
+    def reset_action(self): return int(self.report["Reset"])
+    def invalid(self): return int(self.report["Invalid"])

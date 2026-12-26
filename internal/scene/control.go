@@ -27,6 +27,8 @@ type ControlInput struct {
 	Shift, Repeat                                               bool
 	Ctrl                                                        bool
 	AccessibilityID, AccessibilityRevision, AccessibilitySerial uint64
+	AccessibilityAction                                         AccessibleAction
+	AccessibilityProgress                                       float64
 	ClipboardID                                                 uint64
 	ClipboardOK                                                 bool
 	IMEGeneration, IMESerial                                    uint64

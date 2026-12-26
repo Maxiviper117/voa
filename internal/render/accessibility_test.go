@@ -8,8 +8,8 @@ import (
 
 func TestPresentedAccessibilityGeometry(t *testing.T) {
 	tree, e := scene.MountScene(scene.SnapshotNode{Key: "root", Kind: "box", Children: []scene.SnapshotNode{
-		{Key: "base", Kind: "box", Binding: scene.Binding{Accessible: scene.AccessibleSwitch{ID: 1, Name: "Switch", Checked: true}}},
-		{Key: "row", Kind: "box", Binding: scene.Binding{Row: true, Accessible: scene.AccessibleSwitch{ID: 2, Name: "Moving", Disabled: true}}},
+		{Key: "base", Kind: "box", Binding: scene.Binding{Accessible: scene.AccessibleControl{ID: 1, Name: "Switch", Checked: true}}},
+		{Key: "row", Kind: "box", Binding: scene.Binding{Row: true, Accessible: scene.AccessibleControl{ID: 2, Name: "Moving", Disabled: true}}},
 		{Key: "private", Kind: "input", Label: "secret"},
 	}}, nil)
 	if e != nil {
