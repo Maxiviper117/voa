@@ -16,10 +16,10 @@ func (f SceneFonts) Shape(s style.Style, text string) (rendergeo.TextRun, error)
 	if f.Cache == nil {
 		return rendergeo.TextRun{}, fmt.Errorf("missing Android glyph cache")
 	}
-	if s.FontFamily != "" || s.FontVariations != "" {
-		return rendergeo.TextRun{}, fmt.Errorf("custom Android font family/axes not implemented")
+	req, e := requestForStyle(s, text)
+	if e != nil {
+		return rendergeo.TextRun{}, e
 	}
-	req := Request{Text: text, Size: float32(s.Size), Bold: s.Bold, Mono: s.Mono}
 	run, e := f.Cache.Shape(req)
 	if e != nil {
 		return rendergeo.TextRun{}, e

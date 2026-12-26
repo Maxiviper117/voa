@@ -20,14 +20,22 @@ import (
 
 // Request configures one single-line native shaping operation in device pixels.
 type Request struct {
-	Text       string
-	Size       float32
-	Bold, Mono bool
+	Text               string
+	Size               float32
+	Bold, Mono         bool
+	Family, Variations string
 }
 
 // Valid bounds native work and excludes unsupported multiline layout.
 func (r Request) Valid() bool {
-	return utf8.ValidString(r.Text) && len(r.Text) <= 4096 && r.Size >= 1 && r.Size <= 1024 && !strings.ContainsAny(r.Text, "\r\n\t\x00\u2028\u2029")
+	if !utf8.ValidString(r.Text) || len(r.Text) > 4096 || !(r.Size >= 1 && r.Size <= 1024) || strings.ContainsAny(r.Text, "\r\n\t\x00\u2028\u2029") {
+		return false
+	}
+	if r.Family == "" && r.Variations == "" {
+		return true
+	}
+	family, axes, err := normalizeFont(r.Family, r.Variations)
+	return err == nil && family == r.Family && axes == r.Variations && (family != "monospace" || r.Mono)
 }
 
 // Glyph refers to a render-owner-scoped native Font identity, not a codepoint.
@@ -164,18 +172,20 @@ func NewCache(p Provider) *Cache {
 
 // Shape reuses immutable native results.
 func (c *Cache) Shape(r Request) (Run, error) {
-	if !r.Valid() {
-		return Run{}, fmt.Errorf("invalid shaping request")
-	}
+	// Only validated immutable runs enter the cache. The hot hit need
+	// not reparse the same optional font axis vector.
 	if run, ok := c.runs[r]; ok {
 		return run, nil
+	}
+	if !r.Valid() {
+		return Run{}, fmt.Errorf("invalid shaping request")
 	}
 	run, e := c.provider.Shape(r)
 	if e != nil {
 		return Run{}, e
 	}
 	// Upper bound on retained shaped runs, in addition to entry count.
-	cost := len(r.Text) + len(run.Glyphs)*24 + len(run.Carets)*24
+	cost := len(r.Text) + len(r.Family) + len(r.Variations) + len(run.Glyphs)*24 + len(run.Carets)*24
 	const budget = 2 << 20
 	if len(c.runs) >= 512 || c.runBytes+cost > budget {
 		clear(c.runs)

@@ -53,6 +53,27 @@ func draw(env, surface, provider uintptr, w, h int, density float64) error {
 	}
 	presenter := androidsurface.NewPresenter(&owner)
 	root, card, input := androidfont.Specimen()
+	// Exercise explicit portable system families in the real APK. Axis
+	// availability is device-specific: probe it explicitly and report
+	// acceptance or rejection rather than claiming a substituted font.
+	title := root.Find("Voa / native scene")
+	if title != nil {
+		title.Style.FontFamily = "serif"
+	}
+	mono := card.Find("0123456789: AV fi")
+	if mono != nil {
+		mono.Style.FontFamily = "monospace"
+	}
+	if sample := card.Find("Native typography"); sample != nil {
+		axis := androidfont.Request{Text: sample.Label, Size: float32(sample.Style.Size * density), Bold: sample.Style.Bold, Mono: sample.Style.Mono, Family: "sans-serif", Variations: "wght=550"}
+		if _, err := cache.Shape(axis); err == nil {
+			sample.Style.FontFamily = axis.Family
+			sample.Style.FontVariations = axis.Variations
+			log("explicit variable weight probe accepted by native face")
+		} else {
+			log(fmt.Sprintf("explicit variable weight probe rejected: %v", err))
+		}
+	}
 	if e = renderer.Prepare(root, density); e != nil {
 		return e
 	}

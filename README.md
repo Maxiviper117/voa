@@ -251,6 +251,10 @@ See the [Android toolchain instructions and standalone counter example](tools/an
 The packager cross-links actual ARM64 and x86-64 libraries into an aligned,
 debug-signed API-31+ APK with your own application ID. Actual emulator/device,
 TalkBack, release packaging and Android GPU acceptance remain outstanding.
+Android accepts explicit generic system families, verifies exact named system
+families on API 34+, and requires native face/range proof for requested variable
+axes; see [the Android font contract](internal/platform/androidfont/README.md#explicit-family-and-variation-requests).
+Bundled custom fonts and color glyphs are separate work.
 
 ## Native text input transactions
 

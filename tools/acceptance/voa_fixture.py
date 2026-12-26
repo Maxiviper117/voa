@@ -1184,3 +1184,29 @@ class AndroidOutputLock:
     def prior(self): return int(self.report["prior"])
     def distinct(self): return int(self.report["distinct"])
     def exit(self): return int(self.report["exit"])
+
+
+class AndroidFontStyle:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_FONT_STYLE_REPORT"]) / "font-style.json").read_text())
+    def default(self): return int(self.report["Default"])
+    def canonical(self): return int(self.report["Canonical"])
+    def float32_equivalent(self): return int(self.report["Float32Equivalent"])
+    def mono(self): return int(self.report["Mono"])
+    def named(self): return int(self.report["Named"])
+    def invalid_rejected(self): return int(self.report["InvalidRejected"])
+    def wire_canonical(self): return int(self.report["WireCanonical"])
+    def run_cache(self): return int(self.report["RunCache"])
+    def axis_isolation(self): return int(self.report["AxisIsolation"])
+    def family_isolation(self): return int(self.report["FamilyIsolation"])
+    def mask_reuse(self): return int(self.report["MaskReuse"])
+    def face_isolation(self): return int(self.report["FaceIsolation"])
+    def failure(self): return int(self.report["Failure"])
+    def failure_not_cached(self): return int(self.report["FailureNotCached"])
+    def dpi(self): return int(self.report["DPI"])
+    def scene_pixels(self): return int(self.report["ScenePixels"])
+    def idle(self): return int(self.report["Idle"])
+    def run_eviction(self): return int(self.report["RunEviction"])
+    def retained_mask(self): return int(self.report["RetainedMask"])
