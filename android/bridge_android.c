@@ -176,3 +176,28 @@ JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_accessibilityAction(
 JNIEXPORT void JNICALL Java_io_voa_appprobe_AppActivity_accessibilityFocusGained(JNIEnv *env,jclass cls,jlong handle){
     (void)env;(void)cls;voaAppAccessibilityFocusGained((uintptr_t)handle);
 }
+
+/* Java copies the bounded wire data to its own direct buffers. No Go pointer
+ * survives the JNI call, and all local references are retired on failure. */
+int voa_app_fonts(uintptr_t env_addr, uintptr_t provider_addr, const uint8_t *data, int size) {
+    JNIEnv *env=(JNIEnv*)env_addr;
+    jobject provider=(jobject)provider_addr;
+    if (!data || size<1 || size>(16<<20)+4096) return 0;
+    jclass cls=(*env)->GetObjectClass(env,provider);
+    if (!cls) goto fail;
+    jmethodID method=(*env)->GetMethodID(env,cls,"registerFonts","([B)V");
+    (*env)->DeleteLocalRef(env,cls);
+    if (!method) goto fail;
+    jbyteArray bytes=(*env)->NewByteArray(env,size);
+    if (!bytes) goto fail;
+    (*env)->SetByteArrayRegion(env,bytes,0,size,(const jbyte*)data);
+    if (!(*env)->ExceptionCheck(env)) (*env)->CallVoidMethod(env,provider,method,bytes);
+    (*env)->DeleteLocalRef(env,bytes);
+    if (!(*env)->ExceptionCheck(env)) return 1;
+fail:
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+    return 0;
+}

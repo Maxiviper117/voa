@@ -6,6 +6,10 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.fonts.Font;
+import android.graphics.fonts.FontFamily;
+import android.graphics.fonts.FontStyle;
+import java.util.Map;
+import java.util.HashSet;
 import android.graphics.fonts.FontVariationAxis;
 import android.os.Build;
 import android.text.Layout;
@@ -25,6 +29,26 @@ import java.util.LinkedHashMap;
 public final class GlyphProvider {
     private final ArrayList<Font> fonts = new ArrayList<>();
     private final HashMap<FaceKey, Integer> ids = new HashMap<>();
+
+    private Map<String, FontFamily> bundled = Map.of();
+    private boolean registered;
+    // Native API29+; invoked before the Go actor starts on this owner.
+    void registerFonts(byte[] wire) throws Exception {
+        if (registered || !fonts.isEmpty()) throw new IllegalStateException("app fonts already initialized");
+        Map<String,FontFamily> staged = BundledFonts.decode(wire, (name, faces, indexes) -> {
+            FontFamily.Builder family = null;
+            HashSet<FontStyle> styles = new HashSet<>();
+            for (int i=0;i<faces.length;i++) {
+                Font face = new Font.Builder(faces[i]).setTtcIndex(indexes[i]).build();
+                if (!styles.add(face.getStyle())) throw new IllegalArgumentException("duplicate font style in " + name);
+                if (family == null) family = new FontFamily.Builder(face);
+                else family.addFont(face);
+            }
+            return family.build();
+        });
+        bundled = staged;
+        registered = true;
+    }
 
     private static final class NativeAxes {
         final String[] tags;
@@ -125,8 +149,15 @@ public final class GlyphProvider {
         }
     }
 
-    private static Typeface chooseFont(FontRequest request, boolean bold, boolean mono) {
+    private Typeface chooseFont(FontRequest request, boolean bold, boolean mono) {
         int style = bold ? Typeface.BOLD : Typeface.NORMAL;
+        if (request.family.startsWith("app:")) {
+            FontFamily family = bundled.get(request.family);
+            if (family == null) throw new IllegalArgumentException("unregistered app font family");
+            return new Typeface.CustomFallbackBuilder(family)
+                .setSystemFallback("sans-serif")
+                .setStyle(new FontStyle(bold ? 700 : 400, FontStyle.FONT_SLANT_UPRIGHT)).build();
+        }
         switch (request.family) {
             case "": return Typeface.create(mono ? Typeface.MONOSPACE : Typeface.DEFAULT, style);
             case "sans-serif": return Typeface.create(Typeface.SANS_SERIF, style);
@@ -139,7 +170,7 @@ public final class GlyphProvider {
         }
     }
 
-    private static TextPaint paint(float size, boolean bold, boolean mono, FontRequest request) {
+    private TextPaint paint(float size, boolean bold, boolean mono, FontRequest request) {
         TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         p.setTextSize(size);
         p.setTypeface(chooseFont(request, bold, mono));

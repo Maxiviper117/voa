@@ -71,3 +71,5 @@ Always open pull requests as drafts. Leave them in draft until the user explicit
 ## Git worktrees
 
 Never create or use Git worktrees. Always work in the existing local checkout. Do not use worktrees for isolation, parallel tasks, reviews, or pull requests. If the requested work cannot safely be done in the current checkout, stop and explain the issue.
+
+- Android app font families: public `android.RegisterFontFamily` owns bounded copied embedded bytes in the `app:` namespace and freezes at initial native session creation. JNI copies the bounded registry; the native provider builds every family in a temporary map with public Font/FontFamily/CustomFallbackBuilder APIs and publishes only on complete success. Do not read arbitrary font files, silently alias missing families, or bypass per-face explicit axis proof. Run the bundled-font Go, JVM, TLA-ts and AgNesse contracts plus actual external APK audit. Distinguish strict font errors terminating the hosted loop from recoverable editing.

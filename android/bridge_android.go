@@ -7,6 +7,7 @@ package android
 #include <stdint.h>
 #include <stdlib.h>
 void voa_app_log(const char *message);
+int voa_app_fonts(uintptr_t env, uintptr_t provider, const uint8_t *data, int size);
 int voa_app_dead_char(uintptr_t env, int accent, int base);
 void voa_app_notify_ime(uintptr_t env, uintptr_t activity);
 void voa_app_notify_clipboard(uintptr_t env, uintptr_t activity);
@@ -50,6 +51,7 @@ func voaAppCreate(refresh C.int) C.uintptr_t {
 		log("no Android app registered")
 		return 0
 	}
+	s.fontWire = appFonts.freeze()
 	return C.uintptr_t(cgo.NewHandle(s))
 }
 
@@ -62,6 +64,11 @@ func voaAppRun(handle, env, provider, activity C.uintptr_t) C.int {
 		return 0
 	}
 	h := s.host
+	if len(s.fontWire) > 0 && C.voa_app_fonts(env, provider, (*C.uint8_t)(unsafe.Pointer(&s.fontWire[0])), C.int(len(s.fontWire))) == 0 {
+		log("Android bundled font family initialization failed")
+		h.Close()
+		return 0
+	}
 	h.ObserveIME(func() { C.voa_app_notify_ime(env, activity) })
 	defer h.ObserveIME(nil)
 	h.ObserveClipboard(func() { C.voa_app_notify_clipboard(env, activity) })

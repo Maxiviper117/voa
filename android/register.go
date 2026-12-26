@@ -42,9 +42,10 @@ func (r *registry) get() runner {
 }
 
 type session struct {
-	host    *androidhost.Host
-	run     runner
-	started atomic.Bool
+	host     *androidhost.Host
+	run      runner
+	started  atomic.Bool
+	fontWire []byte
 }
 
 func (r *registry) session(refresh int) *session {
