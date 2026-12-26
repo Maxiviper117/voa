@@ -789,6 +789,8 @@ class AndroidAppTouch:
     def confirmed_cut(self): return int(self.report["ConfirmedCut"])
     def unicode_paste(self): return int(self.report["UnicodePaste"])
 
+    def physical_keys(self): return int(self.report["PhysicalKeys"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -865,3 +867,43 @@ class AndroidClipboard:
     def stale_cut(self): return int(self.report["StaleCut"])
 
     def invalid_u_t_f8(self): return int(self.report["InvalidUTF8"])
+
+
+class AndroidKeyboard:
+    def set_fixture(self, fixture: str):
+        if fixture != "native": raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_KEYBOARD_REPORT"]) / "android-keyboard.json").read_text())
+
+    def presentation_gate(self): return int(self.report["PresentationGate"])
+
+    def navigation(self): return int(self.report["Navigation"])
+
+    def modifiers(self): return int(self.report["Modifiers"])
+
+    def control_space(self): return int(self.report["ControlSpace"])
+
+    def editor_text(self): return int(self.report["EditorText"])
+
+    def single_unicode_event(self): return int(self.report["SingleUnicodeEvent"])
+
+    def no_dead_or_invalid(self): return int(self.report["NoDeadOrInvalid"])
+
+    def ordered_lanes(self): return int(self.report["OrderedLanes"])
+
+    def f_i_f_o(self): return int(self.report["FIFO"])
+
+    def shortcut(self): return int(self.report["Shortcut"])
+
+    def stale_generation(self): return int(self.report["StaleGeneration"])
+
+    def retired_connection(self): return int(self.report["RetiredConnection"])
+
+    def space_after_focus(self): return int(self.report["SpaceAfterFocus"])
+
+    def space_at_delivery(self): return int(self.report["SpaceAtDelivery"])
+
+    def bounded_f_i_f_o(self): return int(self.report["BoundedFIFO"])
+
+    def lost_drops_keys(self): return int(self.report["LostDropsKeys"])
+
+    def touch_cancel_keeps_keys(self): return int(self.report["TouchCancelKeepsKeys"])

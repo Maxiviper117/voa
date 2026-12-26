@@ -32,9 +32,11 @@ func (n notifier) Notify() {
 	}
 }
 
-type queuedTouch struct {
-	epoch, order uint64
-	input        scene.ControlInput
+type queuedInput struct {
+	epoch, order     uint64
+	input            scene.ControlInput
+	editorGeneration uint64 // only IME-origin key events
+	physicalSpace    bool   // classify against the actor focus after earlier queued events
 }
 
 // Host owns the UI callback mailbox and render-owner surface adapter. The
@@ -51,7 +53,7 @@ type Host struct {
 	redraw, postedRedraw, postedEpoch uint64
 	changed                           chan struct{}
 	wake                              notifier
-	queue                             [inputCapacity]queuedTouch
+	queue                             [inputCapacity]queuedInput
 	queueHead, queueCount             int
 	order                             uint64
 	ime                               imeLane
@@ -81,14 +83,38 @@ func (h *Host) invalidateLocked() {
 	h.redraw++
 	h.signalLocked()
 }
+
+// A pointer cancel must not discard accepted unrelated physical key events.
 func (h *Host) cancelTouchesLocked() {
-	if h.touchActive || h.queueCount > 0 {
+	if h.touchActive {
 		h.cancelPending = true
 	}
-	clear(h.queue[:])
-	h.queueHead, h.queueCount = 0, 0
+	kept := 0
+	for i := 0; i < h.queueCount; i++ {
+		q := h.queue[(h.queueHead+i)%inputCapacity]
+		if q.input.PointerID != 0 {
+			h.cancelPending = true
+			continue
+		}
+		h.queue[(h.queueHead+kept)%inputCapacity] = q
+		kept++
+	}
+	for i := kept; i < h.queueCount; i++ {
+		h.queue[(h.queueHead+i)%inputCapacity] = queuedInput{}
+	}
+	h.queueCount = kept
+	if kept == 0 {
+		h.queueHead = 0
+	}
 	h.touchActive = false
 	h.touchID = 0
+}
+
+// Lifecycle retirement also discards key events from the old native epoch.
+func (h *Host) cancelInputLocked() {
+	h.cancelTouchesLocked()
+	clear(h.queue[:])
+	h.queueHead, h.queueCount = 0, 0
 }
 func (h *Host) readyLocked() bool {
 	return h.available && !h.closed && h.postedEpoch == h.info.Epoch && h.postedRedraw == h.redraw
@@ -122,7 +148,7 @@ func (h *Host) attach(info androidsurface.Info, drawable androidsurface.Drawable
 	if !h.surface.Attach(info, drawable) {
 		return false
 	}
-	h.cancelTouchesLocked()
+	h.cancelInputLocked()
 	if !resize || !h.available {
 		h.retireClipboardLocked()
 		h.retireIMELocked()
@@ -140,7 +166,7 @@ func (h *Host) Detach(epoch uint64) {
 		h.available = false
 		h.retireClipboardLocked()
 		h.retireIMELocked()
-		h.cancelTouchesLocked()
+		h.cancelInputLocked()
 		h.invalidateLocked()
 	}
 	h.mu.Unlock()
@@ -156,7 +182,7 @@ func (h *Host) Stop() {
 		h.available = false
 		h.retireClipboardLocked()
 		h.retireIMELocked()
-		h.cancelTouchesLocked()
+		h.cancelInputLocked()
 		h.signalLocked()
 		h.mu.Unlock()
 		h.surface.Close()
@@ -298,7 +324,7 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 	// events. Queue overflow retires the incomplete interaction.
 	if kind == 6 && h.queueCount > 0 {
 		last := &h.queue[(h.queueHead+h.queueCount-1)%inputCapacity]
-		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id && (h.ime.queued == nil || h.ime.order < last.order) {
+		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id && (h.ime.queued == nil || h.ime.order < last.order) && (h.clip.intent == nil || h.clip.intentOrder < last.order) && (h.clip.result == nil || h.clip.resultOrder < last.order) {
 			last.input = e
 			h.wake.Notify()
 			return true
@@ -310,7 +336,7 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 		return false
 	}
 	h.order++
-	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedTouch{epoch, h.order, e}
+	h.queue[(h.queueHead+h.queueCount)%inputCapacity] = queuedInput{epoch: epoch, order: h.order, input: e}
 	h.queueCount++
 	if kind == 2 {
 		h.touchActive = false
@@ -361,14 +387,21 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 			}
 			if h.queueCount > 0 {
 				q := h.queue[h.queueHead]
-				h.queue[h.queueHead] = queuedTouch{}
+				h.queue[h.queueHead] = queuedInput{}
 				h.queueHead = (h.queueHead + 1) % inputCapacity
 				h.queueCount--
 				if h.queueCount == 0 {
 					h.queueHead = 0
 				}
-				current := q.epoch == h.info.Epoch
-				if current && h.logical {
+				current := q.epoch == h.info.Epoch && (q.editorGeneration == 0 || (h.ime.active && q.editorGeneration == h.ime.generation))
+				if current && q.physicalSpace {
+					if h.ime.active {
+						q.input.Kind, q.input.Key, q.input.Text = 4, 0, " "
+					} else {
+						q.input.Kind, q.input.Key, q.input.Text = 5, 32, ""
+					}
+				}
+				if current && h.logical && q.input.PointerID != 0 {
 					q.input.X, q.input.Y = h.metrics.NativeToLogical(q.input.X, q.input.Y)
 				}
 				h.mu.Unlock()

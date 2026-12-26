@@ -136,3 +136,8 @@ JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_completeClipboard(JN
     if(chars)(*env)->ReleaseStringChars(env,text,chars);
     return result?JNI_TRUE:JNI_FALSE;
 }
+
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_hardwareKey(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong token,jint code,jint unicode,jboolean shift,jboolean ctrl,jboolean repeat){
+    (void)env;(void)cls;
+    return voaAppHardwareKey((uintptr_t)handle,(uint64_t)epoch,(uint64_t)token,code,unicode,shift,ctrl,repeat)?JNI_TRUE:JNI_FALSE;
+}

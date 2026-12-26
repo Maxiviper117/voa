@@ -124,6 +124,11 @@ func voaAppTouch(handle C.uintptr_t, epoch, id C.uint64_t, kind C.int, x, y C.fl
 	return ok(host(handle).Touch(uint64(epoch), uint64(id), int(kind), float64(x), float64(y)))
 }
 
+//export voaAppHardwareKey
+func voaAppHardwareKey(handle C.uintptr_t, epoch, token C.uint64_t, code, scalar, shift, ctrl, repeat C.int) C.int {
+	return ok(host(handle).HardwareKey(uint64(epoch), uint64(token), int(code), rune(scalar), shift != 0, ctrl != 0, repeat != 0))
+}
+
 //export voaAppStop
 func voaAppStop(handle C.uintptr_t) { host(handle).Stop() }
 
