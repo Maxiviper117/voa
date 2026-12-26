@@ -37,6 +37,37 @@ type IMEByteSelection struct {
 	Cursor, Anchor int
 }
 
+// IMEDeleteUnit identifies lengths relative to the actor's protected selection,
+// not offsets in an IME query document.
+type IMEDeleteUnit uint8
+
+const (
+	// IMEDeleteNone is an absent relative deletion.
+	IMEDeleteNone IMEDeleteUnit = iota
+	// IMEDeleteUTF16 counts UTF-16 code units.
+	IMEDeleteUTF16
+	// IMEDeleteScalars counts Unicode scalar values.
+	IMEDeleteScalars
+)
+
+// IMERelativeDelete requests deletion outside an actor-owned selection. A
+// limited connection never learns the actual document offsets.
+type IMERelativeDelete struct {
+	Unit          IMEDeleteUnit
+	Before, After uint32
+}
+
+func (d IMERelativeDelete) valid() bool {
+	switch d.Unit {
+	case IMEDeleteNone:
+		return d.Before == 0 && d.After == 0
+	case IMEDeleteUTF16, IMEDeleteScalars:
+		return d.Before <= MaxClipboardBytes && d.After <= MaxClipboardBytes
+	default:
+		return false
+	}
+}
+
 // IMEUpdate is emitted atomically on the native protocol's batch boundary.
 type IMEUpdate struct {
 	Commit string
@@ -44,6 +75,7 @@ type IMEUpdate struct {
 	CommitPresent             bool            `json:",omitempty"`
 	CommitCaret               *IMECommitCaret `json:",omitempty"`
 	DeleteBefore, DeleteAfter uint32
+	RelativeDelete            IMERelativeDelete `json:",omitzero"`
 	Preedit                   IMEPreedit
 	// ContextRevision binds explicit ranges to the actor's exact offered
 	// revision, even when several edits share the same focus generation.
@@ -151,6 +183,19 @@ func (s IMEByteSelection) validProjected() bool {
 
 // Valid reports whether all components can be evaluated as one transaction.
 func (u IMEUpdate) Valid() bool {
+	if !u.RelativeDelete.valid() {
+		return false
+	}
+	if u.RelativeDelete.Unit != IMEDeleteNone {
+		// A standalone, revisioned relative operation preserves the actor's
+		// existing preedit and selection; no guessed range or combined commit.
+		return u.ContextRevision != 0 && !u.HasCommit() && u.CommitCaret == nil &&
+			u.DeleteBefore == 0 && u.DeleteAfter == 0 && u.Preedit == (IMEPreedit{}) &&
+			u.Replace == (IMEByteRange{}) && u.Mark == (IMEByteRange{}) &&
+			u.Selection == (IMEByteSelection{}) && !u.ExplicitEmptyPreedit &&
+			u.VisualSelection == (IMEByteSelection{})
+	}
+
 	if u.Preedit.Anchored || u.Preedit.EmptyComposition || u.Preedit.VisualSelection.Present ||
 		!u.VisualSelection.validProjected() ||
 		(u.ExplicitEmptyPreedit && (!u.Mark.Present || u.Preedit.Text != "")) ||

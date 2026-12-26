@@ -147,8 +147,14 @@ return null for document queries, leave EditorInfo selection unknown and set
 NO_PERSONALIZED_LEARNING; they never send surrounding text or updateSelection.
 A limited editor can accept native-supplied composing text, finish composing
 and blind commits at the actor's actual selection. Batches are bounded and
-serialized by exact receipts. Absolute ranges, surrounding deletion and
-relative cursor placement other than after insertion are unavailable because
-the document is not disclosed. Physical or synthesized backspace keys use the
+serialized by exact receipts. Absolute ranges and relative cursor placement other than after insertion
+are unavailable because the document is not disclosed. The actor accepts
+standalone relative surrounding deletion in UTF-16 units or Unicode scalars,
+clamps it to the committed document and preserves the selected/composing span.
+A split surrogate rejects the entire operation and retires its connection.
+It never returns document offsets or bytes to Android. During an open limited
+batch, a deletion cannot be combined with another deletion or commit/compose:
+the subsequent unsupported call returns false without altering the earlier
+accepted draft. Full-document connections retain the normal mixed-batch API. Physical or synthesized backspace keys use the
 ordinary actor key path. A change in disclosure mode or failed receipt
 retires the connection and drops unacknowledged work without replay.

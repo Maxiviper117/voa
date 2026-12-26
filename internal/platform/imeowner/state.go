@@ -189,26 +189,9 @@ func (s *state) delete(before, after int, scalars bool) bool {
 		x, y := s.visualMark()
 		lo, hi = min(lo, x), max(hi, y)
 	}
-	left, right := lo, hi
-	if scalars {
-		for i := 0; i < before && left > 0; i++ {
-			_, n := utf8.DecodeLastRuneInString(p[:left])
-			left -= n
-		}
-		for i := 0; i < after && right < len(p); i++ {
-			_, n := utf8.DecodeRuneInString(p[right:])
-			right += n
-		}
-	} else {
-		l, _ := textdoc.ByteToUTF16(p, lo)
-		h, _ := textdoc.ByteToUTF16(p, hi)
-		n, _ := textdoc.UTF16Length(p)
-		var a, b bool
-		left, a = textdoc.UTF16ToByte(p, l-min(l, before))
-		right, b = textdoc.UTF16ToByte(p, h+min(n-h, after))
-		if !a || !b {
-			return false
-		}
+	left, right, ok := textdoc.SurroundingDeleteBounds(p, lo, hi, before, after, scalars)
+	if !ok {
+		return false
 	}
 	// Both deletion intervals are outside the union of selection and
 	// composing range. The right interval starts beyond the reserved

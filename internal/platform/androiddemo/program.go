@@ -64,7 +64,7 @@ func Program(fault func(error)) app.Program[Model, Message] {
 				ui.Text("Voa / Android", "text-xl font-bold text-slate-900"),
 				ui.Text("SDL-free native app.Program", "text-sm text-slate-700"),
 				ui.Box("bg-white rounded-xl border p-4 gap-4",
-					ui.Text("Touch controls", "text-lg font-bold text-slate-900"), toggle.Root, slider.Root, reset.Root, editor.Root, ui.Text("Private note", "text-sm"), private.Root),
+					ui.Text("Touch controls", "text-lg font-bold text-slate-900"), toggle.Root, slider.Root, reset.Root, editor.Root, ui.Text("Private note", "text-sm text-slate-700"), private.Root),
 				ui.Text("The Go actor owns the model. No WebView.", "text-sm text-slate-700"),
 			), toggle, slider, reset, editor, private)
 		},

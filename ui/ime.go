@@ -3,7 +3,9 @@ package ui
 import (
 	"github.com/Maxiviper117/voa/behavior"
 	"github.com/Maxiviper117/voa/internal/scene"
+	"github.com/Maxiviper117/voa/internal/textdoc"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 var imeGeneration atomic.Uint64
@@ -173,7 +175,27 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 		}
 		return scene.BuildIMESurrounding(s.value, s.selection.Caret, s.selection.Anchor)
 	}
-	if u.DeleteBefore != 0 || u.DeleteAfter != 0 {
+	relative := u.RelativeDelete.Unit != scene.IMEDeleteNone
+	if relative {
+		// Only the blind/native-limited lane may use this operation. A private
+		// unanchored preedit visually replaces the latent selection; protecting
+		// the selection therefore protects the entire composing interval.
+		ctx := context(before)
+		if (ctx != nil && !ctx.Cropped) || anchored || !utf8.ValidString(before.value) {
+			return retire()
+		}
+		runes := []rune(before.value)
+		lo, hi := before.selection.Range()
+		if lo < 0 || hi > len(runes) {
+			return retire()
+		}
+		a, b := len(string(runes[:lo])), len(string(runes[:hi]))
+		left, right, ok := textdoc.SurroundingDeleteBounds(before.value, a, b, int(u.RelativeDelete.Before), int(u.RelativeDelete.After), u.RelativeDelete.Unit == scene.IMEDeleteScalars)
+		if !ok {
+			return retire()
+		}
+		u.DeleteBefore, u.DeleteAfter = uint32(a-left), uint32(right-b)
+	} else if u.DeleteBefore != 0 || u.DeleteAfter != 0 {
 		ctx := context(before)
 		if ctx == nil || uint64(u.DeleteBefore) > uint64(min(ctx.Cursor, ctx.Anchor)) || uint64(u.DeleteAfter) > uint64(len(ctx.Text)-max(ctx.Cursor, ctx.Anchor)) {
 			return retire()
@@ -200,7 +222,11 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 	}
 	edit := u.HasCommit() || u.DeleteBefore != 0 || u.DeleteAfter != 0
 	if edit {
-		next, ok := after.selection.ApplyIMEWithOptions(before.value, u.Commit, u.DeleteBefore, u.DeleteAfter, 256, behavior.IMEOptions{CommitPresent: u.CommitPresent, Caret: u.CommitCaret})
+		limit := 256
+		if relative {
+			limit = max(limit, utf8.RuneCountInString(before.value))
+		} // allow shrinking an over-limit externally supplied document
+		next, ok := after.selection.ApplyIMEWithOptions(before.value, u.Commit, u.DeleteBefore, u.DeleteAfter, limit, behavior.IMEOptions{CommitPresent: u.CommitPresent, Caret: u.CommitCaret})
 		if !ok {
 			return retire()
 		}
@@ -210,6 +236,9 @@ func (f *FocusScope) applyIMEUpdate(e ControlInput) bool {
 	// (before explicit selection changes its context window). An invalid
 	// successor range must reject the commit too, never a partial edit.
 	pre := u.Preedit
+	if relative && oldPreedit != nil {
+		pre = *oldPreedit
+	}
 	if pre.Text == "" {
 		pre = scene.IMEPreedit{}
 	}

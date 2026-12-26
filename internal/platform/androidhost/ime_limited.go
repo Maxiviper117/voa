@@ -31,9 +31,8 @@ func (h *Host) flushLimitedLocked() {
 	h.takeIMELocked()
 }
 
-// editLimitedLocked supports only native-supplied text at the actor's current
-// selection. No absolute offsets, surrounding deletion, or speculated
-// selection can be validated without the complete opted-in query document.
+// editLimitedLocked admits native-supplied text and standalone relative deletion
+// at the actor's selection, never absolute offsets or speculative selections.
 func (h *Host) editLimitedLocked(op IMEOperation, text string, a, b int) bool {
 	l := &h.ime.limited
 	switch op {
@@ -52,8 +51,24 @@ func (h *Host) editLimitedLocked(op IMEOperation, text string, a, b int) bool {
 			h.flushLimitedLocked()
 		}
 		return true
+	case IMEDelete, IMEDeleteCodePoints:
+		// Do not combine an opaque deletion with a commit/compose or another
+		// deletion in one batch: their intermediate document is unknown.
+		if l.dirty || len(l.pending) >= limitedCapacity || text != "" || a < 0 || b < 0 || a > scene.MaxClipboardBytes || b > scene.MaxClipboardBytes {
+			return false
+		}
+		unit := scene.IMEDeleteUTF16
+		if op == IMEDeleteCodePoints {
+			unit = scene.IMEDeleteScalars
+		}
+		l.draft = scene.IMEUpdate{RelativeDelete: scene.IMERelativeDelete{Unit: unit, Before: uint32(a), After: uint32(b)}}
+		l.dirty = true
+		if h.ime.depth == 0 {
+			h.flushLimitedLocked()
+		}
+		return true
 	case IMECompose, IMECommit, IMEFinish:
-		if len(l.pending) >= limitedCapacity {
+		if len(l.pending) >= limitedCapacity || l.draft.RelativeDelete.Unit != scene.IMEDeleteNone {
 			return false
 		}
 	default:

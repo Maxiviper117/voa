@@ -121,7 +121,7 @@ func (p *observedPainter) PrepareMotionScene(root *scene.Node) (nativehost.Atlas
 }
 
 func TestAndroidAppProgramTouch(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	h := New(120)
 	d := &imageDrawable{drawable: newDrawable()}
@@ -320,7 +320,7 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		}
 	}
 	private := h.IMESnapshot()
-	if private.View.Text != "" || h.EditIME(private.Token, IMESelection, "", 0, 1) || h.EditIME(private.Token, IMEDelete, "", 1, 0) {
+	if private.View.Text != "" || h.EditIME(private.Token, IMESelection, "", 0, 1) || h.EditIME(private.Token, IMEDelete, "", -1, 0) {
 		t.Fatal("private context exposed or guessed")
 	}
 	beforePrivate := d.capture()
@@ -341,10 +341,53 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		}
 	}
 	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀é´x" })
+	// Native scalar deletion and UTF-16 deletion resolve only inside the
+	// controlled actor; no private document appears in the native query.
+	token = h.IMESnapshot().Token
+	beforeDelete := d.capture()
+	if !h.EditIME(token, IMEDeleteCodePoints, "", 3, 0) {
+		t.Fatal("scalar deletion rejected")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀" })
+	if !h.EditIME(token, IMEDelete, "", 2, 0) {
+		t.Fatal("UTF16 deletion rejected")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本" })
+	if s := h.IMESnapshot(); s.Full || s.View.Text != "" || s.Token != token || slices.Equal(beforeDelete, d.capture()) {
+		t.Fatal("limited deletion receipt or pixels", s)
+	}
+	// A split surrogate must reject the whole operation, retire the
+	// connection and drop the subsequent queued edit instead of replaying it.
+	if !h.EditIME(token, IMECommit, "😀", 1, 0) {
+		t.Fatal("commit")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀" })
+	if !h.EditIME(token, IMEDelete, "", 1, 0) {
+		t.Fatal("admission")
+	}
+	// The failure may be processed before this callback; either queueing
+	// and dropping it or rejecting its retired token is correct.
+	h.EditIME(token, IMECommit, "BAD", 1, 0)
+	for h.IMESnapshot().Token == token {
+		select {
+		case <-ctx.Done():
+			t.Fatal("invalid relative deletion did not retire")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if h.EditIME(token, IMECommit, "STALE", 1, 0) {
+		t.Fatal("old token accepted")
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀" })
+	if s := h.IMESnapshot(); s.Full || s.View.Text != "" || !s.Active || !h.EditIME(s.Token, IMECommit, "!", 1, 0) {
+		t.Fatal("private document leaked or replacement connection unavailable", s)
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀!" })
+
 	t.Log("actual actor physical keyboard navigation, selection and Unicode repeat committed")
 	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1, "DeadKey": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1, "DeadKey": 1, "LimitedDelete": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)

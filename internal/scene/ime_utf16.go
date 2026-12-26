@@ -141,7 +141,8 @@ type IMEWire struct {
 
 // EncodeIMEUpdate creates an owned native FIFO payload description.
 func EncodeIMEUpdate(u IMEUpdate) (string, IMEWire, bool) {
-	if !u.Valid() || len(u.Commit)+len(u.Preedit.Text) > MaxClipboardBytes {
+	// The desktop C FIFO does not carry actor-relative private deletion.
+	if u.RelativeDelete.Unit != IMEDeleteNone || !u.Valid() || len(u.Commit)+len(u.Preedit.Text) > MaxClipboardBytes {
 		return "", IMEWire{}, false
 	}
 	wire := IMEWire{CommitSize: uint32(len(u.Commit)), DeleteBefore: u.DeleteBefore, DeleteAfter: u.DeleteAfter, Begin: u.Preedit.CursorBegin, End: u.Preedit.CursorEnd, CommitPresent: u.CommitPresent}

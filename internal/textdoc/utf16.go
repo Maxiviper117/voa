@@ -126,3 +126,32 @@ func ResolveCaret(text string, insertStart, insertEnd int, caret RelativeCaret) 
 	}
 	return utf8.RuneCountInString(text[:offset]), true
 }
+
+// SurroundingDeleteBounds finds exact UTF-8 boundaries outside the protected
+// selection/composition interval. Counts clamp to the document, but a UTF-16
+// request landing inside a surrogate pair rejects the whole operation.
+func SurroundingDeleteBounds(text string, lo, hi, before, after int, scalars bool) (left, right int, ok bool) {
+	if before < 0 || after < 0 || lo > hi || !utf8.ValidString(text) ||
+		lo < 0 || hi > len(text) || (lo < len(text) && !utf8.RuneStart(text[lo])) ||
+		(hi < len(text) && !utf8.RuneStart(text[hi])) {
+		return 0, 0, false
+	}
+	left, right = lo, hi
+	if scalars {
+		for i := 0; i < before && left > 0; i++ {
+			_, n := utf8.DecodeLastRuneInString(text[:left])
+			left -= n
+		}
+		for i := 0; i < after && right < len(text); i++ {
+			_, n := utf8.DecodeRuneInString(text[right:])
+			right += n
+		}
+		return left, right, true
+	}
+	l, _ := ByteToUTF16(text, lo)
+	h, _ := ByteToUTF16(text, hi)
+	n, _ := UTF16Length(text)
+	left, a := UTF16ToByte(text, l-min(l, before))
+	right, b := UTF16ToByte(text, h+min(n-h, after))
+	return left, right, a && b
+}
