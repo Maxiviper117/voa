@@ -17,22 +17,23 @@ const (
 
 // ControlInput carries platform input for dispatch to the focused or hit-tested control.
 type ControlInput struct {
-	Kind                     int
-	PointerID                uint64
-	PointerType              PointerType
-	Primary                  bool // native primary interaction; ignored for legacy pointer type zero
-	X, Y                     float64
-	ScrollY                  float64 // native wheel delta in logical pixels; positive scrolls down
-	Key                      int
-	Shift, Repeat            bool
-	Ctrl                     bool
-	ClipboardID              uint64
-	ClipboardOK              bool
-	IMEGeneration, IMESerial uint64
-	IMEUpdate                IMEUpdate `json:",omitzero"`
-	Drop                     *DropEvent
-	Text                     string
-	At                       time.Time
+	Kind                                                        int
+	PointerID                                                   uint64
+	PointerType                                                 PointerType
+	Primary                                                     bool // native primary interaction; ignored for legacy pointer type zero
+	X, Y                                                        float64
+	ScrollY                                                     float64 // native wheel delta in logical pixels; positive scrolls down
+	Key                                                         int
+	Shift, Repeat                                               bool
+	Ctrl                                                        bool
+	AccessibilityID, AccessibilityRevision, AccessibilitySerial uint64
+	ClipboardID                                                 uint64
+	ClipboardOK                                                 bool
+	IMEGeneration, IMESerial                                    uint64
+	IMEUpdate                                                   IMEUpdate `json:",omitzero"`
+	Drop                                                        *DropEvent
+	Text                                                        string
+	At                                                          time.Time
 }
 
 // ControlFrame carries detached geometry from the exact presented tree.

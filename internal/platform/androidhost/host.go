@@ -58,6 +58,7 @@ type Host struct {
 	queueHead, queueCount             int
 	order                             uint64
 	ime                               imeLane
+	access                            accessibilityLane
 	dead                              deadKey
 	focusLost, focusRetired           bool
 	clip                              clipboardLane
@@ -152,6 +153,7 @@ func (h *Host) attach(info androidsurface.Info, drawable androidsurface.Drawable
 		return false
 	}
 	h.cancelInputLocked()
+	h.retireAccessibilityLocked()
 	if !resize || !h.available {
 		h.retireClipboardLocked()
 		h.retireIMELocked()
@@ -167,6 +169,7 @@ func (h *Host) Detach(epoch uint64) {
 	h.mu.Lock()
 	if h.available && h.info.Epoch == epoch {
 		h.available = false
+		h.retireAccessibilityLocked()
 		h.retireClipboardLocked()
 		h.retireIMELocked()
 		h.cancelInputLocked()
@@ -183,6 +186,7 @@ func (h *Host) Stop() {
 		h.mu.Lock()
 		h.closed = true
 		h.available = false
+		h.retireAccessibilityLocked()
 		h.retireClipboardLocked()
 		h.retireIMELocked()
 		h.cancelInputLocked()
@@ -278,6 +282,7 @@ func (h *Host) SubmitCPU(epoch uint64, s *ownraster.Surface, damage []image.Rect
 	}
 	changed := h.postedEpoch != epoch || h.postedRedraw != version
 	h.postedEpoch, h.postedRedraw = epoch, version
+	h.access.post++
 	if changed {
 		h.signalLocked()
 	}
@@ -398,6 +403,9 @@ func (h *Host) poll(timeout int) scene.ControlInput {
 					h.queueHead = 0
 				}
 				current := q.epoch == h.info.Epoch && (q.editorGeneration == 0 || (h.ime.active && q.editorGeneration == h.ime.generation)) && (q.editorSession == 0 || (h.ime.active && q.editorSession == h.ime.session))
+				if current {
+					current = h.accessibilityCurrentLocked(q.input)
+				}
 				if current && q.physicalSpace {
 					if h.ime.active {
 						q.input.Kind, q.input.Key, q.input.Text = 4, 0, " "

@@ -21,6 +21,9 @@ func (a *actor[M, Msg]) control(e transport.Event, replay bool) (err error) {
 	if e.Revision < c.since || e.Revision > a.revision || !c.identity.Matches(c.focus) {
 		return fmt.Errorf("stale control scene")
 	}
+	if e.Control.Input.Kind == scene.AccessibilityClickKind && (e.Revision != a.revision || e.Control.Input.AccessibilityRevision != e.Revision) {
+		return fmt.Errorf("stale accessibility frame")
+	}
 	return a.dispatchControl(e.Control, replay)
 }
 
@@ -46,7 +49,20 @@ func (a *actor[M, Msg]) dispatchControl(frame *scene.ControlFrame, replay bool) 
 		walk(c.root, func(n *ui.Node) { n.Bounds = frame.Bounds[i]; i++ })
 	}
 	c.handling = true
-	changed := c.focus.Handle(frame.Input)
+	var changed bool
+	if frame.Input.Kind == scene.AccessibilityClickKind {
+		for control, id := range c.accessibility {
+			if id == frame.Input.AccessibilityID && id != 0 {
+				changed = c.focus.ActivateAccessibilitySwitch(control)
+				break
+			}
+		}
+		if !changed {
+			return fmt.Errorf("accessibility target retired, disabled or canceled")
+		}
+	} else {
+		changed = c.focus.Handle(frame.Input)
+	}
 	c.handling = false
 	if !changed && len(c.messages) == 0 {
 		return nil

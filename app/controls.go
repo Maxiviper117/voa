@@ -24,6 +24,8 @@ type Controls[M, Msg any] struct {
 	since, lastSeq uint64
 	identity       ui.InputIdentity
 	drops          map[string]dropBinding[Msg]
+	accessibility  map[*ui.Control]uint64
+	nextAccessible uint64
 }
 
 // Send records a typed intent after the control's behavior validation.
@@ -59,6 +61,22 @@ func (c *Controls[M, Msg]) view(v *View[Msg], m M) *ui.Node {
 			v.bindings[control.Root] = ui.Binding{Action: name}
 		}
 	}
+	// IDs are actor-owned and never reused. A removed control loses its
+	// identity even if an equivalent control subsequently appears.
+	active := make(map[*ui.Control]uint64)
+	for _, control := range c.focus.AccessibilitySwitches() {
+		id := c.accessibility[control]
+		if id == 0 {
+			c.nextAccessible++
+			id = c.nextAccessible
+		}
+		active[control] = id
+		semantic := control.Semantics()
+		binding := v.bindings[control.Root]
+		binding.Accessible = scene.AccessibleSwitch{ID: id, Name: semantic.Name, Checked: semantic.Checked, Disabled: semantic.Disabled}
+		v.bindings[control.Root] = binding
+	}
+	c.accessibility = active
 	for i, pose := range poses {
 		v.bindings[pose.Node] = ui.Binding{Key: fmt.Sprintf("overlay-%d", i), Row: true, Opacity: pose.Opacity}
 	}

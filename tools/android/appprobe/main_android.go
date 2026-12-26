@@ -10,6 +10,8 @@ void voa_app_log(const char *message);
 int voa_app_dead_char(uintptr_t env, int accent, int base);
 void voa_app_notify_ime(uintptr_t env, uintptr_t activity);
 void voa_app_notify_clipboard(uintptr_t env, uintptr_t activity);
+void voa_app_notify_accessibility(uintptr_t env, uintptr_t activity);
+uintptr_t voa_app_accessibility_bytes(uintptr_t env, const uint8_t *data, int length);
 uintptr_t voa_app_clipboard_job(uintptr_t env,uint64_t id,int write,const uint16_t *text,int length);
 uintptr_t voa_app_ime_snapshot(uintptr_t env, uint64_t token, int active, int full, int depth, int cursor, int anchor, int markStart, int markEnd, const uint16_t *text, int length);
 */
@@ -56,6 +58,8 @@ func voaAppRun(handle, env, provider, activity C.uintptr_t) C.int {
 	defer h.ObserveIME(nil)
 	h.ObserveClipboard(func() { C.voa_app_notify_clipboard(env, activity) })
 	defer h.ObserveClipboard(nil)
+	h.ObserveAccessibility(func() { C.voa_app_notify_accessibility(env, activity) })
+	defer h.ObserveAccessibility(nil)
 	fonts := androidfont.SceneFonts{Cache: androidfont.NewCache(androidfont.FromCallback(uintptr(env), uintptr(provider)))}
 	painter, e := nativehost.NewCPUPainter(h, fonts)
 	if e != nil {
@@ -225,3 +229,24 @@ func voaAppCompleteClipboard(handle C.uintptr_t, id C.uint64_t, success C.int, u
 }
 
 func main() {}
+
+//export voaAppAccessibilityState
+func voaAppAccessibilityState(handle, env C.uintptr_t) C.uintptr_t {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	bytes := host(handle).AccessibilityWire()
+	if len(bytes) == 0 {
+		return 0
+	}
+	return C.voa_app_accessibility_bytes(env, (*C.uint8_t)(unsafe.Pointer(&bytes[0])), C.int(len(bytes)))
+}
+
+//export voaAppAccessibilityClick
+func voaAppAccessibilityClick(handle C.uintptr_t, epoch, revision C.uint64_t, id C.int) C.int {
+	return ok(host(handle).AccessibilityClick(uint64(epoch), uint64(revision), int32(id)))
+}
+
+//export voaAppAccessibilityFocusGained
+func voaAppAccessibilityFocusGained(handle C.uintptr_t) {
+	host(handle).NativeAccessibilityFocusGained()
+}
