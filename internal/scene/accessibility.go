@@ -1,6 +1,9 @@
 package scene
 
-import "math"
+import (
+	"math"
+	"unicode/utf8"
+)
 
 // AccessibilityClickKind identifies validated semantic activation, not a
 // synthesized pointer or keyboard event.
@@ -21,6 +24,10 @@ const (
 	AccessibleCheckboxRole
 	// AccessibleRadioRole identifies a mutually exclusive option.
 	AccessibleRadioRole
+	// AccessibleSelectRole identifies a closed selection popup trigger.
+	AccessibleSelectRole
+	// AccessibleOptionRole identifies one active popup option.
+	AccessibleOptionRole
 )
 
 // AccessibleAction identifies the specific semantic intent.
@@ -28,7 +35,7 @@ type AccessibleAction uint8
 
 // Supported semantic actions.
 const (
-	// AccessibleClick activates a switch, button, checkbox or radio option.
+	// AccessibleClick activates a supported non-range control.
 	AccessibleClick AccessibleAction = iota
 	// AccessibleSetProgress requests an absolute slider value.
 	AccessibleSetProgress
@@ -42,6 +49,7 @@ const (
 type AccessibleControl struct {
 	ID                uint64
 	Name              string
+	Value             string
 	Checked, Disabled bool
 	Mixed             bool
 	Role              AccessibleRole
@@ -61,14 +69,23 @@ type AccessibilityFrame struct {
 	Nodes    []AccessibleNode
 }
 
+// MaxAccessibleTextBytes bounds a semantic name or displayed select value.
+const MaxAccessibleTextBytes = 1024
+
 // Valid reports whether the role-specific metadata is supported.
 func (c AccessibleControl) Valid() bool {
+	if c.Role != AccessibleSelectRole && c.Value != "" {
+		return false
+	}
+	if len(c.Value) > MaxAccessibleTextBytes || !utf8.ValidString(c.Value) {
+		return false
+	}
 	switch c.Role {
-	case AccessibleSwitchRole, AccessibleRadioRole:
+	case AccessibleSwitchRole, AccessibleRadioRole, AccessibleOptionRole:
 		return !c.Mixed && c.Progress == 0
 	case AccessibleCheckboxRole:
 		return (!c.Mixed || !c.Checked) && c.Progress == 0
-	case AccessibleButtonRole:
+	case AccessibleButtonRole, AccessibleSelectRole:
 		return !c.Checked && !c.Mixed && c.Progress == 0
 	case AccessibleSliderRole:
 		return !c.Checked && !c.Mixed && c.Progress >= 0 && c.Progress <= 100
@@ -83,7 +100,7 @@ func (c AccessibleControl) Accepts(action AccessibleAction, progress float64) bo
 		return false
 	}
 	switch c.Role {
-	case AccessibleSwitchRole, AccessibleButtonRole, AccessibleCheckboxRole:
+	case AccessibleSwitchRole, AccessibleButtonRole, AccessibleCheckboxRole, AccessibleSelectRole, AccessibleOptionRole:
 		return action == AccessibleClick && progress == 0
 	case AccessibleRadioRole:
 		return !c.Checked && action == AccessibleClick && progress == 0

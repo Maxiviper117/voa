@@ -7,6 +7,8 @@ type SelectControl struct {
 }
 
 // Select is a controlled choice popup; the popup is modal in this MVP.
+// Disabled and BeforeAction apply to opening and choosing; Cancel remains
+// available so a disabled or vetoed selection cannot trap focus.
 func Select(s *Scope, label string, value *Signal[string], items []string, focus func() *FocusScope, opts ControlOptions) *SelectControl {
 	sc := &SelectControl{}
 	labelNode := Text("", "")
@@ -31,7 +33,7 @@ func Select(s *Scope, label string, value *Signal[string], items []string, focus
 	var rows []*Node
 	for _, item := range items {
 		option := item
-		b := ActionButton(s, option, func() { value.Set(option); focus().CloseOverlay() }, ControlOptions{Styles: Styles{Instance: Classes{"root": "bg-white text-zinc-950 border-zinc-300 hover:bg-zinc-100 checked:bg-zinc-100 checked:border-zinc-500"}}})
+		b := ActionButton(s, option, func() { value.Set(option); focus().CloseOverlay() }, ControlOptions{Disabled: opts.Disabled, BeforeAction: opts.BeforeAction, Styles: Styles{Instance: Classes{"root": "bg-white text-zinc-950 border-zinc-300 hover:bg-zinc-100 checked:bg-zinc-100 checked:border-zinc-500"}}})
 		b.semantics.Role = "option"
 		b.group = sc
 		b.groupKey = option

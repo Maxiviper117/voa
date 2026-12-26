@@ -617,6 +617,15 @@ func (c *Control) AccessibilityProjection() (scene.AccessibleControl, bool) {
 	case "radio":
 		result.Role = scene.AccessibleRadioRole
 		result.Checked = s.Checked
+	case "select":
+		if s.Expanded {
+			return result, false
+		}
+		result.Role = scene.AccessibleSelectRole
+		result.Value = s.Value
+	case "option":
+		result.Role = scene.AccessibleOptionRole
+		result.Checked = s.Checked
 	case "button":
 		result.Role = scene.AccessibleButtonRole
 	case "slider":

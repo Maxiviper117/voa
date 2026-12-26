@@ -1129,3 +1129,26 @@ class AndroidAccessibilityApp:
     def choice_pixel_regions(self): return int(self.report["ChoicePixelRegions"])
     def choice_stale(self): return int(self.report["ChoiceStale"])
     def one_choice_commit(self): return int(self.report["OneChoiceCommit"])
+
+
+class AndroidAccessibilitySelect:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_ACCESS_SELECT_REPORT"]) / "android-access-select.json").read_text())
+    def trigger(self): return int(self.report["Trigger"])
+    def private_value(self): return int(self.report["PrivateValue"])
+    def wrong_action(self): return int(self.report["WrongAction"])
+    def options(self): return int(self.report["Options"])
+    def modal_isolation(self): return int(self.report["ModalIsolation"])
+    def popup_pixels(self): return int(self.report["PopupPixels"])
+    def clipped_bounds(self): return int(self.report["ClippedBounds"])
+    def option_action(self): return int(self.report["OptionAction"])
+    def choose(self): return int(self.report["Choose"])
+    def focus_restore(self): return int(self.report["FocusRestore"])
+    def changed_value_pixels(self): return int(self.report["ChangedValuePixels"])
+    def fresh_ids(self): return int(self.report["FreshIds"])
+    def stale_revision(self): return int(self.report["StaleRevision"])
+    def select_current(self): return int(self.report["SelectCurrent"])
+    def cancel_preserves(self): return int(self.report["CancelPreserves"])
+    def privacy_after(self): return int(self.report["PrivacyAfter"])
