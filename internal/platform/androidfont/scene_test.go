@@ -59,7 +59,7 @@ func TestAndroidNativeSceneAdapter(t *testing.T) {
 	if input.Label != "A😀BC" || input.TextPresentation().Text != "AéBC" {
 		t.Fatal("semantic composition changed")
 	}
-	if e = painter.Prepare(scene.MakeNode("icon", "lucide/zap", "size-6"), 1); e == nil {
+	if e = painter.Prepare(scene.MakeNode("icon", "unsupported/zap", "size-6"), 1); e == nil {
 		t.Fatal("accepted unsupported SVG")
 	}
 	if _, e = painter.Render(nil); e == nil {

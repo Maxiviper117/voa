@@ -50,10 +50,12 @@ func (f SceneFonts) Shape(s style.Style, text string) (rendergeo.TextRun, error)
 	return out, nil
 }
 
-// Icon fails explicitly until a native/portable SVG glyph coverage provider
-// is implemented. No placeholder icon or substitute UI painter is emitted.
-func (SceneFonts) Icon(name string, size int) (*rendergeo.MaskEntry, error) {
-	return nil, fmt.Errorf("Android SVG mask provider unavailable: %s", name)
+// Icon returns the portable embedded icon mask, not a font glyph.
+func (f SceneFonts) Icon(name string, size int) (*rendergeo.MaskEntry, error) {
+	if f.Cache == nil {
+		return nil, fmt.Errorf("missing Android icon cache")
+	}
+	return f.Cache.icons.Get(name, size)
 }
 
 var _ rendergeo.SceneFonts = SceneFonts{}

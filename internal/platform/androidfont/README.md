@@ -29,9 +29,15 @@ is compiled against Android API 31+; host tests validate format, native glyph
 identity/phase and exact retained coverage using controlled payloads, not the
 Android OS text engine. The Android SceneFonts adapter now drives the actual shared CPUScene
 with native font metrics, caret positions and phase-exact glyph masks.
-SVG/custom font family/axes explicitly fail rather than paint placeholders.
-Device execution and app.Program input/lifecycle integration remain separate
-acceptance gates.
+The five bundled SVG outline icons use the portable Go coverage cache in
+internal/icons; this requires neither an Android graphics call nor librsvg.
+The bounded decoder supports the embedded 24×24 round-stroke paths (move,
+line, horizontal/vertical, elliptical arc and close) and circles. It rejects
+unknown icons, fills, transforms, unsupported path commands or styles instead
+of substituting placeholders. Alpha-only masks are tinted and clipped by the
+shared CPUScene, keyed by name and physical pixel size. Eviction does not
+mutate retained mask references. Custom font family/axes still fail explicitly.
+Device execution remains a separate acceptance gate.
 
 TextShaper does not provide tab stops; tabs, line/paragraph breaks and NUL are
 rejected rather than silently shaping against inconsistent layout metrics.

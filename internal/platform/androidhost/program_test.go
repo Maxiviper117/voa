@@ -73,7 +73,10 @@ func (d *imageDrawable) capture() []uint32 {
 	return slices.Clone(d.pixels)
 }
 
-type targets struct{ toggle, slider, reset, editor, private scene.Rect }
+type targets struct {
+	toggle, slider, reset, editor, private, icon scene.Rect
+	iconColor                                    uint32
+}
 type observedPainter struct {
 	*nativehost.CPUPainter
 	bounds chan targets
@@ -108,11 +111,12 @@ func (p *observedPainter) PrepareMotionScene(root *scene.Node) (nativehost.Atlas
 	}
 	toggle, label, reset := root.Find("Native switch"), root.Find("40%"), root.Find("Reset settings")
 	editor, private := inputNode(root, true), inputNode(root, false)
-	if toggle != nil && label != nil && reset != nil && editor != nil && private != nil {
+	icon := root.Find("lucide/zap")
+	if toggle != nil && label != nil && reset != nil && editor != nil && private != nil && icon != nil {
 		slider := parentOf(root, label)
 		if slider != nil && len(slider.Children) > 0 {
 			select {
-			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds, editor.Bounds, private.Bounds}:
+			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds, editor.Bounds, private.Bounds, icon.Bounds, uint32(icon.Style.FG)}:
 			default:
 			}
 		}
@@ -162,6 +166,34 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		t.Fatal("no control layout")
 	}
 	first := d.capture()
+	// Measure the actual composited icon in the app's admitted framebuffer,
+	// not an isolated mask or an unpresented scene.
+	iconPixels := 0
+	stableIcon := func(pixels []uint32) bool {
+		for y := int(bounds.icon.Y); y < int(bounds.icon.Y+bounds.icon.H); y++ {
+			for x := int(bounds.icon.X); x < int(bounds.icon.X+bounds.icon.W); x++ {
+				idx := y*360 + x
+				if pixels[idx] != first[idx] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	for y := int(bounds.icon.Y); y < int(bounds.icon.Y+bounds.icon.H); y++ {
+		for x := int(bounds.icon.X); x < int(bounds.icon.X+bounds.icon.W); x++ {
+			pixel := first[y*360+x]
+			r, g, b := int(pixel>>16&255), int(pixel>>8&255), int(pixel&255)
+			fr, fg, fb := int(bounds.iconColor>>16&255), int(bounds.iconColor>>8&255), int(bounds.iconColor&255)
+			if r >= fr && r-fr <= 24 && g >= fg && g-fg <= 24 && b >= fb && b-fb <= 24 {
+				iconPixels++
+			}
+		}
+	}
+	if iconPixels < 10 {
+		t.Fatal("native app icon missing", bounds.icon, iconPixels)
+	}
+
 	tap := func(id uint64, b scene.Rect) {
 		t.Helper()
 		x, y := b.X+b.W/2, b.Y+b.H/2
@@ -384,10 +416,13 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 	}
 	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀!" })
 
+	if !stableIcon(d.capture()) {
+		t.Fatal("static icon changed after unrelated app updates")
+	}
 	t.Log("actual actor physical keyboard navigation, selection and Unicode repeat committed")
 	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1, "DeadKey": 1, "LimitedDelete": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1, "DeadKey": 1, "LimitedDelete": 1, "IconPixels": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)
