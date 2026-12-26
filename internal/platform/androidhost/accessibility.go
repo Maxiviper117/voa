@@ -81,7 +81,7 @@ func (h *Host) SetAccessibility(f scene.AccessibilityFrame) {
 	seen := map[uint64]bool{}
 	for _, n := range f.Nodes {
 		b := n.Bounds
-		if len(next.Nodes) >= maxAccessibleNodes || !n.Valid() || n.ID == 0 || seen[n.ID] || n.Name == "" || len(n.Name) > 1024 || !utf8.ValidString(n.Name) || !(b.X >= 0 && b.Y >= 0 && b.W > 0 && b.H > 0 && b.X+b.W <= float64(next.Width)+.000001 && b.Y+b.H <= float64(next.Height)+.000001) {
+		if len(next.Nodes) >= maxAccessibleNodes || !n.Valid() || n.ID == 0 || seen[n.ID] || n.Name == "" || len(n.Name) > scene.MaxAccessibleTextBytes || !utf8.ValidString(n.Name) || !(b.X >= 0 && b.Y >= 0 && b.W > 0 && b.H > 0 && b.X+b.W <= float64(next.Width)+.000001 && b.Y+b.H <= float64(next.Height)+.000001) {
 			continue
 		}
 		seen[n.ID] = true
@@ -211,10 +211,11 @@ func (h *Host) AccessibilityWire() []byte {
 		if n.Mixed {
 			flags |= 4
 		}
-		for _, x := range []uint32{uint32(v.ID), uint32(math.Floor(r.X)), uint32(math.Floor(r.Y)), uint32(min(s.Width, int(math.Ceil(r.X+r.W)))), uint32(min(s.Height, int(math.Ceil(r.Y+r.H)))), flags, uint32(n.Role), uint32(n.Progress), uint32(len(n.Name))} {
+		for _, x := range []uint32{uint32(v.ID), uint32(math.Floor(r.X)), uint32(math.Floor(r.Y)), uint32(min(s.Width, int(math.Ceil(r.X+r.W)))), uint32(min(s.Height, int(math.Ceil(r.Y+r.H)))), flags, uint32(n.Role), uint32(n.Progress), uint32(len(n.Name)), uint32(len(n.Value))} {
 			b = binary.LittleEndian.AppendUint32(b, x)
 		}
 		b = append(b, n.Name...)
+		b = append(b, n.Value...)
 	}
 	return b
 }

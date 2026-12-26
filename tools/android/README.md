@@ -161,14 +161,14 @@ accepted draft. Full-document connections retain the normal mixed-batch API. Phy
 ordinary actor key path. A change in disclosure mode or failed receipt
 retires the connection and drops unacknowledged work without replay.
 
-### Native accessibility (switch, button, slider, checkbox and radio)
+### Native accessibility (switch, button, slider, checkbox, radio and select)
 
 The SurfaceView implements an Android AccessibilityNodeProvider, not native
-widgets over the rendered Voa canvas. The actor projects active switch, button, slider, checkbox and radio names,
+widgets over the rendered Voa canvas. The actor projects active switch, button, slider, checkbox, radio and select/option names,
 checked/disabled state, an explicit mixed checkbox state, and the slider’s integer 0–100 progress, the renderer clips physical coordinates against
 the presented frame, and the host supplies stable virtual IDs for the current
-surface/focus lifetime. Android exposes Switch, Button, SeekBar, CheckBox and RadioButton semantics,
-virtual focus/hover, text lookup, click, set-progress and incremental range actions. A mixed checkbox is checkable but not checked, with an explicit state description (“Mixed” in the current English probe); a selected radio is checked and does not offer a redundant click.
+surface/focus lifetime. Android exposes Switch, Button, SeekBar, CheckBox, RadioButton, Spinner and CheckedTextView semantics,
+virtual focus/hover, text lookup, click, set-progress and incremental range actions. A mixed checkbox is checkable but not checked, with an explicit state description (“Mixed” in the current English probe); a selected radio is checked and does not offer a redundant click. A select projects its visibly displayed selected value separately from its label (1024 UTF-8 bytes per field, at most 128 nodes). Opening the popup replaces the semantic tree with the active options and Cancel. Selected options remain clickable because selecting the current value must dismiss the popup. Hidden background and retired option IDs cannot perform actions; the native tree clears retired accessibility focus while Voa restores the previous keyboard focus.
 Set-progress rejects nonfinite or out-of-range values and rounds to the nearest
 integer; scroll increments use the same five-point step as keyboard input. Screen-reader focus does
 not move the real keyboard editor or disclose either editor's content.
@@ -186,11 +186,11 @@ Native switch as a checkable virtual node, Volume as SeekBar with RangeInfo,
 and Reset settings as a Button. Inspect clipped bounds at both densities/orientations.
 Activate the switch, set range to 88, increment/decrement, then reset to 40. Discover Select all as a mixed CheckBox, activate to checked and then unchecked; choose Compact and Standard as mutually exclusive radio nodes;
 observe actor-confirmed semantic state and pixels. Separately test TalkBack
-spoken names, values, navigation and focus.
+spoken names, values, navigation and focus. Open Quality, choose High, reopen and choose High again, then cancel another opening; verify option selection, updated presented value, retired option identity, expected modal-only tree, and keyboard/editor focus restoration. Native TalkBack focus navigation across popup transitions is still a device gate.
 Verify focus is independent of the Name editor and that the private Note is
 absent from this limited virtual tree. Resize, background or replace the
 surface while an action is pending and confirm no queued stale click replays.
-The current adapter exposes five supported roles (not full native accessibility,
+The current adapter exposes seven supported roles (not full native accessibility,
 editor accessibility or arbitrary semantic roles).
 Controlled host/actor assertions and APK compilation do not prove TalkBack
 or emulator/device execution.

@@ -168,10 +168,10 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     // Android owns only virtual accessibility focus/hover. The checked
     // state, names, geometry and identities are snapshots from the Go actor.
     private static final class AccessibleControl {
-        final int id,flags,role,progress; final Rect pixels; final String name;
-        AccessibleControl(int id,Rect pixels,int flags,int role,int progress,String name){this.id=id;this.pixels=pixels;this.flags=flags;this.role=role;this.progress=progress;this.name=name;}
-        String className(){switch(role){case 0:return "android.widget.Switch";case 1:return "android.widget.Button";case 2:return "android.widget.SeekBar";case 3:return "android.widget.CheckBox";default:return "android.widget.RadioButton";}}
-        boolean checkable(){return role==0||role==3||role==4;}
+        final int id,flags,role,progress; final Rect pixels; final String name,value;
+        AccessibleControl(int id,Rect pixels,int flags,int role,int progress,String name,String value){this.id=id;this.pixels=pixels;this.flags=flags;this.role=role;this.progress=progress;this.name=name;this.value=value;}
+        String className(){switch(role){case 0:return "android.widget.Switch";case 1:return "android.widget.Button";case 2:return "android.widget.SeekBar";case 3:return "android.widget.CheckBox";case 4:return "android.widget.RadioButton";case 5:return "android.widget.Spinner";default:return "android.widget.CheckedTextView";}}
+        boolean checkable(){return role==0||role==3||role==4||role==6;}
         boolean mixed(){return (flags&4)!=0;}
         boolean clickable(){return enabled()&&role!=2&&!(role==4&&checked());}
         boolean checked(){return (flags&1)!=0;}
@@ -186,17 +186,17 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         AccessibleFrame out=new AccessibleFrame();
         if(closing||accessibilityPaused||session==0||!surfaceLive||editorView==null||!editorView.hasWindowFocus())return out;
         byte[] wire=accessibilityState(session);
-        if(wire==null||wire.length<28||wire.length>140000)return out;
+        if(wire==null||wire.length<28||wire.length>28+128*(40+2*1024))return out;
         try{
             ByteBuffer b=ByteBuffer.wrap(wire).order(ByteOrder.LITTLE_ENDIAN);
             out.epoch=b.getLong();out.revision=b.getLong();out.width=b.getInt();out.height=b.getInt();
             int count=b.getInt();
             if(out.epoch!=epoch||out.revision<=0||out.width<=0||out.height<=0||count<0||count>128)return new AccessibleFrame();
             for(int i=0;i<count;i++){
-                int id=b.getInt(),l=b.getInt(),t=b.getInt(),r=b.getInt(),bottom=b.getInt(),flags=b.getInt(),role=b.getInt(),progress=b.getInt(),n=b.getInt();
-                if(id<=0||l<0||t<0||r<=l||bottom<=t||r>out.width||bottom>out.height||(flags&~7)!=0||role<0||role>4||((role==1||role==2)&&(flags&1)!=0)||((flags&4)!=0&&(role!=3||(flags&1)!=0))||(role!=2&&progress!=0)||progress<0||progress>100||n<=0||n>1024||n>b.remaining()||out.find(id)!=null)return new AccessibleFrame();
-                byte[] name=new byte[n];b.get(name);
-                out.nodes.add(new AccessibleControl(id,new Rect(l,t,r,bottom),flags,role,progress,new String(name,StandardCharsets.UTF_8)));
+                int id=b.getInt(),l=b.getInt(),t=b.getInt(),r=b.getInt(),bottom=b.getInt(),flags=b.getInt(),role=b.getInt(),progress=b.getInt(),n=b.getInt(),v=b.getInt();
+                if(id<=0||l<0||t<0||r<=l||bottom<=t||r>out.width||bottom>out.height||(flags&~7)!=0||role<0||role>6||((role==1||role==2||role==5)&&(flags&1)!=0)||((flags&4)!=0&&(role!=3||(flags&1)!=0))||(role!=2&&progress!=0)||progress<0||progress>100||n<=0||n>1024||v<0||v>1024||(role!=5&&v!=0)||n+v>b.remaining()||out.find(id)!=null)return new AccessibleFrame();
+                byte[] name=new byte[n],value=new byte[v];b.get(name);b.get(value);
+                out.nodes.add(new AccessibleControl(id,new Rect(l,t,r,bottom),flags,role,progress,new String(name,StandardCharsets.UTF_8),new String(value,StandardCharsets.UTF_8)));
             }
             if(b.hasRemaining())return new AccessibleFrame();
             return out;
@@ -241,6 +241,8 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             info.setClassName(n.className());info.setText(n.name);
             info.setEnabled(n.enabled());info.setCheckable(n.checkable());info.setChecked(n.checkable()&&n.checked());
             if(n.mixed())info.setStateDescription("Mixed");
+            if(n.role==5&&!n.value.isEmpty())info.setStateDescription(n.value);
+            if(n.role==6)info.setSelected(n.checked());
             if(n.role==2)info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,0,100,n.progress));
             info.setClickable(n.clickable());info.setScrollable(n.enabled()&&n.role==2);info.setFocusable(true);
             // Accessibility focus is separate from text/keyboard focus.
@@ -265,7 +267,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             AccessibleFrame f=currentAccessibility();
             String query=text.toLowerCase(Locale.ROOT);
             for(AccessibleControl n:f.nodes){
-                if((id==View.NO_ID||id==n.id)&&n.name.toLowerCase(Locale.ROOT).contains(query)){
+                if((id==View.NO_ID||id==n.id)&&(n.name.toLowerCase(Locale.ROOT).contains(query)||n.value.toLowerCase(Locale.ROOT).contains(query))){
                     AccessibilityNodeInfo info=createAccessibilityNodeInfo(n.id);
                     if(info!=null)result.add(info);
                 }
@@ -335,8 +337,8 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             boolean changed=f.epoch!=last.epoch||f.nodes.size()!=last.nodes.size();
             for(AccessibleControl n:f.nodes){
                 AccessibleControl prior=last.find(n.id);
-                if(prior==null||prior.flags!=n.flags||prior.role!=n.role||prior.progress!=n.progress||!prior.pixels.equals(n.pixels)||!prior.name.equals(n.name))changed=true;
-                if(prior!=null&&(prior.checked()!=n.checked()||prior.mixed()!=n.mixed()||prior.progress!=n.progress))event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,n.id,n);
+                if(prior==null||prior.flags!=n.flags||prior.role!=n.role||prior.progress!=n.progress||!prior.value.equals(n.value)||!prior.pixels.equals(n.pixels)||!prior.name.equals(n.name))changed=true;
+                if(prior!=null&&(prior.checked()!=n.checked()||prior.mixed()!=n.mixed()||prior.progress!=n.progress||!prior.value.equals(n.value)))event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,n.id,n);
             }
             last=f;
             if(changed)event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,View.NO_ID,null);

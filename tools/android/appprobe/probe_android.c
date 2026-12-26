@@ -162,7 +162,7 @@ void voa_app_notify_accessibility(uintptr_t env_addr,uintptr_t activity_addr){
 }
 uintptr_t voa_app_accessibility_bytes(uintptr_t env_addr,const uint8_t *data,int length){
     JNIEnv *env=(JNIEnv*)env_addr;
-    if(length<28||length>140000)return 0;
+    if(length<28||length>28+128*(40+2*1024))return 0;
     jbyteArray out=(*env)->NewByteArray(env,(jsize)length);
     if(out)(*env)->SetByteArrayRegion(env,out,0,(jsize)length,(const jbyte*)data);
     return (uintptr_t)out;

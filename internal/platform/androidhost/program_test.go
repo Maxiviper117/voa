@@ -311,6 +311,20 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		t.Fatal("confirmed write")
 	}
 	modelWhen(func(m androiddemo.Model) bool { return m.Name == "" })
+	// An actor model commit precedes its published native IME receipt.
+	// The cut changes the document and may retire the old connection;
+	// offer paste only on the new empty editor snapshot, not an old token.
+	for {
+		view := h.IMESnapshot()
+		if view.Active && view.Full && view.View.Text == "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("confirmed cut not presented to IME")
+		case <-time.After(time.Millisecond):
+		}
+	}
 	for !h.ClipboardAction(h.IMESnapshot().Token, 'v') {
 		select {
 		case <-ctx.Done():

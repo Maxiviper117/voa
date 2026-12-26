@@ -45,7 +45,7 @@ func TestAndroidAccessibilityContract(t *testing.T) {
 	a.Nodes[0].Node.Name = "mutation"
 	need("Detached", h.AccessibilitySnapshot().Nodes[0].Node.Name == "Native switch")
 	wire := h.AccessibilityWire()
-	need("Wire", len(wire) == 28+36+len("Native switch") && binary.LittleEndian.Uint32(wire[28:]) == uint32(id) && string(wire[64:]) == "Native switch")
+	need("Wire", len(wire) == 28+40+len("Native switch") && binary.LittleEndian.Uint32(wire[28:]) == uint32(id) && string(wire[68:]) == "Native switch")
 	need("Exact", !h.AccessibilityClick(1, 0, id) && !h.AccessibilityClick(2, 1, id) && !h.AccessibilityClick(1, 1, id+1))
 	need("OneFlight", h.AccessibilityClick(1, 1, id) && !h.AccessibilityClick(1, 1, id))
 	e := h.PollControl(0)
@@ -149,7 +149,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		}
 		return VirtualControl{}
 	}
-	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 6 })
+	first := wait(func(s AccessibilityState) bool { return s.Epoch == 1 && len(s.Nodes) == 7 })
 	n := find(first, "Native switch")
 	if !n.Node.Checked || n.Node.Name != "Native switch" || n.Node.Bounds.W <= 0 || n.Node.Bounds.Y < 20 || n.Node.Bounds.X+n.Node.Bounds.W > 720 {
 		t.Fatal(first)
@@ -159,7 +159,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("actor admission")
 	}
 	second := wait(func(s AccessibilityState) bool {
-		return len(s.Nodes) == 6 && s.Revision > first.Revision && !find(s, "Native switch").Node.Checked
+		return len(s.Nodes) == 7 && s.Revision > first.Revision && !find(s, "Native switch").Node.Checked
 	})
 	if find(second, "Native switch").ID != n.ID || h.AccessibilityClick(1, first.Revision, n.ID) || h.IMESnapshot().Active {
 		t.Fatal("stale or focus")
@@ -192,7 +192,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 	if !h.Resize(androidsurface.Info{Epoch: 2, Width: 360, Height: 640, Density: 1}, d2) {
 		t.Fatal("resize")
 	}
-	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 6 })
+	third := wait(func(s AccessibilityState) bool { return s.Epoch == 2 && len(s.Nodes) == 7 })
 	if find(third, "Native switch").ID == n.ID || h.AccessibilityClick(2, third.Revision, n.ID) || find(third, "Native switch").Node.Bounds.W >= find(second, "Native switch").Node.Bounds.W {
 		t.Fatal("epoch/scale", third)
 	}
@@ -200,7 +200,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("new action")
 	}
 	fourth := wait(func(s AccessibilityState) bool {
-		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 6 && find(s, "Native switch").Node.Checked
+		return s.Epoch == 2 && s.Revision > third.Revision && len(s.Nodes) == 7 && find(s, "Native switch").Node.Checked
 	})
 	slider, button := find(fourth, "Volume"), find(fourth, "Reset settings")
 	if slider.Node.Role != scene.AccessibleSliderRole || slider.Node.Name != "Volume" || slider.Node.Progress != 40 ||
@@ -223,7 +223,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 			t.Fatal("action rejected", s, action, value)
 		}
 		next := wait(func(n AccessibilityState) bool {
-			return n.Epoch == 2 && n.Revision > s.Revision && len(n.Nodes) == 6 && find(n, "Volume").Node.Progress == want
+			return n.Epoch == 2 && n.Revision > s.Revision && len(n.Nodes) == 7 && find(n, "Volume").Node.Progress == want
 		})
 		if find(next, "Volume").ID != slider.ID || h.AccessibilityAction(2, s.Revision, slider.ID, action, value) {
 			t.Fatal("stale range accepted")
@@ -241,7 +241,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 		t.Fatal("reset rejected")
 	}
 	eighth := wait(func(s AccessibilityState) bool {
-		return s.Epoch == 2 && s.Revision > seventh.Revision && len(s.Nodes) == 6 && find(s, "Volume").Node.Progress == 40
+		return s.Epoch == 2 && s.Revision > seventh.Revision && len(s.Nodes) == 7 && find(s, "Volume").Node.Progress == 40
 	})
 	_ = eighth
 	entries = p.History.Entries()
@@ -266,10 +266,10 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 	wire := h.AccessibilityWire()
 	offset := 28
 	flags := map[int32]uint32{}
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 7; i++ {
 		id := int32(binary.LittleEndian.Uint32(wire[offset:]))
 		flags[id] = binary.LittleEndian.Uint32(wire[offset+20:])
-		offset += 36 + int(binary.LittleEndian.Uint32(wire[offset+32:]))
+		offset += 40 + int(binary.LittleEndian.Uint32(wire[offset+32:])) + int(binary.LittleEndian.Uint32(wire[offset+36:]))
 	}
 	if offset != len(wire) || flags[check.ID] != 4 || flags[standard.ID] != 1 || flags[compact.ID] != 0 {
 		t.Fatal("choice wire", flags)
@@ -309,7 +309,7 @@ func TestAndroidAccessibilityProgram(t *testing.T) {
 			t.Fatal("choice rejected", target, s)
 		}
 		next := wait(func(n AccessibilityState) bool {
-			return n.Epoch == s.Epoch && n.Revision > s.Revision && len(n.Nodes) == 6 && predicate(n)
+			return n.Epoch == s.Epoch && n.Revision > s.Revision && len(n.Nodes) == 7 && predicate(n)
 		})
 		if len(p.History.Entries()) != before+1 || !regionChanged(pixels, d2.capture(), target.Node.Bounds) {
 			t.Fatal("choice not one committed, visibly changed action", target)
