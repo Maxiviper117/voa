@@ -135,3 +135,14 @@ delivered with commitText is not reinjected as a key. Dead-key marker values
 are rejected rather than inserted as Unicode; native hardware dead-key
 composition, non-keyboard controller events and physical-device validation
 remain separate.
+
+The native IME opens for private and cropped editors too. Such connections
+return null for document queries, leave EditorInfo selection unknown and set
+NO_PERSONALIZED_LEARNING; they never send surrounding text or updateSelection.
+A limited editor can accept native-supplied composing text, finish composing
+and blind commits at the actor's actual selection. Batches are bounded and
+serialized by exact receipts. Absolute ranges, surrounding deletion and
+relative cursor placement other than after insertion are unavailable because
+the document is not disclosed. Physical or synthesized backspace keys use the
+ordinary actor key path. A change in disclosure mode or failed receipt
+retires the connection and drops unacknowledged work without replay.

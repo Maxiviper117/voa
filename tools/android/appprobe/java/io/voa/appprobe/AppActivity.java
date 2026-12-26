@@ -130,7 +130,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private void refreshIME() {
         if (editorView==null || closing || session==0) return;
         EditorSnapshot s=currentIME();
-        boolean active=s!=null && s.active && s.full && editorView.hasWindowFocus();
+        boolean active=s!=null && s.active && editorView.hasWindowFocus();
         long token=s==null?0:s.token;
         InputMethodManager manager=getSystemService(InputMethodManager.class);
         if (manager==null) return;
@@ -145,7 +145,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
                 manager.hideSoftInputFromWindow(editorView.getWindowToken(),0);
             }
         }
-        if (active && s.depth==0)
+        if (active && s.full && s.depth==0)
             manager.updateSelection(editorView,s.anchor,s.cursor,s.markStart,s.markEnd);
     }
 
@@ -153,7 +153,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         EditorSurface() { super(AppActivity.this); setFocusable(true); setFocusableInTouchMode(true); }
         @Override public boolean onCheckIsTextEditor() {
             EditorSnapshot s=currentIME();
-            return s!=null && s.active && s.full;
+            return s!=null && s.active;
         }
         @Override public boolean onKeyDown(int keyCode,KeyEvent event){
             if(dispatchNativeKey(0,event))return true;
@@ -161,11 +161,17 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         }
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
             EditorSnapshot s=currentIME();
-            if (s==null || !s.active || !s.full) return null;
+            if (s==null || !s.active) return null;
             info.inputType=InputType.TYPE_CLASS_TEXT;
             info.imeOptions=EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
-            info.initialSelStart=s.anchor; info.initialSelEnd=s.cursor;
-            info.setInitialSurroundingText(s.text);
+            if(s.full) {
+                info.initialSelStart=s.anchor; info.initialSelEnd=s.cursor;
+                info.setInitialSurroundingText(s.text);
+            } else {
+                // No fabricated document, selection, or absolute offsets.
+                info.initialSelStart=-1; info.initialSelEnd=-1;
+                info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            }
             return new NativeEditorConnection(this,s.token);
         }
     }
@@ -176,7 +182,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         NativeEditorConnection(EditorSurface view,long token) { super(view,true); this.token=token; }
         private EditorSnapshot snapshot() {
             EditorSnapshot s=currentIME();
-            return !retired && s!=null && s.active && s.full && s.token==token ? s : null;
+            return !retired && s!=null && s.active && s.token==token ? s : null;
         }
         private boolean edit(int kind,CharSequence text,int a,int b) {
             if (snapshot()==null) return false;
@@ -205,32 +211,32 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
             return i>0 && i<text.length() && Character.isLowSurrogate(text.charAt(i)) ? i-1 : i;
         }
         @Override public CharSequence getTextBeforeCursor(int n,int flags) {
-            EditorSnapshot s=snapshot(); if (s==null||n<0) return null;
+            EditorSnapshot s=snapshot(); if (s==null||!s.full||n<0) return null;
             int end=Math.min(s.anchor,s.cursor);
             return s.text.substring(scalarStart(s.text,Math.max(0,end-n)),end);
         }
         @Override public CharSequence getTextAfterCursor(int n,int flags) {
-            EditorSnapshot s=snapshot(); if (s==null||n<0) return null;
+            EditorSnapshot s=snapshot(); if (s==null||!s.full||n<0) return null;
             int start=Math.max(s.anchor,s.cursor);
             return s.text.substring(start,scalarEnd(s.text,start+Math.min(n,s.text.length()-start)));
         }
         @Override public CharSequence getSelectedText(int flags) {
-            EditorSnapshot s=snapshot(); if (s==null||s.anchor==s.cursor) return null;
+            EditorSnapshot s=snapshot(); if (s==null||!s.full||s.anchor==s.cursor) return null;
             return s.text.substring(Math.min(s.anchor,s.cursor),Math.max(s.anchor,s.cursor));
         }
         @Override public SurroundingText getSurroundingText(int before,int after,int flags) {
-            EditorSnapshot s=snapshot(); if (s==null||before<0||after<0) return null;
+            EditorSnapshot s=snapshot(); if (s==null||!s.full||before<0||after<0) return null;
             int a=Math.min(s.anchor,s.cursor),b=Math.max(s.anchor,s.cursor);
             int start=scalarStart(s.text,Math.max(0,a-before));
             int end=scalarEnd(s.text,b+Math.min(after,s.text.length()-b));
             return new SurroundingText(s.text.substring(start,end),s.anchor-start,s.cursor-start,start);
         }
         @Override public int getCursorCapsMode(int modes) {
-            EditorSnapshot s=snapshot(); return s==null?0:TextUtils.getCapsMode(s.text,Math.min(s.anchor,s.cursor),modes);
+            EditorSnapshot s=snapshot(); return s==null||!s.full?0:TextUtils.getCapsMode(s.text,Math.min(s.anchor,s.cursor),modes);
         }
         @Override public ExtractedText getExtractedText(ExtractedTextRequest req,int flags) {
             // Extracted-text monitoring is not advertised for the single-line probe.
-            EditorSnapshot s=snapshot(); if(s==null||(flags&GET_EXTRACTED_TEXT_MONITOR)!=0)return null;
+            EditorSnapshot s=snapshot(); if(s==null||!s.full||(flags&GET_EXTRACTED_TEXT_MONITOR)!=0)return null;
             ExtractedText out=new ExtractedText();
             out.text=s.text; out.startOffset=0; out.partialStartOffset=-1; out.partialEndOffset=-1;
             out.selectionStart=s.anchor; out.selectionEnd=s.cursor;

@@ -791,6 +791,8 @@ class AndroidAppTouch:
 
     def physical_keys(self): return int(self.report["PhysicalKeys"])
 
+    def limited_i_m_e(self): return int(self.report["LimitedIME"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -907,3 +909,47 @@ class AndroidKeyboard:
     def lost_drops_keys(self): return int(self.report["LostDropsKeys"])
 
     def touch_cancel_keeps_keys(self): return int(self.report["TouchCancelKeepsKeys"])
+
+
+class AndroidLimitedIME:
+    def set_fixture(self, fixture: str):
+        if fixture != "native": raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_LIMITED_REPORT"]) / "limited-ime.json").read_text())
+
+    def no_query(self): return int(self.report["NoQuery"])
+
+    def no_guessed_range(self): return int(self.report["NoGuessedRange"])
+
+    def nested_atomic(self): return int(self.report["NestedAtomic"])
+
+    def preedit_only(self): return int(self.report["PreeditOnly"])
+
+    def queued_finish(self): return int(self.report["QueuedFinish"])
+
+    def finish_once(self): return int(self.report["FinishOnce"])
+
+    def followup_unicode(self): return int(self.report["FollowupUnicode"])
+
+    def receipt_token(self): return int(self.report["ReceiptToken"])
+
+    def multiple_batch_commits(self): return int(self.report["MultipleBatchCommits"])
+
+    def combined_commit(self): return int(self.report["CombinedCommit"])
+
+    def rejected_drops(self): return int(self.report["RejectedDrops"])
+
+    def no_replay(self): return int(self.report["NoReplay"])
+
+    def cropped_undisclosed(self): return int(self.report["CroppedUndisclosed"])
+
+    def cropped_blind(self): return int(self.report["CroppedBlind"])
+
+    def cropped_receipt(self): return int(self.report["CroppedReceipt"])
+
+    def mode_change_queued(self): return int(self.report["ModeChangeQueued"])
+
+    def mode_change_retires(self): return int(self.report["ModeChangeRetires"])
+
+    def bounded_pending(self): return int(self.report["BoundedPending"])
+
+    def focus_retires(self): return int(self.report["FocusRetires"])

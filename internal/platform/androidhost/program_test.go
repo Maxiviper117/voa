@@ -73,7 +73,7 @@ func (d *imageDrawable) capture() []uint32 {
 	return slices.Clone(d.pixels)
 }
 
-type targets struct{ toggle, slider, reset, editor scene.Rect }
+type targets struct{ toggle, slider, reset, editor, private scene.Rect }
 type observedPainter struct {
 	*nativehost.CPUPainter
 	bounds chan targets
@@ -90,12 +90,12 @@ func parentOf(root, target *scene.Node) *scene.Node {
 	}
 	return nil
 }
-func inputNode(root *scene.Node) *scene.Node {
-	if root.Kind == "input" {
+func inputNode(root *scene.Node, full bool) *scene.Node {
+	if root.Kind == "input" && root.AllowIMESurrounding == full {
 		return root
 	}
 	for _, c := range root.Children {
-		if n := inputNode(c); n != nil {
+		if n := inputNode(c, full); n != nil {
 			return n
 		}
 	}
@@ -107,12 +107,12 @@ func (p *observedPainter) PrepareMotionScene(root *scene.Node) (nativehost.Atlas
 		return st, e
 	}
 	toggle, label, reset := root.Find("Native switch"), root.Find("40%"), root.Find("Reset settings")
-	editor := inputNode(root)
-	if toggle != nil && label != nil && reset != nil && editor != nil {
+	editor, private := inputNode(root, true), inputNode(root, false)
+	if toggle != nil && label != nil && reset != nil && editor != nil && private != nil {
 		slider := parentOf(root, label)
 		if slider != nil && len(slider.Children) > 0 {
 			select {
-			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds, editor.Bounds}:
+			case p.bounds <- targets{toggle.Bounds, slider.Children[0].Bounds, reset.Bounds, editor.Bounds, private.Bounds}:
 			default:
 			}
 		}
@@ -306,10 +306,35 @@ func TestAndroidAppProgramTouch(t *testing.T) {
 		}
 	}
 	modelWhen(func(m androiddemo.Model) bool { return m.Name == "Português éé" })
+	oldToken := h.IMESnapshot().Token
+	tap(5, bounds.private)
+	for {
+		state := h.IMESnapshot()
+		if state.Active && !state.Full && state.Token != oldToken {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("private editor not presented")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	private := h.IMESnapshot()
+	if private.View.Text != "" || h.EditIME(private.Token, IMESelection, "", 0, 1) || h.EditIME(private.Token, IMEDelete, "", 1, 0) {
+		t.Fatal("private context exposed or guessed")
+	}
+	beforePrivate := d.capture()
+	if !h.EditIME(private.Token, IMECompose, "日本", 1, 0) || !h.EditIME(private.Token, IMEFinish, "", 0, 0) || !h.EditIME(private.Token, IMECommit, "😀", 1, 0) {
+		t.Fatal("limited operations rejected", h.IMESnapshot())
+	}
+	modelWhen(func(m androiddemo.Model) bool { return m.Note == "日本😀" })
+	if s := h.IMESnapshot(); s.Full || s.View.Text != "" || s.Token != private.Token || slices.Equal(beforePrivate, d.capture()) {
+		t.Fatal("private actor receipt/presentation", s)
+	}
 	t.Log("actual actor physical keyboard navigation, selection and Unicode repeat committed")
 	t.Log("actual actor cut requires confirmed write; native Unicode paste committed")
 	if dir := os.Getenv("VOA_ANDROID_APP_TOUCH_REPORT"); dir != "" {
-		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1}
+		report := map[string]int{"Switch": 1, "Slider": 1, "ResetVolume": reset.Volume, "Count": reset.Count, "Pixels": 1, "IMECommit": 1, "IMEPixels": 1, "FailedCut": 1, "ConfirmedCut": 1, "UnicodePaste": 1, "PhysicalKeys": 1, "LimitedIME": 1}
 		b, _ := json.Marshal(report)
 		if e := os.WriteFile(filepath.Join(dir, "android-app-touch.json"), b, 0600); e != nil {
 			t.Fatal(e)

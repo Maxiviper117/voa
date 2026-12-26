@@ -141,6 +141,9 @@ func voaAppIMEState(handle, env C.uintptr_t) C.uintptr_t {
 	defer runtime.UnlockOSThread()
 	s := host(handle).IMESnapshot()
 	v := s.View
+	if !s.Full {
+		v.Cursor, v.Anchor = -1, -1
+	}
 	start, end := -1, -1
 	if v.Marked {
 		start, end = v.MarkStart, v.MarkEnd

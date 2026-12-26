@@ -79,7 +79,7 @@ func TestAndroidIMEContract(t *testing.T) {
 	f.Surrounding = nil
 	h.SetIMEFocus(f)
 	private := h.IMESnapshot()
-	need("PrivateUndisclosed", private.Active && !private.Full && private.View.Text == "" && !h.EditIME(private.Token, IMECommit, "x", 1, 0))
+	need("PrivateUndisclosed", private.Active && !private.Full && private.View.Text == "" && !h.EditIME(private.Token, IMESelection, "", 0, 1))
 	f.Generation = 12
 	f.Surrounding = scene.BuildIMESurrounding("A😀BC", 4, 4)
 	h.SetIMEFocus(f)
