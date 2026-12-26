@@ -12,9 +12,11 @@ import "C"
 
 import (
 	"fmt"
+	"image"
 	"runtime"
 	"unsafe"
 
+	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/androidfont"
 	"github.com/Maxiviper117/voa/internal/platform/androidsurface"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
@@ -47,6 +49,25 @@ func draw(env, surface, provider uintptr, w, h int, density float64) error {
 	}
 	defer owner.Close()
 	cache := androidfont.NewCache(androidfont.FromCallback(env, provider))
+	// An isolated native emoji specimen distinguishes actually observed
+	// chromatic pixels from mere face capability. Device fonts vary.
+	colorProbe, e := ownraster.NewRetainedCanvas(160, 80)
+	if e != nil {
+		return e
+	}
+	colorProbe.Begin()
+	colorProbe.AddSpans([]ownraster.PixelSpan{{Rect: image.Rect(0, 0, 160, 80), Color: 0xffffff, Alpha: 255}})
+	if _, e = cache.Draw(colorProbe, androidfont.Request{Text: "A😀B", Size: 32}, 8, 50, image.Rect(0, 0, 160, 80), 0); e != nil {
+		return e
+	}
+	colorProbe.Render()
+	chromatic := 0
+	for _, p := range colorProbe.Surface.Pixels {
+		if byte(p>>16) != byte(p>>8) || byte(p>>8) != byte(p) {
+			chromatic++
+		}
+	}
+	log(fmt.Sprintf("actual native emoji specimen chromatic pixels=%d (0 indicates no observed color)", chromatic))
 	renderer, e := rendergeo.NewCPUScene(w, h, androidfont.SceneFonts{Cache: cache})
 	if e != nil {
 		return e

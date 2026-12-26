@@ -64,13 +64,16 @@ func (p *Native) Shape(r Request) (Run, error) {
 	return decodeShapeResult(r, b)
 }
 
-// Raster calls Canvas.drawGlyphs for one native font glyph's alpha coverage.
+// Raster calls Canvas.drawGlyphs for a single native alpha or color glyph.
 func (p *Native) Raster(k MaskKey) (Mask, error) {
 	var n C.size_t
-	raw := C.voa_font_mask(C.uintptr_t(p.env), C.uintptr_t(p.provider), C.uint32_t(k.Face), C.uint32_t(k.Glyph), C.float(k.Size), C.int(k.Phase), &n)
+	raw := C.voa_font_mask(C.uintptr_t(p.env), C.uintptr_t(p.provider), C.uint32_t(k.Face), C.uint32_t(k.Glyph), C.float(k.Size), C.int(k.Phase), C.uint32_t(k.Foreground), &n)
 	b, e := payload(raw, n)
 	if e != nil {
 		return Mask{}, e
+	}
+	if len(b) < 16 || (u(b, 0)&colorFace != 0) != (k.Face&colorFace != 0) {
+		return Mask{}, fmt.Errorf("native glyph format mismatch")
 	}
 	return DecodeMask(b)
 }

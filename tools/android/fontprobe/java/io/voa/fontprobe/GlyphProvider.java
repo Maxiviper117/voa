@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 // glyphs; the Go ownraster compositor paints the actual window.
 public final class GlyphProvider {
     private final ArrayList<Font> fonts = new ArrayList<>();
+    private final ArrayList<Boolean> colorFaces = new ArrayList<>();
     private final HashMap<FaceKey, Integer> ids = new HashMap<>();
 
     private Map<String, FontFamily> bundled = Map.of();
@@ -123,6 +124,7 @@ public final class GlyphProvider {
                 if (fonts.size() + pending.size() >= 4096)
                     throw new IllegalStateException("font identities exhausted");
                 id = fonts.size() + pending.size() + 1;
+                if (ColorGlyph.capable(font.getBuffer(),font.getTtcIndex())) id |= ColorGlyph.FLAG;
                 pending.put(key, id);
             }
             observed.put(font, id);
@@ -132,6 +134,7 @@ public final class GlyphProvider {
         void commit() {
             for (FaceKey key : pending.keySet()) {
                 fonts.add(key.font);
+                colorFaces.add((pending.get(key) & ColorGlyph.FLAG) != 0);
                 ids.put(key, pending.get(key));
             }
         }
@@ -275,14 +278,19 @@ public final class GlyphProvider {
         return b.array();
     }
 
-    byte[] mask(int face, int glyph, float size, int phase) {
+    byte[] mask(int face, int glyph, float size, int phase, int foreground) {
+        boolean color = (face & ColorGlyph.FLAG) != 0;
+        face &= ~ColorGlyph.FLAG;
         if (face < 1 || face > fonts.size() || glyph < 0 ||
+            color != colorFaces.get(face-1) || foreground < 0 || foreground > 0xffffff ||
+            (!color && foreground != 0) ||
             !(size >= 1 && size <= 1024) || phase < 0 || phase > 3)
             throw new IllegalArgumentException("glyph identity");
         Font font = fonts.get(face - 1);
         TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         p.setTextSize(size);
         p.setTypeface(Typeface.DEFAULT);
+        if (color) p.setColor(0xff000000 | foreground);
         RectF bounds = new RectF();
         font.getGlyphBounds(glyph, p, bounds);
         float offset = phase / 4f;
@@ -290,22 +298,29 @@ public final class GlyphProvider {
         int top = (int)Math.floor(bounds.top) - 2;
         int w = (int)Math.ceil(bounds.right + offset) + 2 - left;
         int h = (int)Math.ceil(bounds.bottom) + 2 - top;
-        if (bounds.isEmpty()) return new byte[16];
-        if (w < 1 || h < 1 || w > 16384 || h > 16384 || (long)w*h > 32L*1024*1024)
+        if (bounds.isEmpty()) return ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).putInt(color ? ColorGlyph.FLAG : 0).array();
+        if (w < 1 || h < 1 || w > 16384 || h > 16384 || (long)w*h > (color ? 8L : 32L)*1024*1024)
             throw new IllegalArgumentException("glyph bounds");
-        Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
+        Bitmap bitmap = Bitmap.createBitmap(w, h, color ? Bitmap.Config.ARGB_8888 : Bitmap.Config.ALPHA_8);
         try {
             bitmap.eraseColor(0);
             Canvas c = new Canvas(bitmap);
             // ONLY one font glyph into a coverage mask, never a UI canvas.
             c.drawGlyphs(new int[]{glyph}, 0, new float[]{offset-left, -top}, 0, 1, font, p);
+            if (color && (!bitmap.isPremultiplied() || bitmap.getConfig() != Bitmap.Config.ARGB_8888))
+                throw new IllegalStateException("color glyph bitmap format");
             int stride = bitmap.getRowBytes();
             if ((long)stride*h > 64L*1024*1024) throw new IllegalStateException("glyph stride");
-            ByteBuffer padded = ByteBuffer.allocate(stride*h);
+            ByteBuffer padded = ByteBuffer.allocate(stride*h).order(ByteOrder.nativeOrder());
             bitmap.copyPixelsToBuffer(padded);
-            ByteBuffer result = ByteBuffer.allocate(16+w*h).order(ByteOrder.LITTLE_ENDIAN);
-            result.putInt(w).putInt(h).putInt(left).putInt(top);
-            for (int y = 0; y < h; ++y) result.put(padded.array(), y*stride, w);
+            int bpp = color ? 4 : 1;
+            if (stride < w*bpp) throw new IllegalStateException("glyph row bytes");
+            ByteBuffer result = ByteBuffer.allocate(16+w*h*bpp).order(ByteOrder.LITTLE_ENDIAN);
+            result.putInt(w | (color ? ColorGlyph.FLAG : 0)).putInt(h).putInt(left).putInt(top);
+            for (int y = 0; y < h; ++y) {
+                if (!color) result.put(padded.array(), y*stride, w);
+                else for (int x=0;x<w;x++) result.putInt(ColorGlyph.argb(padded.getInt(y*stride+x*4)));
+            }
             return result.array();
         } finally {
             bitmap.recycle();

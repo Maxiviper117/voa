@@ -1256,3 +1256,21 @@ class AndroidFontRecovery:
     def decline(self): return int(self.report["Decline"])
     def bounded(self): return int(self.report["Bounded"])
     def unclassified(self): return int(self.report["Unclassified"])
+
+class AndroidColorGlyph:
+    def set_fixture(self, fixture):
+        if fixture != "native": raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_COLOR_GLYPH_REPORT"]) / "android-color-glyph.json").read_text())
+    def color_wire(self): return int(self.report["ColorWire"])
+    def non_premul(self): return int(self.report["NonPremul"])
+    def bounded(self): return int(self.report["Bounded"])
+    def truncated(self): return int(self.report["Truncated"])
+    def color_face(self): return int(self.report["ColorFace"])
+    def invalid_face(self): return int(self.report["InvalidFace"])
+    def mixed_run(self): return int(self.report["MixedRun"])
+    def tint_isolation(self): return int(self.report["TintIsolation"])
+    def plain_key(self): return int(self.report["PlainKey"])
+    def scene(self): return int(self.report["Scene"])
+    def intrinsic(self): return int(self.report["Intrinsic"])
+    def idle(self): return int(self.report["Idle"])
+    def eviction(self): return int(self.report["Eviction"])

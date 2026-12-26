@@ -234,6 +234,7 @@ type Mask struct {
 	W, H  int
 	Alpha []uint8
 	spans []maskSpan
+	color []uint32
 }
 
 // NewMask compiles sparse coverage strips once. This eliminates traversal of
@@ -266,7 +267,7 @@ func (m *Mask) StorageBytes() int {
 	if m == nil {
 		return 0
 	}
-	return int(unsafe.Sizeof(*m)) + cap(m.Alpha) + cap(m.spans)*int(unsafe.Sizeof(maskSpan{}))
+	return int(unsafe.Sizeof(*m)) + cap(m.Alpha) + cap(m.color)*4 + cap(m.spans)*int(unsafe.Sizeof(maskSpan{}))
 }
 
 // PaintMask blends coverage into the clipped destination.

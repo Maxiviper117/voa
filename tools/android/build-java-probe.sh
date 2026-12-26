@@ -12,9 +12,9 @@ case "${1:?choose font, app or external}" in
  font) probe=fontprobe; library=libvoa_font_probe.so; symbol=Java_io_voa_fontprobe_ProbeActivity_draw; artifact=font-probe
        java_sources=(tools/android/fontprobe/java/io/voa/fontprobe/*.java);;
  app) probe=appprobe; library=libvoa_app_probe.so; symbol=Java_io_voa_appprobe_AppActivity_run; artifact=app-probe
-      java_sources=(tools/android/fontprobe/java/io/voa/fontprobe/GlyphProvider.java tools/android/fontprobe/java/io/voa/fontprobe/FontRequest.java tools/android/fontprobe/java/io/voa/fontprobe/BundledFonts.java tools/android/appprobe/java/io/voa/appprobe/*.java);;
+      java_sources=(tools/android/fontprobe/java/io/voa/fontprobe/GlyphProvider.java tools/android/fontprobe/java/io/voa/fontprobe/FontRequest.java tools/android/fontprobe/java/io/voa/fontprobe/ColorGlyph.java tools/android/fontprobe/java/io/voa/fontprobe/BundledFonts.java tools/android/appprobe/java/io/voa/appprobe/*.java);;
  external) probe=appprobe; library=libvoa_app_probe.so; symbol=Java_io_voa_appprobe_AppActivity_run; artifact=app
-      java_sources=(tools/android/fontprobe/java/io/voa/fontprobe/GlyphProvider.java tools/android/fontprobe/java/io/voa/fontprobe/FontRequest.java tools/android/fontprobe/java/io/voa/fontprobe/BundledFonts.java tools/android/appprobe/java/io/voa/appprobe/*.java);;
+      java_sources=(tools/android/fontprobe/java/io/voa/fontprobe/GlyphProvider.java tools/android/fontprobe/java/io/voa/fontprobe/FontRequest.java tools/android/fontprobe/java/io/voa/fontprobe/ColorGlyph.java tools/android/fontprobe/java/io/voa/fontprobe/BundledFonts.java tools/android/appprobe/java/io/voa/appprobe/*.java);;
  *) echo "unknown Java Android build" >&2; exit 1;;
 esac
 shift
