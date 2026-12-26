@@ -1,9 +1,10 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package platform
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/nativehost"
 	"time"
 )
 
@@ -113,13 +114,8 @@ func (a *AtlasRenderer) RecreateDrawable(width, height int) error {
 	return a.recreateLegacyDrawable(width, height)
 }
 
-// NativeInput carries an event from the native loop to the renderer for targeting.
-type NativeInput struct {
-	Kind int
-	X, Y float64
-	Key  int
-	Text string
-}
+// NativeInput is the portable native event contract.
+type NativeInput = nativehost.NativeInput
 
 // PollInput waits up to the specified timeout for native input.
 func (n *Window) PollInput(timeout int) NativeInput {

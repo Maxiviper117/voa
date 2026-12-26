@@ -1,4 +1,4 @@
-//go:build !nativeonly && (blend2d && sdl3gpu)
+//go:build !android && ((!nativeonly && (blend2d && sdl3gpu)) && (linux || (windows && amd64)))
 
 #include "blend_bridge.h"
 #include <blend2d/blend2d.h>

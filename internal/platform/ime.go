@@ -1,4 +1,4 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package platform
 
@@ -9,6 +9,7 @@ package platform
 */
 import "C"
 import (
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/internal/scene"
 	"math"
 	"unsafe"
@@ -46,13 +47,13 @@ func (h *nativeWindowHost) imeFixture(op int, value string) bool {
 
 // IMECaret returns the same shaped insertion geometry used to paint the editor.
 func (a *AtlasRenderer) IMECaret(n *Node) Rect {
-	b, s := n.Bounds, n.Style
 	f := a.w.Metrics().Scale
+	st := rendergeo.ScaleStyle(n.Style, f)
 	display := n.TextPresentation()
-	run, err := a.shape(fontKeyFor(s), display.Text)
+	k := fontKeyFor(st)
+	run, err := a.shape(k, display.Text)
 	if err != nil {
 		return Rect{}
 	}
-	cx := min(b.X+b.W-3*f, b.X+s.PX+a.glyphCaretX(fontKeyFor(s), display.Text, run, display.CandidateCaret)+f)
-	return Rect{X: cx, Y: b.Y + 9*f, W: 1.5 * f, H: max(0, b.H-18*f)}
+	return rendergeo.CandidateRect(n.Bounds, st, f, a.glyphCaretX(k, display.Text, run, display.CandidateCaret))
 }

@@ -692,3 +692,16 @@ class PortableCPUScene:
     def idle_frames(self): return self.report["IdleFrames"]
     def dpi(self): return self.report["DPI"]
     def semantic(self): return self.report["Semantic"]
+
+class HostedProgram:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_HOSTED_PROGRAM_REPORT"]) / "hosted-program.json").read_text())
+    def posts(self): return self.report["Posts"]
+    def deferred(self): return self.report["Deferred"]
+    def controls(self): return self.report["Controls"]
+    def last_revision(self): return self.report["LastRevision"]
+    def input_after_present(self): return self.report["InputAfterPresent"]
+    def pixels(self): return self.report["Pixels"]
+    def closed(self): return self.report["Closed"]

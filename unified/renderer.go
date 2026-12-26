@@ -1,3 +1,5 @@
+//go:build !android && (linux || (windows && amd64))
+
 package unified
 
 import (

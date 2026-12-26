@@ -140,3 +140,10 @@ func AppendQuad(vertices []Vertex, indices []Index, l, t, r, b, u1, v1, u2, v2 f
 	a.Color.A, z.Color.A, c.Color.A, d.Color.A = FromByte(alpha), FromByte(alpha), FromByte(alpha), FromByte(alpha)
 	return append(vertices, a, z, c, d), append(indices, base, base+1, base+2, base, base+2, base+3)
 }
+
+// CandidateRect is the physical native IME candidate anchor. It uses the
+// same scaled padding, caret position and narrow-field clamp as editor paint.
+func CandidateRect(b scene.Rect, s style.Style, scale, caret float64) scene.Rect {
+	x := min(b.X+b.W-3*scale, max(b.X, b.X+s.PX+caret)+scale)
+	return scene.Rect{X: x, Y: b.Y + 9*scale, W: 1.5 * scale, H: max(0, b.H-18*scale)}
+}

@@ -1,4 +1,4 @@
-//go:build (linux && !nativewayland) || (windows && amd64)
+//go:build !android && ((linux && !nativewayland) || (windows && amd64))
 
 package platform
 

@@ -235,3 +235,18 @@ func (s *CPUScene) Render(poses []LayerPose) (ownraster.CanvasStats, error) {
 	}
 	return s.frame.Canvas().Render(), nil
 }
+
+// IMECaret computes the candidate anchor from the active font provider using
+// the same physical style and visual composing projection as the scene.
+func (s *CPUScene) IMECaret(n *scene.Node) scene.Rect {
+	if !s.ready || n == nil {
+		return scene.Rect{}
+	}
+	st := ScaleStyle(n.Style, s.scale)
+	d := n.TextPresentation()
+	run, e := s.fonts.Shape(st, d.Text)
+	if e != nil || run.CaretX == nil {
+		return scene.Rect{}
+	}
+	return CandidateRect(n.Bounds, st, s.scale, run.CaretX(d.CandidateCaret))
+}

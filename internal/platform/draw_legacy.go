@@ -1,4 +1,4 @@
-//go:build !nativeonly && (legacysdl || sdl3gpu) && (linux || (windows && amd64))
+//go:build !android && !nativeonly && (legacysdl || sdl3gpu) && (linux || (windows && amd64))
 
 package platform
 

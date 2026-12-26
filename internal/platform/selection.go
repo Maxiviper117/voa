@@ -1,4 +1,4 @@
-//go:build linux || (windows && amd64)
+//go:build !android && (linux || (windows && amd64))
 
 package platform
 
@@ -10,6 +10,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/nativehost"
 	"github.com/Maxiviper117/voa/internal/platform/vulkan"
 	"os"
 	"runtime"
@@ -18,16 +19,16 @@ import (
 	"strings"
 )
 
-// Renderer selects a startup policy for a retained atlas.
-type Renderer uint8
+// Renderer is the shared startup policy.
+type Renderer = nativehost.Renderer
 
 const (
-	// Auto tries native GPU rendering before software.
-	Auto Renderer = iota
-	// CPU uses the retained native Voa rasterizer.
-	CPU
-	// GPU requires a qualified hardware device on the selected backend.
-	GPU
+	// Auto qualifies native GPU or CPU.
+	Auto = nativehost.Auto
+	// CPU selects retained native software.
+	CPU = nativehost.CPU
+	// GPU requires a qualified hardware device.
+	GPU = nativehost.GPU
 )
 
 type presentation struct {
