@@ -84,7 +84,9 @@ Check the three log entries: initial full frame; fractional card motion;
 identical idle scene with zero transferred pixels. Rotate or resize repeatedly
 and ensure the worker drains on surface destruction. Inspect actual native
 pixels before declaring visual parity. Monochrome glyph masks do not preserve
-color emoji, and SVG/custom font family/axes are explicitly unsupported. This
+color emoji, and custom font family/axes are explicitly unsupported. The five
+embedded SVG outline icons are supported by the same pure Go coverage cache
+as the interactive app; no general SVG parser is exposed. This
 is an arranged retained Voa scene, not yet an interactive app.Program runtime
 or proof of device execution. API 31 is required for TextShaper and
 Canvas.drawGlyphs; exact font availability depends on device.
@@ -120,9 +122,9 @@ document. Copy, cut, paste and select-all are supported through IME context-menu
 and hardware Ctrl+A/C/X/V. The actor issues an explicit clipboard request; the
 Android UI Handler returns its correlated OS result, and a cut only edits after
 the write succeeds. Paste accepts actual text only, not URI coercion. Verify
-failed/late writes cannot alter another editor. Private/cropped editor
-connections, extracted-text monitoring, other hardware keys, drop, SVG and
-color glyphs remain unsupported.
+failed/late writes cannot alter another editor. Extracted-text monitoring, native drop and color glyphs remain unsupported.
+The header lightning icon uses the real bundled SVG via the native Go renderer,
+not a Java bitmap or placeholder; inspect it at multiple display densities.
 
 The interactive app probe admits Android hardware KeyEvent down callbacks via
 the shared actor FIFO. Tab/Shift-Tab, arrows, enter, backspace/delete, home/end,

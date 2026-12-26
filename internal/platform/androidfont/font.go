@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/Maxiviper117/voa/internal/icons"
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/textmask"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
@@ -149,6 +150,7 @@ func DecodeMask(b []byte) (Mask, error) {
 // held by retained display lists and never changes a native face identity.
 type Cache struct {
 	provider Provider
+	icons    icons.MaskCache
 	masks    map[MaskKey]Mask
 	runs     map[Request]Run
 	bytes    int

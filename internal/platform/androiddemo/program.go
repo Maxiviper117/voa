@@ -61,7 +61,7 @@ func Program(fault func(error)) app.Program[Model, Message] {
 			slider := ui.Slider(c.Scope, "Volume", volume, ui.ControlOptions{})
 			reset := ui.ActionButton(c.Scope, "Reset settings", func() { c.Send(Message{Kind: 3}) }, ui.ControlOptions{})
 			return ui.NewFocusScope(ui.Box("bg-zinc-100 p-4 gap-4",
-				ui.Text("Voa / Android", "text-xl font-bold text-slate-900"),
+				ui.Box("flex-row items-center gap-2", ui.Icon("lucide/zap", "size-6 text-indigo-600"), ui.Text("Voa / Android", "text-xl font-bold text-slate-900")),
 				ui.Text("SDL-free native app.Program", "text-sm text-slate-700"),
 				ui.Box("bg-white rounded-xl border p-4 gap-4",
 					ui.Text("Touch controls", "text-lg font-bold text-slate-900"), toggle.Root, slider.Root, reset.Root, editor.Root, ui.Text("Private note", "text-sm text-slate-700"), private.Root),

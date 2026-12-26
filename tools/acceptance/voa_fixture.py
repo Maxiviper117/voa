@@ -797,6 +797,8 @@ class AndroidAppTouch:
 
     def limited_delete(self): return int(self.report["LimitedDelete"])
 
+    def icon_pixels(self): return int(self.report["IconPixels"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -1019,3 +1021,13 @@ class AndroidDeadKey:
     def surface_retires_accent(self): return int(self.report["SurfaceRetiresAccent"])
 
     def no_cross_surface(self): return int(self.report["NoCrossSurface"])
+
+class PortableIcons:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ICON_PARITY_REPORT"]) / "icon-parity.json").read_text())
+
+    def cases(self): return int(self.report["Cases"])
+    def mean_error(self): return int(self.report["MAE"] <= .012)
+    def ink_error(self): return int(self.report["Relative"] <= .06)
