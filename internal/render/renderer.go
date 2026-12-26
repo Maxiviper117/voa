@@ -169,6 +169,23 @@ func (r *Renderer) Apply(s scene.Scene) error {
 	return nil
 }
 
+// RetireFailedScene discards mutated retained geometry after recoverable
+// preparation failure. A later Apply must mount a fresh scene; no stale
+// hit regions or motion poses are usable.
+func (r *Renderer) RetireFailedScene() {
+	for _, m := range r.motions {
+		m.X.Dispose()
+		m.Y.Dispose()
+		m.Scale.Dispose()
+		m.Opacity.Dispose()
+		r.Disposed++
+	}
+	clear(r.motions)
+	r.Tree = nil
+	r.Current = scene.Scene{}
+	r.Displayed = Presented{}
+}
+
 // PreparationBytes returns cumulative atlas uploads during scene preparation.
 func (r *Renderer) PreparationBytes() int { return r.preparedBytes }
 

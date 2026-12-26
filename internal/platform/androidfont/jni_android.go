@@ -61,7 +61,7 @@ func (p *Native) Shape(r Request) (Run, error) {
 	if e != nil {
 		return Run{}, fmt.Errorf("Android shaping family %q axes %q: %w", r.Family, r.Variations, e)
 	}
-	return DecodeRun(r, b)
+	return decodeShapeResult(r, b)
 }
 
 // Raster calls Canvas.drawGlyphs for one native font glyph's alpha coverage.

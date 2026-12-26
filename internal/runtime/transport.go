@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Maxiviper117/voa/internal/scene"
+	"github.com/Maxiviper117/voa/style"
 	"sync/atomic"
 )
 
@@ -84,6 +85,7 @@ func (m *Mailbox) After(rev uint64) (scene.Scene, bool, error) {
 type Event struct {
 	receipt       chan Delivery
 	Control       *scene.ControlFrame
+	FontRejection *style.FontAxisRejection
 	Drop          *scene.DropEvent
 	Seq, Revision uint64
 	Kind          string

@@ -58,3 +58,19 @@ func validAxisTag(s string) bool {
 	}
 	return true
 }
+
+// FontSelection is the comparable font projection for a model-backed control.
+// Variations uses the canonical format produced by WithVariableFont.
+type FontSelection struct {
+	Family, Variations string
+}
+
+// FontAxisRejection means the native provider could not prove every explicitly
+// requested variation axis on the selected faces. It does not contain the text.
+type FontAxisRejection struct {
+	Family, Variations string
+}
+
+func (e *FontAxisRejection) Error() string {
+	return fmt.Sprintf("native font family %q could not prove requested axes %q", e.Family, e.Variations)
+}

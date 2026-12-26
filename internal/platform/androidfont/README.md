@@ -52,8 +52,9 @@ are normalized; `monospace` also uses Voa's existing mono phase policy.
 On API 34+, other installed system family names are admitted only when
 `Typeface.getSystemFontFamilyName()` confirms the exact requested name.
 An unverified alias or unknown family (including Android's silent default
-fallback) is rejected; arbitrary named system families on API 31–33 and
-app-bundled custom font assets are not yet supported.
+fallback) is rejected; arbitrary named system families on API 31–33 remain
+unsupported. Explicit app-owned families in the `app:` namespace are registered
+from bounded Go-embedded bytes through the public Android package.
 
 The Go request and run cache contain bounded UTF-8 family names and canonical
 axis tags/values normalized to the Android float32 API. The JNI provider
@@ -73,10 +74,19 @@ references remain immutable across Go cache eviction. The native probe
 uses explicit generic families and reports whether a native variable
 weight is actually accepted on a given device, never treating a rejected
 probe as success. Android composition still uses individual grayscale
-coverage masks. Color glyphs, bundled fonts, optical-size policy parity,
+coverage masks. Color glyphs, optical-size policy parity,
 and actual device execution remain separate acceptance gates.
 
 Run `bash tools/android/test-font-requests.sh` for JVM-only validation of
 request bounds, exact effective axes and synthetic SFNT/TTC axis-table
 fixtures. The Go acceptance test exercises the actual shared CPUScene with
 a controlled native-provider fixture, not an Android text rasterizer.
+
+The provider returns a reserved one-byte axis-rejection status only when its
+explicit native coordinate proof fails. Go checks that the request actually
+contains axes before constructing a typed `style.FontAxisRejection`; all
+other malformed/native errors remain fatal. No rejected run or substitute
+is cached under a strict request. Controlled applications may explicitly map
+this error to a model message through `Program.RecoverFont`; the host retires
+input and mounts a fresh revision after that actor receipt. The font provider
+never clears axes itself. See the Android example for the model-backed policy.
