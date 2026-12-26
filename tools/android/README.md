@@ -160,3 +160,31 @@ the subsequent unsupported call returns false without altering the earlier
 accepted draft. Full-document connections retain the normal mixed-batch API. Physical or synthesized backspace keys use the
 ordinary actor key path. A change in disclosure mode or failed receipt
 retires the connection and drops unacknowledged work without replay.
+
+### Native accessibility (switch slice)
+
+The SurfaceView implements an Android AccessibilityNodeProvider, not native
+widgets over the rendered Voa canvas. The actor projects active switch names
+and checked/disabled state, the renderer clips physical coordinates against
+the presented frame, and the host supplies stable virtual IDs for the current
+surface/focus lifetime. Android exposes android.widget.Switch semantics,
+virtual focus/hover, text lookup, and click actions. Screen-reader focus does
+not move the real keyboard editor or disclose either editor's content.
+Actions are ordered with touch/key/IME/clipboard, admitted only against the
+current epoch, virtual ID and exact revision. The dequeue is the native
+delivery boundary; actions still queued when a surface or focus retires are
+discarded. Already delivered actions use normal actor revision and identity
+validation. One in-flight click waits for the actor receipt and its presented
+revision before another action is admitted. No Java-side optimistic checked
+state or direct signal writes.
+
+Device gate: enable TalkBack or UIAutomator, discover the Native switch as a
+checkable virtual node, inspect clipped bounds at both densities/orientations,
+focus it and activate it; observe the updated checked state after presentation.
+Verify focus is independent of the Name editor and that the private Note is
+absent from this limited virtual tree. Resize, background or replace the
+surface while an action is pending and confirm no queued stale click replays.
+The current adapter exposes only switches (not full native accessibility,
+editor accessibility, buttons, sliders or arbitrary semantic roles).
+Controlled host/actor assertions and APK compilation do not prove TalkBack
+or emulator/device execution.

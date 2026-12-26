@@ -151,3 +151,28 @@ JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_hardwareKey(JNIEnv *
     (void)cls;
     return voaAppHardwareKey((uintptr_t)handle,(uintptr_t)env,(uint64_t)epoch,(uint64_t)token,device,code,unicode,shift,ctrl,repeat)?JNI_TRUE:JNI_FALSE;
 }
+
+void voa_app_notify_accessibility(uintptr_t env_addr,uintptr_t activity_addr){
+    JNIEnv *env=(JNIEnv*)env_addr; jobject activity=(jobject)activity_addr;
+    jclass cls=(*env)->GetObjectClass(env,activity);
+    if(!cls)return;
+    jmethodID method=(*env)->GetMethodID(env,cls,"notifyAccessibility","()V");
+    if(method)(*env)->CallVoidMethod(env,activity,method);
+    (*env)->DeleteLocalRef(env,cls);
+}
+uintptr_t voa_app_accessibility_bytes(uintptr_t env_addr,const uint8_t *data,int length){
+    JNIEnv *env=(JNIEnv*)env_addr;
+    if(length<28||length>140000)return 0;
+    jbyteArray out=(*env)->NewByteArray(env,(jsize)length);
+    if(out)(*env)->SetByteArrayRegion(env,out,0,(jsize)length,(const jbyte*)data);
+    return (uintptr_t)out;
+}
+JNIEXPORT jbyteArray JNICALL Java_io_voa_appprobe_AppActivity_accessibilityState(JNIEnv *env,jclass cls,jlong handle){
+    (void)cls;return (jbyteArray)voaAppAccessibilityState((uintptr_t)handle,(uintptr_t)env);
+}
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_accessibilityClick(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong revision,jint id){
+    (void)env;(void)cls;return voaAppAccessibilityClick((uintptr_t)handle,(uint64_t)epoch,(uint64_t)revision,id)?JNI_TRUE:JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_io_voa_appprobe_AppActivity_accessibilityFocusGained(JNIEnv *env,jclass cls,jlong handle){
+    (void)env;(void)cls;voaAppAccessibilityFocusGained((uintptr_t)handle);
+}

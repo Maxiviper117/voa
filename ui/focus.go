@@ -559,3 +559,28 @@ func (f *FocusScope) DropEligible(node *Node) bool {
 	}
 	return true
 }
+
+// AccessibilitySwitches returns active, mounted switch controls, including
+// disabled switches for semantics. It omits background modal controls and
+// all editors. The renderer additionally intersects presented clip bounds.
+func (f *FocusScope) AccessibilitySwitches() []*Control {
+	root, controls := f.active()
+	var out []*Control
+	for _, c := range controls {
+		if c != nil && c.semantics.Role == "switch" && c.semantics.Name != "" && contains(root, c.Root) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ActivateAccessibilitySwitch invokes the same validated behavior as pointer
+// and keyboard activation without moving keyboard focus or writing signals.
+func (f *FocusScope) ActivateAccessibilitySwitch(c *Control) bool {
+	for _, active := range f.AccessibilitySwitches() {
+		if active == c {
+			return c.activateFrom(behavior.WithSource(behavior.SourceAccessibility, "click"))
+		}
+	}
+	return false
+}

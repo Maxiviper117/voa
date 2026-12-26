@@ -229,6 +229,8 @@ func (h *Host) NativeFocusLost() {
 	h.retireClipboardLocked()
 	h.retireIMELocked()
 	h.cancelInputLocked()
+	h.retireAccessibilityLocked()
+	h.access.blocked = true
 	h.focusLost = true
 	h.focusRetired = true
 	h.wake.Notify()

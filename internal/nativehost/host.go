@@ -44,3 +44,10 @@ type Painter interface {
 	MotionFrame([]rendergeo.LayerPose, string) (AtlasStats, error)
 	IMECaret(*scene.Node) scene.Rect
 }
+
+// AccessibilityWindow optionally receives the semantics of an accepted
+// presentation. Platforms that do not support it remain unaffected.
+type AccessibilityWindow interface {
+	SetAccessibility(scene.AccessibilityFrame)
+	CompleteAccessibility(serial, revision uint64)
+}

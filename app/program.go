@@ -10,6 +10,7 @@ import (
 	"github.com/Maxiviper117/voa/internal/nativehost"
 	engine "github.com/Maxiviper117/voa/internal/render"
 	transport "github.com/Maxiviper117/voa/internal/runtime"
+	"github.com/Maxiviper117/voa/internal/scene"
 	"github.com/Maxiviper117/voa/ui"
 )
 
@@ -400,6 +401,7 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 	nextRefresh := time.Duration(0)
 	var pending transport.Event
 	var awaitingDrop uint64
+	var awaitingAccessibility uint64
 	var awaiting <-chan transport.Delivery
 	var barrier uint64
 	// Reuse the gate timer; normal input/idle waits are in the host, which a
@@ -480,6 +482,12 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 			select {
 			case ack := <-awaiting:
 				barrier = ack.Revision
+				if awaitingAccessibility != 0 {
+					if sink, ok := w.(nativehost.AccessibilityWindow); ok {
+						sink.CompleteAccessibility(awaitingAccessibility, ack.Revision)
+					}
+					awaitingAccessibility = 0
+				}
 				if awaitingDrop != 0 {
 					w.CompleteDrop(awaitingDrop, ack.Err == nil)
 					awaitingDrop = 0
@@ -531,6 +539,12 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 				case <-pulse:
 				case ack := <-awaiting:
 					barrier = ack.Revision
+					if awaitingAccessibility != 0 {
+						if sink, ok := w.(nativehost.AccessibilityWindow); ok {
+							sink.CompleteAccessibility(awaitingAccessibility, ack.Revision)
+						}
+						awaitingAccessibility = 0
+					}
 					if awaitingDrop != 0 {
 						w.CompleteDrop(awaitingDrop, ack.Err == nil)
 						awaitingDrop = 0
@@ -559,6 +573,9 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 					awaitingDrop = input.Drop.Serial
 				} else {
 					event = controlEvent(r, input)
+					if input.Kind == scene.AccessibilityClickKind {
+						awaitingAccessibility = input.AccessibilitySerial
+					}
 				}
 				if awaiting = a.input.OfferTracked(event); awaiting == nil {
 					return fmt.Errorf("control input unexpectedly full")

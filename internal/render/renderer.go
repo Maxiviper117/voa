@@ -239,6 +239,9 @@ func (r *Renderer) Present(shot string) (nativehost.AtlasStats, error) {
 	if err := r.window.SetDropZones(r.presentedDrops(metrics)); err != nil {
 		return st, err
 	}
+	if sink, ok := r.window.(nativehost.AccessibilityWindow); ok {
+		sink.SetAccessibility(r.presentedAccessibility(metrics))
+	}
 	return st, nil
 }
 

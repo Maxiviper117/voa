@@ -1031,3 +1031,83 @@ class PortableIcons:
     def cases(self): return int(self.report["Cases"])
     def mean_error(self): return int(self.report["MAE"] <= .012)
     def ink_error(self): return int(self.report["Relative"] <= .06)
+
+
+class AndroidAccessibility:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_ACCESS_REPORT"]) / "android-access.json").read_text())
+
+    def attach(self): return int(self.report["Attach"])
+
+    def before_present(self): return int(self.report["BeforePresent"])
+
+    def presented(self): return int(self.report["Presented"])
+
+    def detached(self): return int(self.report["Detached"])
+
+    def wire(self): return int(self.report["Wire"])
+
+    def exact(self): return int(self.report["Exact"])
+
+    def one_flight(self): return int(self.report["OneFlight"])
+
+    def actor_intent(self): return int(self.report["ActorIntent"])
+
+    def barrier(self): return int(self.report["Barrier"])
+
+    def post_gap(self): return int(self.report["PostGap"])
+
+    def receipt(self): return int(self.report["Receipt"])
+
+    def stale_revision(self): return int(self.report["StaleRevision"])
+
+    def queued_stale(self): return int(self.report["QueuedStale"])
+
+    def disabled(self): return int(self.report["Disabled"])
+
+    def focus_retired(self): return int(self.report["FocusRetired"])
+
+    def focus_event(self): return int(self.report["FocusEvent"])
+
+    def focus_new_i_d(self): return int(self.report["FocusNewID"])
+
+    def queue_before_resize(self): return int(self.report["QueueBeforeResize"])
+
+    def resize(self): return int(self.report["Resize"])
+
+    def retired_queue(self): return int(self.report["RetiredQueue"])
+
+    def epoch_new_i_d(self): return int(self.report["EpochNewID"])
+
+    def invalid_bounds(self): return int(self.report["InvalidBounds"])
+
+    def detach(self): return int(self.report["Detach"])
+
+
+class AndroidAccessibilityApp:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_ACCESS_APP_REPORT"]) / "android-access-app.json").read_text())
+
+    def discoverable(self): return int(self.report["Discoverable"])
+
+    def actor(self): return int(self.report["Actor"])
+
+    def checked(self): return int(self.report["Checked"])
+
+    def pixels(self): return int(self.report["Pixels"])
+
+    def stable_i_d(self): return int(self.report["StableID"])
+
+    def private(self): return int(self.report["Private"])
+
+    def stale(self): return int(self.report["Stale"])
+
+    def resize(self): return int(self.report["Resize"])
+
+    def scale(self): return int(self.report["Scale"])
+
+    def new_action(self): return int(self.report["NewAction"])
