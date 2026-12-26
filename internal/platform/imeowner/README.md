@@ -40,15 +40,17 @@ It is not a native OS host, nor a separate model or renderer.
 
 Private editors do not offer a native query document. `QueuePrivate` admits
 one simple non-range commit or preedit, with exact serial/revision receipt
-but no disclosed value. Cropped public windows offer safe read-only context;
-absolute edit transactions require a full offered document. Invalid UTF-16
+but no disclosed value. Cropped public windows also accept blind commits
+and unanchored preedit, with exact same-disclosure-mode receipts; a change
+to a full context restarts the native owner. Absolute edit transactions
+require a full offered document. Invalid UTF-16
 scalar boundaries, oversized changes and operations outside a known range
 fail atomically; complete-context surrounding deletion clamps to available
 characters and excludes the selection/composing union. Bounded queries return
 only valid complete UTF-16 scalar boundaries.
 
-The native Android and Cocoa bridges still need actual SDK integration and
-device/desktop acceptance. They must run their synchronous callbacks on a
+The native Android bridge is integrated with SDK31+ InputConnection;
+actual device and Cocoa integration/desktop acceptance remain outstanding. They must run their synchronous callbacks on a
 serialized native owner lane, preserve lifecycle generation, deliver the
 outermost batch, and honor the tracked app and frame barrier. This package
 contains no OS API calls and never accesses application model signals.

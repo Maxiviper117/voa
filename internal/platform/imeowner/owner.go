@@ -128,7 +128,7 @@ func (o *Owner) Present(f scene.IMEFocus) Receipt {
 	}
 	if q := o.inflight; q != nil && f.Revision == q.revision && f.AcceptedSerial == q.serial {
 		got, ok := fromFocus(f)
-		if (q.blind && f.Surrounding == nil && f.Preedit == nil && !ok) || (!q.blind && ok && got == q.expected) {
+		if (q.blind && !ok && f.Preedit == nil && sameBlindMode(o.focus, f)) || (!q.blind && ok && got == q.expected) {
 			o.focus = clone(f)
 			o.base = q.expected
 			o.inflight = nil
@@ -380,12 +380,34 @@ func (o *Owner) InsertText(text string, replacement *[2]int) bool {
 	})
 }
 
+// Blind reports whether the actor offered a valid editor without a complete
+// query document. Cropped context is deliberately not used as a full document.
+func (o *Owner) Blind() bool {
+	return o.Active() && blindContext(o.focus)
+}
+
+func blindContext(f scene.IMEFocus) bool {
+	if f.Surrounding == nil {
+		return true
+	}
+	if !f.Surrounding.Cropped {
+		return false
+	}
+	_, ok := (&Owner{focus: f}).Context()
+	return ok
+}
+
+func sameBlindMode(a, b scene.IMEFocus) bool {
+	return (a.Surrounding == nil) == (b.Surrounding == nil) && blindContext(a) && blindContext(b)
+}
+
 // QueuePrivate admits a single non-range native batch in a private editor.
 // No native query is synthesized and range/selection/deletion operations
 // requiring context are rejected. The input owner retains its own simple
-// composing payload if needed. Cropped public contexts require a restart.
+// composing payload if needed. Cropped contexts are also blind; a change
+// in disclosure mode requires a fresh native connection.
 func (o *Owner) QueuePrivate(u scene.IMEUpdate) bool {
-	if o.focus.Generation == 0 || o.focus.Surrounding != nil || o.inflight != nil || o.blind != nil ||
+	if !o.Blind() || o.inflight != nil || o.blind != nil ||
 		u.Replace.Present || u.Mark.Present || u.Selection.Present || u.VisualSelection.Present ||
 		u.ExplicitEmptyPreedit || u.DeleteBefore != 0 || u.DeleteAfter != 0 {
 		return false

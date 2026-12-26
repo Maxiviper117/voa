@@ -39,6 +39,7 @@ type imeLane struct {
 	order                                  uint64
 	dispatchedGeneration, dispatchedSerial uint64
 	notify                                 func()
+	limited                                limitedLane
 }
 
 func (h *Host) retireIMELocked() {
@@ -70,6 +71,7 @@ func (h *Host) SetIMEFocus(f scene.IMEFocus) bool {
 		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0
+		h.ime.limited = limitedLane{}
 		h.ime.queued = nil
 		h.ime.dispatchedGeneration, h.ime.dispatchedSerial = 0, 0
 	}
@@ -111,9 +113,21 @@ func (h *Host) takeIMELocked() {
 	if h.ime.queued != nil {
 		return
 	}
+	order := uint64(0)
+	if h.ime.owner.Blind() && len(h.ime.limited.pending) > 0 {
+		p := h.ime.limited.pending[0]
+		if h.ime.owner.QueuePrivate(p.update) {
+			order = p.order
+			h.ime.limited.pending[0] = limitedEntry{}
+			h.ime.limited.pending = h.ime.limited.pending[1:]
+		}
+	}
 	if e, ok := h.ime.owner.TakeUpdate(); ok {
-		h.order++
-		h.ime.order = h.order
+		if order == 0 {
+			h.order++
+			order = h.order
+		}
+		h.ime.order = order
 		h.ime.queued = &e
 		h.wake.Notify()
 	}
@@ -128,6 +142,9 @@ func (h *Host) EditIME(token uint64, op IMEOperation, text string, a, b int) boo
 		return false
 	}
 	o := &h.ime.owner
+	if o.Blind() {
+		return h.editLimitedLocked(op, text, a, b)
+	}
 	ok := false
 	switch op {
 	case IMEBegin:
@@ -185,6 +202,7 @@ func (h *Host) ResumeIMEInput() {
 		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0
+		h.ime.limited = limitedLane{}
 		h.ime.queued = nil
 	}
 	h.takeIMELocked()

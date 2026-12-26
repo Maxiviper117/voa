@@ -324,7 +324,7 @@ func (h *Host) Touch(epoch, id uint64, kind int, x, y float64) bool {
 	// events. Queue overflow retires the incomplete interaction.
 	if kind == 6 && h.queueCount > 0 {
 		last := &h.queue[(h.queueHead+h.queueCount-1)%inputCapacity]
-		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id && (h.ime.queued == nil || h.ime.order < last.order) && (h.clip.intent == nil || h.clip.intentOrder < last.order) && (h.clip.result == nil || h.clip.resultOrder < last.order) {
+		if last.epoch == epoch && last.input.Kind == 6 && last.input.PointerID == id && (h.ime.queued == nil || h.ime.order < last.order) && (len(h.ime.limited.pending) == 0 || h.ime.limited.pending[len(h.ime.limited.pending)-1].order < last.order) && (h.clip.intent == nil || h.clip.intentOrder < last.order) && (h.clip.result == nil || h.clip.resultOrder < last.order) {
 			last.input = e
 			h.wake.Notify()
 			return true
