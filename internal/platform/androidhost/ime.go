@@ -32,7 +32,7 @@ type IMEState struct {
 
 type imeLane struct {
 	owner                                  imeowner.Owner
-	token, generation                      uint64
+	token, generation, session             uint64
 	depth                                  int
 	active                                 bool
 	queued                                 *scene.ControlInput
@@ -68,6 +68,9 @@ func (h *Host) SetIMEFocus(f scene.IMEFocus) bool {
 	}
 	receipt := h.ime.owner.Present(f)
 	if receipt == imeowner.Opened || receipt == imeowner.Reset || receipt == imeowner.Closed {
+		if h.dead.source != 0 || f.Session != h.ime.session || f.Generation == 0 {
+			h.dead = deadKey{}
+		}
 		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0
@@ -77,9 +80,10 @@ func (h *Host) SetIMEFocus(f scene.IMEFocus) bool {
 	}
 	h.ime.active = h.ime.owner.Active()
 	if receipt != imeowner.Ignored {
-		h.ime.generation = f.Generation
+		h.ime.generation, h.ime.session = f.Generation, f.Session
 		if !h.ime.active {
-			h.ime.generation = 0
+			h.ime.generation, h.ime.session = 0, 0
+			h.dead = deadKey{}
 		}
 	}
 	// A generation can be offered without a disclosed document. Active
@@ -141,6 +145,7 @@ func (h *Host) EditIME(token uint64, op IMEOperation, text string, a, b int) boo
 	if !h.available || h.closed || !h.ime.active || token != h.ime.token {
 		return false
 	}
+	h.dead = deadKey{}
 	o := &h.ime.owner
 	if o.Blind() {
 		return h.editLimitedLocked(op, text, a, b)
@@ -199,6 +204,7 @@ func (h *Host) ResumeIMEInput() {
 	h.ime.dispatchedGeneration, h.ime.dispatchedSerial = 0, 0
 	notify := h.ime.notify
 	if receipt == imeowner.Reset {
+		h.dead = deadKey{}
 		h.retireClipboardLocked()
 		h.ime.token++
 		h.ime.depth = 0

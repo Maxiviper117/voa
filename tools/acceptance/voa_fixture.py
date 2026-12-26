@@ -793,6 +793,8 @@ class AndroidAppTouch:
 
     def limited_i_m_e(self): return int(self.report["LimitedIME"])
 
+    def dead_key(self): return int(self.report["DeadKey"])
+
 class AndroidIME:
     def set_fixture(self, fixture: str):
         if fixture != "native":
@@ -953,3 +955,51 @@ class AndroidLimitedIME:
     def bounded_pending(self): return int(self.report["BoundedPending"])
 
     def focus_retires(self): return int(self.report["FocusRetires"])
+
+
+class AndroidDeadKey:
+    def set_fixture(self, fixture: str):
+        if fixture != "native": raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_DEAD_REPORT"]) / "dead-key.json").read_text())
+
+    def no_unfocused_mark(self): return int(self.report["NoUnfocusedMark"])
+
+    def no_marker_event(self): return int(self.report["NoMarkerEvent"])
+
+    def native_combination(self): return int(self.report["NativeCombination"])
+
+    def atomic_fallback(self): return int(self.report["AtomicFallback"])
+
+    def accent_space(self): return int(self.report["AccentSpace"])
+
+    def repeated_marker(self): return int(self.report["RepeatedMarker"])
+
+    def device_isolation(self): return int(self.report["DeviceIsolation"])
+
+    def navigation_cancels(self): return int(self.report["NavigationCancels"])
+
+    def touch_cancels(self): return int(self.report["TouchCancels"])
+
+    def same_session(self): return int(self.report["SameSession"])
+
+    def same_editor_retains(self): return int(self.report["SameEditorRetains"])
+
+    def same_editor_delivery(self): return int(self.report["SameEditorDelivery"])
+
+    def focus_retires_queued(self): return int(self.report["FocusRetiresQueued"])
+
+    def no_cross_focus(self): return int(self.report["NoCrossFocus"])
+
+    def i_m_e_accent(self): return int(self.report["IMEAccent"])
+
+    def i_m_e_connection_retired(self): return int(self.report["IMEConnectionRetired"])
+
+    def native_commit_cancels(self): return int(self.report["NativeCommitCancels"])
+
+    def no_duplicate_after_commit(self): return int(self.report["NoDuplicateAfterCommit"])
+
+    def native_failure(self): return int(self.report["NativeFailure"])
+
+    def surface_retires_accent(self): return int(self.report["SurfaceRetiresAccent"])
+
+    def no_cross_surface(self): return int(self.report["NoCrossSurface"])

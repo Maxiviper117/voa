@@ -45,7 +45,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
     private static native EditorSnapshot imeState(long session);
     private static native boolean imeEdit(long session, long token, int operation, String text, int a, int b);
     private static native void focusLost(long session);
-    private static native boolean hardwareKey(long session,long epoch,long token,int code,int unicode,boolean shift,boolean ctrl,boolean repeat);
+    private static native boolean hardwareKey(long session,long epoch,long token,int device,int code,int unicode,boolean shift,boolean ctrl,boolean repeat);
     private static native boolean clipboardAction(long session,long token,int key);
     private static native ClipboardJob takeClipboard(long session);
     private static native boolean completeClipboard(long session,long id,boolean success,String text);
@@ -90,7 +90,7 @@ public final class AppActivity extends Activity implements SurfaceHolder.Callbac
         if(closing||session==0||!surfaceLive||event.getAction()!=KeyEvent.ACTION_DOWN)return false;
         // Text already delivered through InputConnection.commitText does not
         // enter here. Only actual framework KeyDown/sendKeyEvent callbacks do.
-        return hardwareKey(session,epoch,token,event.getKeyCode(),event.getUnicodeChar(),
+        return hardwareKey(session,epoch,token,event.getDeviceId(),event.getKeyCode(),event.getUnicodeChar(),
             event.isShiftPressed(),event.isCtrlPressed()&&!event.isAltPressed(),event.getRepeatCount()!=0);
     }
 

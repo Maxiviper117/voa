@@ -137,7 +137,17 @@ JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_completeClipboard(JN
     return result?JNI_TRUE:JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_hardwareKey(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong token,jint code,jint unicode,jboolean shift,jboolean ctrl,jboolean repeat){
-    (void)env;(void)cls;
-    return voaAppHardwareKey((uintptr_t)handle,(uint64_t)epoch,(uint64_t)token,code,unicode,shift,ctrl,repeat)?JNI_TRUE:JNI_FALSE;
+int voa_app_dead_char(uintptr_t env_addr, int accent, int base) {
+    JNIEnv *env=(JNIEnv*)env_addr;
+    jclass cls=(*env)->FindClass(env,"android/view/KeyCharacterMap");
+    if (!cls) { if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env); return -1; }
+    jmethodID method=(*env)->GetStaticMethodID(env,cls,"getDeadChar","(II)I");
+    jint result=method?(*env)->CallStaticIntMethod(env,cls,method,(jint)accent,(jint)base):-1;
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); result=-1; }
+    (*env)->DeleteLocalRef(env,cls);
+    return result;
+}
+JNIEXPORT jboolean JNICALL Java_io_voa_appprobe_AppActivity_hardwareKey(JNIEnv *env,jclass cls,jlong handle,jlong epoch,jlong token,jint device,jint code,jint unicode,jboolean shift,jboolean ctrl,jboolean repeat){
+    (void)cls;
+    return voaAppHardwareKey((uintptr_t)handle,(uintptr_t)env,(uint64_t)epoch,(uint64_t)token,device,code,unicode,shift,ctrl,repeat)?JNI_TRUE:JNI_FALSE;
 }

@@ -39,6 +39,7 @@ func (h *Host) clipboardActionLocked(token uint64, key int) bool {
 		(key != 'c' && key != 'x' && key != 'v' && key != 'a') || h.clip.intent != nil || h.clip.request != nil || h.clip.result != nil {
 		return false
 	}
+	h.dead = deadKey{}
 	e := scene.ControlInput{Kind: 5, Ctrl: true, Key: key, At: time.Now()}
 	h.order++
 	h.clip.intent = &e
