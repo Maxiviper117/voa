@@ -16,6 +16,7 @@ import (
 	"github.com/Maxiviper117/voa/internal/ownraster"
 	"github.com/Maxiviper117/voa/internal/platform/textmask"
 	"github.com/Maxiviper117/voa/internal/rendergeo"
+	"github.com/Maxiviper117/voa/style"
 )
 
 // Request configures one single-line native shaping operation in device pixels.
@@ -90,6 +91,15 @@ func UTF16(r Request) ([]uint16, error) {
 		return nil, fmt.Errorf("invalid shaping request")
 	}
 	return utf16.Encode([]rune(r.Text)), nil
+}
+
+// decodeShapeResult accepts the reserved native axis rejection status only
+// for a valid explicitly varied request. Malformed responses remain fatal.
+func decodeShapeResult(r Request, b []byte) (Run, error) {
+	if len(b) == 1 && b[0] == 0xA1 && r.Valid() && r.Variations != "" {
+		return Run{}, &style.FontAxisRejection{Family: r.Family, Variations: r.Variations}
+	}
+	return DecodeRun(r, b)
 }
 
 // DecodeRun validates the bounded little-endian JNI payload and translates

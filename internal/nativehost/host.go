@@ -51,3 +51,8 @@ type AccessibilityWindow interface {
 	SetAccessibility(scene.AccessibilityFrame)
 	CompleteAccessibility(serial, revision uint64)
 }
+
+// PresentationRetirer invalidates native input and redraw admission after a
+// recoverable failed preparation. Implementations must not acknowledge a
+// replacement frame until a genuine current-epoch post.
+type PresentationRetirer interface{ RetirePresentation() }

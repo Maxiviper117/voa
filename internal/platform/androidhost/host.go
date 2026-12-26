@@ -196,6 +196,30 @@ func (h *Host) Stop() {
 	})
 }
 
+// RetirePresentation revokes all native context belonging to the rejected
+// presentation while retaining the real surface and the last posted pixels.
+func (h *Host) RetirePresentation() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.retireAccessibilityLocked()
+	h.retireClipboardLocked()
+	h.retireIMELocked()
+	h.cancelInputLocked()
+	h.cancelPending = false // the actor explicitly cancels its own interactions
+	h.invalidateLocked()
+	ime, access := h.ime.notify, h.access.notify
+	h.mu.Unlock()
+	if ime != nil {
+		ime()
+	}
+	if access != nil {
+		access()
+	}
+}
+
 // Close is the shared app host teardown.
 func (h *Host) Close() { h.Stop() }
 

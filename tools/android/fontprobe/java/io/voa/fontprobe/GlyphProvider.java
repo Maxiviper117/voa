@@ -104,7 +104,7 @@ public final class GlyphProvider {
             NativeAxes nativeAxes = new NativeAxes(font);
             if (!request.matches(nativeAxes.tags, nativeAxes.values) ||
                 (request.tags.length != 0 && !request.supports(font.getBuffer(), font.getTtcIndex())))
-                throw new IllegalArgumentException("native face does not have the requested axes");
+                throw new AxisRejected("native face does not have the requested axes");
         }
 
         int identity(Font font) {
@@ -115,7 +115,7 @@ public final class GlyphProvider {
             // the full explicit requested axis vector.
             if (!request.matches(nativeAxes.tags, nativeAxes.values) ||
                 (request.tags.length != 0 && !request.supports(font.getBuffer(), font.getTtcIndex())))
-                throw new IllegalArgumentException("native face does not have the requested axes");
+                throw new AxisRejected("native face does not have the requested axes");
             FaceKey key = new FaceKey(font, nativeAxes);
             Integer id = ids.get(key);
             if (id == null) id = pending.get(key);
@@ -179,7 +179,7 @@ public final class GlyphProvider {
             for (int i = 0; i < axes.length; ++i)
                 axes[i] = new FontVariationAxis(request.tags[i], request.values[i]);
             if (!p.setFontVariationSettings(FontVariationAxis.toFontVariationSettings(axes)))
-                throw new IllegalArgumentException("Android font variation settings rejected");
+                throw new AxisRejected("Android font variation settings rejected");
         }
         return p;
     }
@@ -194,7 +194,18 @@ public final class GlyphProvider {
 
     // TextShaper and StaticLayout both use the same paint and paragraph
     // direction; RTL TextShaper coordinates begin at the right line edge.
+    private static final class AxisRejected extends IllegalArgumentException {
+        AxisRejected(String message) { super(message); }
+    }
+
+    // A single reserved status byte cannot be mistaken for a valid run.
+    // Other exceptions continue to cross JNI as fatal native failures.
     byte[] shape(String text, float size, boolean bold, boolean mono, String family, String axes) {
+        try { return shapeStrict(text, size, bold, mono, family, axes); }
+        catch (AxisRejected rejected) { return new byte[]{(byte)0xA1}; }
+    }
+
+    private byte[] shapeStrict(String text, float size, boolean bold, boolean mono, String family, String axes) {
         if (text.length() > 4096 || !(size >= 1 && size <= 1024))
             throw new IllegalArgumentException("shaping request");
         FontRequest request = new FontRequest(family, axes);
@@ -235,7 +246,7 @@ public final class GlyphProvider {
                         verified[0] = true;
                     }
                 });
-            if (!verified[0]) throw new IllegalArgumentException("font axes could not be verified");
+            if (!verified[0]) throw new AxisRejected("font axes could not be verified");
         }
         if (!FontRequest.validCoordinate(advance) || advance < 0 ||
             !FontRequest.validCoordinate(metrics[0]) || metrics[0] < 0 ||

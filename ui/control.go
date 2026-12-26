@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/Maxiviper117/voa/behavior"
 	"github.com/Maxiviper117/voa/internal/scene"
+	"github.com/Maxiviper117/voa/style"
 )
 
 // ControlInput carries native input into the control dispatch path.
@@ -81,7 +82,9 @@ func (c *Control) activateAt(x, y float64, d behavior.ChangeDetails) bool {
 
 // ControlOptions configures shared control styles and reactive interaction flags.
 type ControlOptions struct {
-	Styles        Styles
+	Styles Styles
+	// Font projects root typography after interaction-dependent slot styles.
+	Font          *Signal[style.FontSelection]
 	Disabled      *Signal[bool]
 	Indeterminate *Signal[bool] // checkbox only
 	BeforeAction  func(*behavior.ChangeDetails)
@@ -92,8 +95,17 @@ type ControlOptions struct {
 
 func attach(s *Scope, c *Control, opts ControlOptions, slots map[string]slot, read func(Read)) *Control {
 	c.beforeAction = opts.BeforeAction
-	c.update = func() { styleSlots(c.state, slots, opts.Styles) }
+	c.update = func() {
+		styleSlots(c.state, slots, opts.Styles)
+		if opts.Font != nil {
+			font := opts.Font.Peek()
+			c.Root.Style.FontFamily, c.Root.Style.FontVariations = font.Family, font.Variations
+		}
+	}
 	s.Effect(func(r Read) {
+		if opts.Font != nil {
+			opts.Font.Get(r)
+		}
 		if opts.Disabled != nil {
 			c.state.Disabled = opts.Disabled.Get(r)
 		}

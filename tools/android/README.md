@@ -317,6 +317,51 @@ same mixed text. Unsupported fallback axes must reject with a diagnostic and
 no partial native face admission. A controlled real actor/presenter test
 currently confirms a strict font failure after a model update terminates
 RunHosted, retires the surface and leaves the last admitted pixels unchanged;
-it is not a recoverable editor operation. Until recovery is implemented, use
-generic fonts or unvaried bundled families in unrestricted text entry.
+it remains terminal unless the application explicitly opts into the
+recovery hook below. Generic or unvaried bundled families are also appropriate
+for unrestricted text entry.
 No real Android OS shaping or device interaction is implied by the cross-build.
+
+### Recover from an explicit axis rejection without changing the user's text
+
+Strict font requests still fail closed; no renderer silently substitutes a
+family or coordinate. Controlled programs may opt into **app-driven recovery**
+using `Program.RecoverFont`. The callback runs on the actor and receives a
+typed `style.FontAxisRejection` containing only family and canonical axes, not
+editor text. Return a typed message to correct the application's style or
+return false to retain the strict terminal error. For example:
+
+```go
+RecoverFont: func(e style.FontAxisRejection) (Message, bool) {
+    if e.Family != "app:brand" || e.Variations != "wght=550" {
+        return Message{}, false
+    }
+    return ClearBrandAxes, true
+},
+```
+
+The reducer can clear the explicit axes and show a warning. Bind the root
+typography with `ui.ControlOptions{Font: fontSignal}`, a model projection of
+`style.FontSelection{Family: "app:brand", Variations: "wght=550"}`. The projection
+is reapplied after conditional control slot styles, including focus changes.
+The independent counter example now includes both a system-font editor and
+bundled variable-font editor, and a visible message when its reducer clears
+the rejected axes.
+
+A previously committed edit remains committed. The rejected frame is not
+presented. Voa retires stale hit regions, IME, clipboard, pointer and semantic
+contexts, cancels the actor's preedit/focus, and mounts a new revision after
+the recovery receipt. The last good pixels are retained until a real post
+on the current drawable; expose or resize cannot manufacture a receipt.
+Refocus the editor to continue typing. A second failure before an admitted
+frame terminates rather than retries indefinitely. Unknown native errors,
+malformed wire payloads, missing families, and requests without an explicit
+recovery callback are not recoverable through this hook.
+
+Controlled-host tests commit a mixed-script edit once, pause the recovery
+message, retire native input, request a redraw and resize, reject the old
+ticket and actions, then require a real fresh post before resuming editing.
+A separate uncommitted mixed-script preedit is retired without committing
+it. The generic editor, strict/declined/ineffective recovery and unclassified
+native failure are tested. Physical Android IME, actual variable font
+coverage and rendered fallback still require device acceptance.

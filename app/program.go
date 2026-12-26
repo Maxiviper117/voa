@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	engine "github.com/Maxiviper117/voa/internal/render"
 	transport "github.com/Maxiviper117/voa/internal/runtime"
 	"github.com/Maxiviper117/voa/internal/scene"
+	"github.com/Maxiviper117/voa/style"
 	"github.com/Maxiviper117/voa/ui"
 )
 
@@ -27,18 +29,24 @@ type Window struct {
 // Program describes one root. Clone must isolate mutable fields. View and
 // Update run on the app actor. Services run on cancellable worker contexts.
 type Program[M, Msg any] struct {
-	Window        Window
-	Controls      func(*Controls[M, Msg]) *ui.FocusScope
-	History       *History[M, Msg]
-	Initial       M
-	Clone         func(M) M
-	Feature       Feature[M, Msg, None]
-	View          func(*View[Msg], M) *ui.Node
-	Template      func(*Projections[M]) func(*View[Msg]) *ui.Node
-	Project       func(*Projections[M]) func(*View[Msg], M) *ui.Node
-	Service       Service[Msg]
-	Init          []Command
-	Fault         func(error)
+	Window   Window
+	Controls func(*Controls[M, Msg]) *ui.FocusScope
+	History  *History[M, Msg]
+	Initial  M
+	Clone    func(M) M
+	Feature  Feature[M, Msg, None]
+	View     func(*View[Msg], M) *ui.Node
+	Template func(*Projections[M]) func(*View[Msg]) *ui.Node
+	Project  func(*Projections[M]) func(*View[Msg], M) *ui.Node
+	Service  Service[Msg]
+	Init     []Command
+	Fault    func(error)
+	// RecoverFont optionally maps a rejected explicit Android axis request in a
+	// controlled program to
+	// an application message on the actor. Return false to keep strict failure.
+	// A successful recovery must publish a valid new scene. Invoked once until
+	// the recovered scene is actually presented.
+	RecoverFont   func(style.FontAxisRejection) (Msg, bool)
 	Failure       func(Request, Failure) Msg
 	Scopes        func(M) Tree
 	Subscriptions func(M) []Subscription
@@ -263,6 +271,27 @@ func (a *actor[M, Msg]) resolve(e transport.Event) (Msg, bool) {
 	return msg, ok
 }
 
+// recoverFont is an application-owned model transition, never a renderer
+// substitution or rollback of a previously committed input.
+func (a *actor[M, Msg]) recoverFont(e transport.Event) (err error) {
+	if e.FontRejection == nil || a.p.RecoverFont == nil || e.Revision == 0 || e.Revision > a.revision {
+		return fmt.Errorf("invalid font recovery request")
+	}
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("font recovery: %v", cause)
+		}
+	}()
+	msg, ok := a.p.RecoverFont(*e.FontRejection)
+	if !ok {
+		return e.FontRejection
+	}
+	if a.controls != nil {
+		a.controls.focus.Handle(ui.ControlInput{Kind: 8}) // clear drag, focus, IME preedit and clipboard
+	}
+	return a.transition(msg, false, false)
+}
+
 func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done chan<- struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -295,7 +324,9 @@ func (a *actor[M, Msg]) serve(ctx context.Context, started chan<- error, done ch
 		preferResult = !isResult
 		if !isResult {
 			var inputErr error
-			if event.Control != nil {
+			if event.FontRejection != nil {
+				inputErr = a.recoverFont(event)
+			} else if event.Control != nil {
 				inputErr = a.control(event, false)
 			} else if resolved, valid := a.resolve(event); valid {
 				inputErr = a.transition(resolved, false, false)
@@ -404,22 +435,61 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 	var awaitingAccessibility uint64
 	var awaiting <-chan transport.Delivery
 	var barrier uint64
+	var rejectedRevision uint64
+	var recoveryAck <-chan transport.Delivery
+	recovering := false
+	recoverFrame := func(failed error, revision uint64) error {
+		var rejection *style.FontAxisRejection
+		retire, supported := w.(nativehost.PresentationRetirer)
+		if recovering || p.Controls == nil || p.RecoverFont == nil || !supported || revision == 0 || !errors.As(failed, &rejection) || rejection == nil || rejection.Variations == "" {
+			return failed
+		}
+		// The failed mount may already have mutated retained nodes. Retire both
+		// native admission and render geometry; retain the actual posted pixels.
+		retire.RetirePresentation()
+		r.RetireFailedScene()
+		pending = transport.Event{}
+		awaiting = nil // its one-shot buffered receipt cannot reopen retired contexts
+		awaitingAccessibility, awaitingDrop, barrier = 0, 0, 0
+		rejectedRevision = revision
+		recovering = true
+		recoveryAck = a.input.OfferTracked(transport.Event{Revision: revision, FontRejection: rejection})
+		if recoveryAck == nil {
+			return fmt.Errorf("font recovery input unexpectedly full: %w", failed)
+		}
+		return nil
+	}
 	// Reuse the gate timer; normal input/idle waits are in the host, which a
 	// publication wakes without a spin loop or direct OS calls from the actor.
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
 	renderDue := func() (bool, error) {
+		if recoveryAck != nil {
+			select {
+			case ack := <-recoveryAck:
+				recoveryAck = nil
+				if ack.Err != nil {
+					return false, ack.Err
+				}
+				if ack.Revision <= rejectedRevision {
+					return false, fmt.Errorf("font recovery did not publish a new revision")
+				}
+				barrier = ack.Revision
+			default:
+				return false, nil
+			}
+		}
 		if w.Suspended() {
 			return false, nil
 		}
 		now := time.Since(start)
 		active, _ := r.Engine.FrameDemand(now)
-		work := a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw()
+		work := a.mail.Pending(max(r.Current.Revision, rejectedRevision)) || active || w.NeedsRedraw()
 		presented := false
 		if work && pace.Wait(now, true, idleWait) == 0 {
 			r.Advance(now)
-			snap, changed, err := a.mail.After(r.Current.Revision)
+			snap, changed, err := a.mail.After(max(r.Current.Revision, rejectedRevision))
 			if err != nil {
 				return false, err
 			}
@@ -431,7 +501,7 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 				}
 				snap.Width, snap.Height = w.Metrics().LogicalSize()
 				if err := r.Apply(snap); err != nil {
-					return false, err
+					return false, recoverFrame(err, snap.Revision)
 				}
 			}
 			presented = changed || active || w.NeedsRedraw()
@@ -439,13 +509,16 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 				before := time.Now()
 				st, err := r.Present("")
 				if err != nil {
-					return false, err
+					return false, recoverFrame(err, r.Current.Revision)
 				}
 				if st.Deferred {
 					pace.Deferred(time.Since(start))
 					return false, nil
 				}
 				pace.Presented(now, time.Since(start))
+				if !w.NeedsRedraw() {
+					recovering = false
+				}
 				if test != nil {
 					test.recordRender(time.Since(before))
 				}
@@ -475,7 +548,7 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 			return err
 		default:
 		}
-		if pending.Kind != "" && a.input.Offer(pending) {
+		if !recovering && pending.Kind != "" && a.input.Offer(pending) {
 			pending = transport.Event{}
 		}
 		if awaiting != nil {
@@ -503,7 +576,7 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 		// Never remove an ordered native event until there is room to
 		// accept it. Lifecycle processing and rendering continue even
 		// while the actor is blocked or a control receipt is in flight.
-		blocked := playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision || r.Displayed.Revision == 0 || w.NeedsRedraw()
+		blocked := recoveryAck != nil || recovering || playing || pending.Kind != "" || awaiting != nil || barrier > r.Displayed.Revision || r.Displayed.Revision == 0 || w.NeedsRedraw()
 		if blocked {
 			quit, err := w.PumpLifecycle()
 			if liveErr != nil {
@@ -521,7 +594,7 @@ func runHostedLoop[M, Msg any](parent context.Context, p Program[M, Msg], w nati
 			nextRefresh = now + time.Second
 		}
 		active, cueDelay := r.Engine.FrameDemand(now)
-		work := !w.Suspended() && (a.mail.Pending(r.Current.Revision) || active || w.NeedsRedraw())
+		work := recoveryAck == nil && !w.Suspended() && (a.mail.Pending(max(r.Current.Revision, rejectedRevision)) || active || w.NeedsRedraw())
 		fallback := idleWait
 		if cueDelay >= 0 && !active {
 			fallback = min(fallback, cueDelay)
