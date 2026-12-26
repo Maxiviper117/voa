@@ -2,13 +2,9 @@
 
 package platform
 
-/*
-#include "native.h"
-*/
-import "C"
-
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"github.com/Maxiviper117/voa/style"
 )
 
@@ -16,25 +12,25 @@ import (
 // active fixture editor. Opt-in only; not a shipping render API.
 func (a *AtlasRenderer) EnableExperimentalFixedPatch() { a.expFixedPatch = true }
 
-func experimentReserve(vertices []C.GPUVertex, indices []C.int, start, vCount, iCount int) ([]C.GPUVertex, []C.int) {
-	vertices = append(vertices, make([]C.GPUVertex, vCount)...)
+func experimentReserve(vertices []rendergeo.Vertex, indices []rendergeo.Index, start, vCount, iCount int) ([]rendergeo.Vertex, []rendergeo.Index) {
+	vertices = append(vertices, make([]rendergeo.Vertex, vCount)...)
 	for range iCount {
-		indices = append(indices, C.int(start))
+		indices = append(indices, rendergeo.Index(start))
 	}
 	return vertices, indices
 }
 
-func fitsExperimental(span vertexSpan, v []C.GPUVertex, i []C.int) bool {
+func fitsExperimental(span vertexSpan, v []rendergeo.Vertex, i []rendergeo.Index) bool {
 	return len(v) <= span.end-span.start && len(i) <= span.indexEnd-span.indexStart
 }
-func replaceExperimental(dstV []C.GPUVertex, dstI []C.int, span vertexSpan, v []C.GPUVertex, i []C.int) {
+func replaceExperimental(dstV []rendergeo.Vertex, dstI []rendergeo.Index, span vertexSpan, v []rendergeo.Vertex, i []rendergeo.Index) {
 	copy(dstV[span.start:span.end], v)
 	clear(dstV[span.start+len(v) : span.end])
 	for j, k := range i {
-		dstI[span.indexStart+j] = C.int(span.start) + k
+		dstI[span.indexStart+j] = rendergeo.Index(span.start) + k
 	}
 	for j := span.indexStart + len(i); j < span.indexEnd; j++ {
-		dstI[j] = C.int(span.start)
+		dstI[j] = rendergeo.Index(span.start)
 	}
 }
 

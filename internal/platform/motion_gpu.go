@@ -10,6 +10,7 @@ import "C"
 import (
 	_ "embed"
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"math"
 
 	"unsafe"
@@ -86,8 +87,8 @@ func (a *AtlasRenderer) uploadMotion(poses []LayerPose, solids, text []vertexSpa
 	g.invalidate()
 	g.draws = g.draws[:0]
 	g.layers = g.layers[:0]
-	vertices := make([]C.GPUVertex, 0, len(a.solidIndices)+len(a.texturedIndices))
-	add := func(layer int, src []C.GPUVertex, indices []C.int, texture C.float) {
+	vertices := make([]rendergeo.Vertex, 0, len(a.solidIndices)+len(a.texturedIndices))
+	add := func(layer int, src []rendergeo.Vertex, indices []rendergeo.Index, texture C.float) {
 		if len(indices) == 0 {
 			return
 		}
@@ -109,11 +110,11 @@ func (a *AtlasRenderer) uploadMotion(poses []LayerPose, solids, text []vertexSpa
 		add(i, a.solid, a.solidIndices[r.indexStart:r.indexEnd], 0)
 		add(i, a.textured, a.texturedIndices[t.indexStart:t.indexEnd], 1)
 	}
-	bytes := uint64(len(vertices)) * C.sizeof_GPUVertex
+	bytes := uint64(len(vertices)) * uint64(goVertexSize)
 	if bytes > math.MaxUint32 {
 		return fmt.Errorf("motion geometry exceeds GPU buffer size")
 	}
-	if bytes > 0 && !bool(C.motion_upload(g.handle, &vertices[0], C.Uint32(bytes))) {
+	if bytes > 0 && !bool(C.motion_upload(g.handle, nativeVertices(vertices), C.Uint32(bytes))) {
 		return sdlError("motion upload")
 	}
 	g.valid = true

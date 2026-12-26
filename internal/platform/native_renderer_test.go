@@ -19,9 +19,9 @@ func TestVertexChannelsAndMotionOpacity(t *testing.T) {
 	a := AtlasRenderer{}
 	a.fill(Rect{W: 20, H: 20}, 0, 0xe84017)
 	applyPose(a.solid, vertexSpan{end: len(a.solid)}, LayerPose{Node: &Node{}, Scale: 1, Opacity: .5})
-	c := a.solid[0].color
+	c := a.solid[0].Color
 	maxChannel := float64(channel(255))
-	for i, v := range []float64{float64(c.r), float64(c.g), float64(c.b), float64(c.a)} {
+	for i, v := range []float64{float64(c.R), float64(c.G), float64(c.B), float64(c.A)} {
 		want := []float64{232, 64, 23, 128}[i]
 		if math.Abs(v*255/maxChannel-want) > .01 {
 			t.Fatalf("channel %d = %v, want %v", i, v, want)

@@ -2,12 +2,10 @@
 
 package platform
 
-/*
-#include "native.h"
-*/
-import "C"
-
-import "fmt"
+import (
+	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
+)
 
 // UseBlend2D opts an empty atlas into the optional Blend2D software prototype.
 // The window must use SDL's software renderer. Workers is the total render
@@ -50,7 +48,7 @@ func (a *AtlasRenderer) beginGeometry() error {
 	}
 	return a.beginLegacyGeometry()
 }
-func (a *AtlasRenderer) drawGeometry(textured bool, vertices []C.GPUVertex, indices []C.int) error {
+func (a *AtlasRenderer) drawGeometry(textured bool, vertices []rendergeo.Vertex, indices []rendergeo.Index) error {
 	if a.w.vulkan != nil {
 		return a.vkGeometry.draw(textured, vertices, indices, a.w.Width, a.w.Height)
 	}

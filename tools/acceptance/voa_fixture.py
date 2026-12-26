@@ -669,3 +669,14 @@ class AndroidFont:
     def eviction_bound(self): return int(self.report["EvictionBound"])
 
     def retained_pixels(self): return int(self.report["RetainedPixels"])
+
+class GeometryABI:
+    def set_fixture(self, fixture: str):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_GEOMETRY_ABI_REPORT"]) / "geometry-abi.json").read_text())
+
+    def exact(self): return self.report["Exact"]
+    def no_copy(self): return self.report["NoCopy"]
+    def vertex_bytes(self): return self.report["VertexBytes"]
+    def index_bytes(self): return self.report["IndexBytes"]

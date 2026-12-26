@@ -13,6 +13,7 @@ import "C"
 
 import (
 	"fmt"
+	"github.com/Maxiviper117/voa/internal/rendergeo"
 	"math"
 	"sort"
 	"time"
@@ -44,7 +45,7 @@ type experimentalDamage struct {
 	bins              [][]int
 	seen              []bool
 	selected          []int
-	indices           []C.int
+	indices           []rendergeo.Index
 	stat              ExperimentalDamageStats
 	oldTop, oldBottom int
 	built             bool
@@ -289,12 +290,12 @@ func (d *experimentalDamage) drawCommand(a *AtlasRenderer, c expDrawCommand) err
 	s := c.span
 	d.indices = d.indices[:0]
 	for _, k := range i[s.indexStart:s.indexEnd] {
-		d.indices = append(d.indices, k-C.int(s.start))
+		d.indices = append(d.indices, k-rendergeo.Index(s.start))
 	}
 	return a.drawGeometry(tex != nil, v[s.start:s.end], d.indices)
 }
 func (d *experimentalDamage) drawFull(a *AtlasRenderer, poses []LayerPose, st *AtlasStats) error {
-	draw := func(texture *C.SDL_Texture, v []C.GPUVertex, indices []C.int) error {
+	draw := func(texture *C.SDL_Texture, v []rendergeo.Vertex, indices []rendergeo.Index) error {
 		if len(v) == 0 || len(indices) == 0 {
 			return nil
 		}
