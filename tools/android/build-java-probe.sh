@@ -27,6 +27,8 @@ else
 fi
 out="${1:-$PWD/artifacts/android-$artifact}"
 mkdir -p "$out"; out="$(realpath "$out")"
+source tools/android/output-lock.sh
+voa_lock_output "$out"
 toolchain="${ANDROID_NDK_TOOLCHAIN:-$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64}"
 classes="$(mktemp -d "$out/classes.XXXXXX")"
 dex="$(mktemp -d "$out/dex.XXXXXX")"
@@ -71,8 +73,10 @@ with zipfile.ZipFile(root/"base.apk","a",compression=zipfile.ZIP_STORED) as apk:
 PY
 "$ZIPALIGN" -P 16 -f 4 "$out/base.apk" "$out/aligned.apk"
 if [[ ! -f "$out/$artifact-debug.jks" ]]; then
- keytool -genkeypair -storetype PKCS12 -keystore "$out/$artifact-debug.jks" -storepass android \
-   -alias "$artifact-debug" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Voa $artifact Debug" >/dev/null
+ (umask 077; keytool -genkeypair -storetype PKCS12 -keystore "$dex/$artifact-debug.jks" -storepass android \
+   -alias "$artifact-debug" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Voa $artifact Debug" >/dev/null)
+ chmod 600 "$dex/$artifact-debug.jks"
+ mv -- "$dex/$artifact-debug.jks" "$out/$artifact-debug.jks"
 fi
 java -jar "$APKSIGNER_JAR" sign --v2-signing-enabled true --v3-signing-enabled true --ks "$out/$artifact-debug.jks" --ks-pass pass:android \
   --ks-key-alias "$artifact-debug" --key-pass pass:android --out "$dex/voa-$artifact.apk" "$out/aligned.apk"

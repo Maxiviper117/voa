@@ -1169,3 +1169,18 @@ class AndroidRegistration:
     def one_start(self): return int(self.report["OneStart"])
     def fresh_session(self): return int(self.report["FreshSession"])
     def factory_failure(self): return int(self.report["FactoryFailure"])
+
+
+class AndroidOutputLock:
+    def set_fixture(self, fixture):
+        if fixture != "native":
+            raise ValueError(fixture)
+        self.report = json.loads((Path(os.environ["VOA_ANDROID_LOCK_REPORT"]) / "output-lock.json").read_text())
+    def owner(self): return int(self.report["owner"])
+    def external(self): return int(self.report["external"])
+    def app(self): return int(self.report["app"])
+    def font(self): return int(self.report["font"])
+    def surface(self): return int(self.report["surface"])
+    def prior(self): return int(self.report["prior"])
+    def distinct(self): return int(self.report["distinct"])
+    def exit(self): return int(self.report["exit"])
